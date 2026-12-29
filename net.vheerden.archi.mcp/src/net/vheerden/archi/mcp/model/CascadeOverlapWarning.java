@@ -250,7 +250,8 @@ public final class CascadeOverlapWarning {
                 message + remedy, remedyTool, List.copyOf(ids));
     }
 
-    private static String describe(IDiagramModelObject object) {
+    /** An object's quoted name, when it has one, and its view-object id. */
+    static String describe(IDiagramModelObject object) {
         String name = object.getName();
         return (name == null || name.isEmpty() ? "" : CallerText.quoted(name) + " ")
                 + "(view object " + CallerText.quoted(object.getId()) + ")";

@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import net.vheerden.archi.mcp.response.ErrorCode;
+import net.vheerden.archi.mcp.response.FieldSelector;
 
 /**
  * The one rule for which arguments a tool reads, applied before any tool runs and to each operation of
@@ -83,14 +84,18 @@ public final class ToolArguments {
     static final String BULK_ANCHOR_REASON = "anchoring is set with the update-view-object tool, which also "
             + "queues inside begin-batch.";
 
+    /** Why a {@code bulk-mutate} {@code update-view-object} refuses {@code parentViewObjectId}. */
+    static final String BULK_REPARENT_REASON = "moving an object to another parent is done with an "
+            + "update-view-object call of its own, applied at once or on approval, outside begin-batch.";
+
     private ToolArguments() {
     }
 
     /**
      * The shape a tool's {@code bulk-mutate} operation is held to: the tool's own, except that the
      * operation's prepare cannot honour every declared key. {@code update-view-object} there does not
-     * set an anchor, so its four anchor keys are refused with the reason rather than dropped. Null for
-     * a null shape.
+     * set an anchor or move an object to another parent, so its four anchor keys and
+     * {@code parentViewObjectId} are refused with the reason rather than dropped. Null for a null shape.
      */
     public static Shape inBulk(Shape shape) {
         if (shape == null || !"update-view-object".equals(shape.tool())) {
@@ -100,6 +105,7 @@ public final class ToolArguments {
         for (String key : List.of("anchorTarget", "anchorEdge", "anchorDx", "anchorDy")) {
             refused.put(key, BULK_ANCHOR_REASON);
         }
+        refused.put("parentViewObjectId", BULK_REPARENT_REASON);
         return new Shape(shape.tool(), shape.declared(), shape.required(), refused);
     }
 
@@ -368,6 +374,51 @@ public final class ToolArguments {
             throw notAString(name, item, "Pass " + name + " as a string.");
         }
         return item == null || ((String) item).isBlank() ? null : (String) item;
+    }
+
+    /**
+     * A query tool's {@code exclude} argument: {@code null} when absent, not an array or empty, otherwise
+     * its field names in the caller's order. Every entry is read before any is judged: one that is not a
+     * string is refused as {@link #textItem} refuses it, a null or blank one by its index, since dropping
+     * it would strip less than the caller asked for; then a name outside {@code valid}, the fields this
+     * tool's results carry, is refused naming them.
+     *
+     * @throws ModelAccessException INVALID_PARAMETER naming the entry
+     */
+    public static List<String> excludeFields(Map<String, ?> args, Set<String> valid) {
+        Object value = args == null ? null : args.get("exclude");
+        if (value != null && !(value instanceof List)) {
+            throw new ModelAccessException("exclude must be an array of field names, got " + describe(value)
+                    + ". Nothing was changed.", ErrorCode.INVALID_PARAMETER, null,
+                    "Pass exclude as an array, e.g. [\"" + valid.stream().sorted().findFirst().orElse("type")
+                            + "\"], or omit it.", null);
+        }
+        if (!(value instanceof List<?> list) || list.isEmpty()) {
+            return null;
+        }
+        String validProse = FieldSelector.excludeFieldsAsProse(valid);
+        List<String> fields = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            Object item = list.get(i);
+            if (item != null && !(item instanceof String)) {
+                throw notAString("each exclude entry", item, "Pass each exclude entry as a string.");
+            }
+            if (item == null || ((String) item).isBlank()) {
+                throw new ModelAccessException("exclude[" + i + "] must name a field, got " + describe(item),
+                        ErrorCode.INVALID_PARAMETER, null,
+                        "Remove the entry, or name one of the valid exclude fields: " + validProse, null);
+            }
+            fields.add((String) item);
+        }
+        for (String field : fields) {
+            if (!valid.contains(field)) {
+                throw new ModelAccessException("Invalid exclude field: " + CallerText.quoted(field)
+                        + (FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)
+                                ? ": no result of this tool carries that field" : ""),
+                        ErrorCode.INVALID_PARAMETER, null, "Valid exclude fields: " + validProse, null);
+            }
+        }
+        return fields;
     }
 
     /**

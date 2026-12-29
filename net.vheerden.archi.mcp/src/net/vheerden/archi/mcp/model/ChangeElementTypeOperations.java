@@ -477,7 +477,9 @@ final class ChangeElementTypeOperations {
         String suggestion = "Use an element type name as create-element takes, such as BusinessRole, "
                 + "ApplicationComponent or Node.";
         if (!(classifier instanceof EClass eClass)) {
-            throw new ModelAccessException(prefix, ErrorCode.INVALID_ELEMENT_TYPE, null, suggestion, null);
+            String correction = TypeNameSuggestion.forElement(name);
+            throw new ModelAccessException("Invalid ArchiMate element type: " + CallerText.bare(name),
+                    ErrorCode.INVALID_ELEMENT_TYPE, position, correction != null ? correction : suggestion, null);
         }
         if (IArchimatePackage.eINSTANCE.getArchimateRelationship().isSuperTypeOf(eClass)) {
             throw new ModelAccessException(prefix + " is a relationship type", ErrorCode.INVALID_ELEMENT_TYPE,

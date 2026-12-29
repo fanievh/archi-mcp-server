@@ -40,7 +40,7 @@ import net.vheerden.archi.mcp.model.routing.EdgeAttachmentCalculator;
  *   <li>{@code vAxisParallelGapP10} (V_p10) &ge; {@link #VP10_FLOOR}
  *       — H5 hub-perimeter-routing-stage Pin 2. Added 2026-05-13
  *       PM late; threshold anchored 2026-05-13 PM late per the diagnostic
- *       (VP10_FLOOR = 4.0 = V4-oracle-JUnit pre-H5 empirical actual; see
+ *       (VP10_FLOOR = 5.2, the actual on the drawn lines; see
  *       {@link #VP10_FLOOR} Javadoc).</li>
  * </ol>
  *
@@ -62,8 +62,8 @@ import net.vheerden.archi.mcp.model.routing.EdgeAttachmentCalculator;
  * terminal-incident segments are outside H5's operative scope per the
  * {@code preservesEndpoints} guard. The conservative targets were aspirational
  * and not achievable from H5's scope alone on this measurement substrate.
- * Constants were re-anchored to the no-regression floor (M4_CEILING=5,
- * VP10_FLOOR=4.0 = empirically measured V4-oracle-JUnit pre-H5 actuals); pins
+ * Constants were re-anchored to the no-regression floor (M4_CEILING=5, VP10_FLOOR=4.0,
+ * both empirically measured at the time; see each constant for later re-anchors); pins
  * function as regression sentinels + a Tier-1 monotonicity guarantee.
  *
  * <p>The "lock the door behind us" mechanism the V4 falsification chain
@@ -334,8 +334,12 @@ public class V4OracleQualityRegressionTest {
      * agent-in-loop gate (zero confirmed bugs) — the real ship-gate.
      * V_p10 was already far below the V4 manual gold 13.30; this is a regression
      * sentinel re-anchored to the new no-regression floor.
+     *
+     * <p><b>Re-anchor 2.0&rarr;5.2 (2026-12-20).</b> The routes did not change; the ruler did. The
+     * assessor now measures each line as drawn, so the stretch inside an element no longer counts as
+     * a run and an end stub does. Left at 2.0 the floor would miss a collapse of more than half.
      */
-    private static final double VP10_FLOOR = 2.0;
+    private static final double VP10_FLOOR = 5.2;
 
     private ViewFixture fixture;
     private LayoutQualityAssessor assessor;
@@ -414,8 +418,8 @@ public class V4OracleQualityRegressionTest {
     /**
      * H5 Pin 2 — V_p10 (vAxisParallelGapP10) regression sentinel.
      * Originally anchored at the V4-oracle-JUnit pre-H5 empirical actual = 4.0;
-     * re-anchored 2026-06-14 to 2.0 (see {@link #VP10_FLOOR} Javadoc —
-     * {@code c10bb8e}).
+     * re-anchored 2026-06-14 to 2.0 ({@code c10bb8e}) and 2026-12-20 to the
+     * current 5.2, measured on the drawn lines (see {@link #VP10_FLOOR} Javadoc).
      *
      * <p>Failure indicates a regression that pushed V_p10 below the no-regression
      * floor (e.g., a routing-pipeline change that collapses intra-corridor
@@ -461,7 +465,8 @@ public class V4OracleQualityRegressionTest {
      * <p><b>Calibration framing.</b> M4_CEILING=5 was anchored at the
      * V4-oracle-JUnit pre-H5 empirical actual per the diagnostic-spike
      * adjudication 2026-05-13 PM late; VP10_FLOOR was re-anchored 2026-06-14 from
-     * 4.0 to 2.0 ({@code c10bb8e} — see {@link #VP10_FLOOR} Javadoc). The
+     * 4.0 to 2.0 ({@code c10bb8e}) and 2026-12-20 to the current 5.2, measured on
+     * the drawn lines (see {@link #VP10_FLOOR} Javadoc). The
      * combined release gate functions as a regression sentinel + Tier-1 monotonicity
      * guarantee — NOT an algorithmic-improvement assertion. See
      * {@link #M4_CEILING} + {@link #VP10_FLOOR} Javadocs for the full

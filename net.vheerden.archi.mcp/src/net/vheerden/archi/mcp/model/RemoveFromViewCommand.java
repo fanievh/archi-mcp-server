@@ -14,6 +14,8 @@ import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.IIdentifier;
 
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
+
 /**
  * GEF Command that removes a diagram object from its immediate parent
  * container (which is the view itself for top-level objects, or a nested
@@ -39,7 +41,7 @@ import com.archimatetool.model.IIdentifier;
  * eContainer at execute time. This is the architectural inverse of the
  * silent-acceptance class, applied at the mutation exit boundary.</p>
  */
-public class RemoveFromViewCommand extends Command implements RemovesViewObject {
+public class RemoveFromViewCommand extends Command implements RemovesViewObject, RecordsWhatItTook {
 
     private final IDiagramModelArchimateObject diagramObject;
     private final IDiagramModelContainer parent;
@@ -52,6 +54,9 @@ public class RemoveFromViewCommand extends Command implements RemovesViewObject 
     private final List<IDiagramModelConnection> attachedConnections;
     // Deferred-capture: populated on first execute(), reused on redo() and undo()
     private List<IDiagramModelConnection> capturedConnections;
+    /** Where each captured connection sat in its ends\' lists before the first execute. */
+    private java.util.Map<IDiagramModelConnection, int[]> slots;
+    private OperationFactsDto taken;
 
     /**
      * Creates a command to remove a diagram object from its immediate parent
@@ -120,6 +125,8 @@ public class RemoveFromViewCommand extends Command implements RemovesViewObject 
             Set<IDiagramModelConnection> all = new LinkedHashSet<>(attachedConnections);
             all.addAll(ViewRemoval.cascade(diagramObject));
             capturedConnections = new ArrayList<>(all);
+            slots = ViewRemoval.slots(capturedConnections);
+            taken = ViewRemoval.taken(diagramObject, parent, capturedConnections, slots);
         }
         for (IDiagramModelConnection conn : capturedConnections) {
             conn.disconnect();
@@ -152,9 +159,8 @@ public class RemoveFromViewCommand extends Command implements RemovesViewObject 
         // Then reconnect all connections.
         // disconnect() preserves internal source/target refs on the connection,
         // so reconnect() can re-add to the source/target connection lists.
-        for (IDiagramModelConnection conn : capturedConnections) {
-            conn.reconnect();
-        }
+        // Each back at the place it held in its ends' lists, not appended after the survivors.
+        ViewRemoval.reconnectInPlace(slots);
     }
 
     /** Package-visible for testing. */
@@ -171,5 +177,10 @@ public class RemoveFromViewCommand extends Command implements RemovesViewObject 
     @Override
     public IDiagramModelComponent removedViewObject() {
         return diagramObject;
+    }
+
+    @Override
+    public OperationFactsDto taken() {
+        return taken;
     }
 }

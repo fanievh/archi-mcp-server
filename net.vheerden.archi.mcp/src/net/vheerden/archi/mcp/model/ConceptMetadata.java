@@ -110,6 +110,17 @@ final class ConceptMetadata {
      * a later key collides with).
      */
     private static String requireMergeableSourceKey(String sourceKey, Map<String, String> merged) {
+        if (sourceKey.isBlank()) {
+            // A blank key would store a property named by the prefix alone, which names nothing.
+            throw new ModelAccessException(
+                    "The source key " + CallerText.quoted(sourceKey) + " is blank, so it would store a property "
+                            + "named '" + SOURCE_PREFIX + "' with nothing after the prefix",
+                    ErrorCode.INVALID_PARAMETER,
+                    "source key: " + CallerText.quoted(sourceKey),
+                    "Send the attribute you are recording — 'tool' or 'file', say — which is stored as '"
+                            + SOURCE_PREFIX + "tool'.",
+                    null);
+        }
         if (sourceKey.startsWith(SOURCE_PREFIX)) {
             // The remainder is what the caller should have sent. When it is blank the key is the
             // bare prefix and names nothing, so there is no bare key to suggest — telling them to

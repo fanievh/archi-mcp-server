@@ -242,6 +242,30 @@ public class TraversalEngineTest {
                 progressMessages.isEmpty());
     }
 
+    @Test
+    public void progressMessage_shouldCountTheElementsReturned_notARelationshipReached() {
+        engine = new TraversalEngine(new SlowAccessor() {
+            @Override public List<RelationshipDto> getRelationshipsForElement(String elementId) {
+                List<RelationshipDto> found = new ArrayList<>(super.getRelationshipsForElement(elementId));
+                if ("A".equals(elementId)) {
+                    found.add(new RelationshipDto("rel-onto-rel", "", "AssociationRelationship", "A", "rel-other"));
+                }
+                return found;
+            }
+        });
+        List<String> messages = new ArrayList<>();
+
+        TraversalEngine.TraversalResult result = engine.execute("A", elem("A"), 3, "outgoing", noFilters(),
+                FieldSelector.FieldPreset.STANDARD, null, (current, total, message) -> messages.add(message));
+
+        String reply = String.valueOf(result);
+        assertTrue("fixture: the relationship was reached: " + reply, reply.contains("rel-onto-rel"));
+        int returned = reply.split("connectedElement=", -1).length - 1;
+        assertTrue("fixture: elements were returned: " + reply, returned > 0);
+        String last = messages.get(messages.size() - 1);
+        assertTrue(last + " for " + reply, last.endsWith(", " + returned + " elements discovered"));
+    }
+
     // ---- Null Progress Callback (3.13) ----
 
     @Test

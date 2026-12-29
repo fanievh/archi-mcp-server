@@ -84,8 +84,11 @@ final class TextUtils {
      * had already done.
      *
      * <p>Fires only for a note, and only when {@code height} is absent and the request supplies
-     * {@code text} or {@code width} — the two inputs that change the wrap. A pure move therefore
-     * never resizes. Groups are excluded deliberately: a group's create-time fit sizes a LABEL
+     * {@code text}, {@code width}, a font component or {@code labelExpression} — the inputs that
+     * change the text drawn or its wrap. A pure move therefore never resizes, nor does a colour.
+     * The text measured is the one Archi draws: the result of the label expression the note will
+     * have, over the text it will have. Both are read from this request and the model, so within one
+     * batch a change still queued for the same note is not seen. Groups are excluded deliberately: a group's create-time fit sizes a LABEL
      * BAND, a different quantity, and a group's height must also contain its children, so fitting
      * one to its label could shrink it away from what it holds. The declined case is that a group
      * renamed to a longer label still clips its label band.</p>
@@ -110,34 +113,37 @@ final class TextUtils {
      * {@code getContent()} measures the wrong quantity — a legend whose content is empty would
      * collapse to the floor.</p>
      *
-     * <p>Lives here rather than in {@code ElementSizer} because it needs the EMF note type, and
-     * {@code ElementSizer} is EMF-free.</p>
+     * <p>A note that cannot be measured keeps its height. Creating one fails instead, because it has
+     * no height to keep; failing an otherwise valid update over a font would be worse than a cut
+     * note.</p>
      *
      * @param target       the object being updated
      * @param text         the interpreted new text, or null when the request leaves it unchanged
      * @param width        the requested width, or null
      * @param height       a non-null value pins the size and declines the fit
-     * @param mergedWidth  the width the object holds after the merge; the wrap is measured against
-     *                     this less {@link ElementSizer#HORIZONTAL_TEXT_INSET}
+     * @param styling      the requested styling, or null; its font components are read
+     * @param labelExpression the requested label expression ("" clears it), or null
+     * @param mergedWidth  the width the object holds after the merge
      * @param mergedHeight the height the object would otherwise hold, returned unchanged when this
      *                     request does not re-fit
      * @param minHeight    floor for the fitted height (the note default)
      * @return the fitted height, or {@code mergedHeight} when the fit does not apply
      */
     static int refitNoteHeight(IDiagramModelObject target, String text, Integer width,
-                               Integer height, int mergedWidth, int mergedHeight, int minHeight) {
-        if (height != null || (text == null && width == null)
+                               Integer height, StylingParams styling, String labelExpression,
+                               int mergedWidth, int mergedHeight, int minHeight) {
+        if (height != null
+                || (text == null && width == null && labelExpression == null && !StylingHelper.changesFont(styling))
                 || !(target instanceof IDiagramModelNote note) || note.isLegend()) {
             return mergedHeight;
         }
-        // A null text means only the width changed, so the STORED content is what re-wraps — and it
-        // is already the rendered form, because escapes are interpreted at write time. A non-null
-        // text has been through interpretEscapes above for the same reason, so both measure as-is.
-        return ElementSizer.fitTextBoxHeightToContentOrElse(
-                (text != null) ? text : note.getContent(),
-                Math.max(1, mergedWidth - ElementSizer.HORIZONTAL_TEXT_INSET),
-                ElementSizer.LABEL_VERTICAL_PADDING, Math.min(minHeight, mergedHeight),
-                Math.max(ElementSizer.MAX_NOTE_HEIGHT, mergedHeight), mergedHeight);
+        // Stored text is already the rendered form, because escapes are interpreted at write time, and
+        // a new text has been through interpretEscapes above, so both measure as they are.
+        int needed = NoteTextFit.neededNoteHeightOrUnmeasured(NoteTextFit.drawnText(note, text, labelExpression),
+                mergedWidth, StylingHelper.fontAfter(note.getFont(), styling));
+        return needed == NoteTextFit.UNMEASURED ? mergedHeight
+                : NoteTextFit.within(needed, Math.min(minHeight, mergedHeight),
+                        Math.max(NoteTextFit.MAX_NOTE_HEIGHT, mergedHeight));
     }
 
     /**

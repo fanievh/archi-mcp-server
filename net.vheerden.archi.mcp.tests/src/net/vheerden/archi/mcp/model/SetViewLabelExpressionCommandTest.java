@@ -165,6 +165,25 @@ public class SetViewLabelExpressionCommandTest {
         assertEquals(1, result.skippedCount());
     }
 
+    @Test
+    public void shouldStampNamelessNote_butSkipNamelessElementAndGroup() {
+        // A note draws its text, not its name, and Archi never names a note, so the name rule that keeps
+        // ${name} from drawing half-empty does not apply to notes. Element objects and groups keep it.
+        IDiagramModelNote note = addNote();
+        IDiagramModelArchimateObject unnamedElement = addElement("");
+        IDiagramModelGroup unnamedGroup = addGroup("");
+        Map<String, Object> params = params(TEMPLATE);
+        params.put("objectTypes", List.of("note", "element", "group"));
+
+        SetViewLabelExpressionResultDto result = prepareAndExecute(params);
+
+        assertEquals(TEMPLATE, labelOf(note));
+        assertNull(labelOf(unnamedElement));
+        assertNull(labelOf(unnamedGroup));
+        assertEquals(1, result.appliedCount());
+        assertEquals(2, result.skippedCount());
+    }
+
     // ---- idempotent re-apply ----
 
     @Test

@@ -37,6 +37,8 @@ import org.w3c.dom.NodeList;
 
 import com.archimatetool.model.IArchimateModel;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Checks every relationship pair the recipe pages declare against the relationship matrix Archi
  * itself enforces, so a recipe cannot tell an agent to make a {@code create-relationship} call
@@ -69,11 +71,6 @@ import com.archimatetool.model.IArchimateModel;
  * of the pairs, and this class checks that statement, not an extraction from English.</p>
  */
 public class RecipeRelationshipMatrixTest {
-
-    private static final String[] RESOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/resources",
-            "../net.vheerden.archi.mcp/resources",
-    };
 
     /** The matrix format this class parses. A different version stops the build rather than mis-reading. */
     private static final String MATRIX_VERSION = "3.2";
@@ -560,18 +557,8 @@ public class RecipeRelationshipMatrixTest {
     // ---- The pages --------------------------------------------------------------------------
 
     private static Map<String, String> recipePages() {
-        Path recipes = null;
-        for (String candidate : RESOURCE_ROOTS) {
-            Path path = Paths.get(candidate, "recipes");
-            if (Files.isDirectory(path)) {
-                recipes = path;
-                break;
-            }
-        }
-        assertTrue("No recipes directory under " + String.join(", ", RESOURCE_ROOTS) + " from "
-                + Paths.get("").toAbsolutePath(), recipes != null);
         Map<String, String> pages = new TreeMap<>();
-        try (Stream<Path> stream = Files.list(recipes)) {
+        try (Stream<Path> stream = Files.list(RepoFiles.path("net.vheerden.archi.mcp/resources/recipes"))) {
             for (Path p : stream.filter(p -> p.toString().endsWith(".md")).collect(Collectors.toList())) {
                 pages.put(p.getFileName().toString(), new String(Files.readAllBytes(p), StandardCharsets.UTF_8));
             }

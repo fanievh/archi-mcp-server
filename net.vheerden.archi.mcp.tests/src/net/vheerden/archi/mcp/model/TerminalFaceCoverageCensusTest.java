@@ -6,7 +6,6 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,6 +19,7 @@ import com.archimatetool.model.IDiagramModelGroup;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.routing.ViewFixture;
 import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 import net.vheerden.archi.mcp.response.dto.BendpointDto;
@@ -674,16 +674,7 @@ public class TerminalFaceCoverageCensusTest {
         }
     }
 
-    /** Locates a fixture on disk, from either the repo root or the test project directory. */
-    private static Path fixtureFile(String name) throws IOException {
-        Path direct = Path.of("net.vheerden.archi.mcp.tests/testdata/" + name + "-fixture.json");
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path nested = Path.of("testdata/" + name + "-fixture.json");
-        if (Files.exists(nested)) {
-            return nested;
-        }
-        throw new IOException("Fixture not found on disk: " + name);
+    private static Path fixtureFile(String name) {
+        return RepoFiles.path("net.vheerden.archi.mcp.tests/testdata/" + name + "-fixture.json");
     }
 }

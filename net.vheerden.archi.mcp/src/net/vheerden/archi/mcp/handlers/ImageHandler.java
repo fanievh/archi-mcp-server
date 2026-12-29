@@ -17,6 +17,7 @@ import net.vheerden.archi.mcp.model.ArchiModelAccessor;
 import net.vheerden.archi.mcp.model.ModelAccessException;
 import net.vheerden.archi.mcp.model.ToolArguments;
 import net.vheerden.archi.mcp.model.NoModelLoadedException;
+import net.vheerden.archi.mcp.registry.CallWarnings;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
@@ -173,19 +174,9 @@ public class ImageHandler {
         imagesProp.put("items", entrySchema);
         imagesProp.put("maxItems", BulkOperation.MAX_OPERATIONS);
         imagesProp.put("description",
-                "BATCH FORM. Import many images in one call — each entry takes the same "
-                        + "filePath / url / imageData / filename parameters as the single form, and "
-                        + "exactly one source per entry. Use this instead of calling the tool once "
-                        + "per icon. Max " + BulkOperation.MAX_OPERATIONS + " entries (the same cap "
-                        + "bulk-mutate uses); the 1MB limit still applies to each image. "
-                        + "Mutually exclusive with the top-level filePath/url/imageData. "
-                        + "Entries are independent: the response reports every image that landed "
-                        + "with its archive path, and every entry that failed with its reason, so a "
-                        + "partial batch never needs re-sending whole. "
-                        + "Entries are imported one after another, and a url entry can wait out its "
-                        + "connect and download timeouts before failing — so a large batch of urls "
-                        + "is a long-running call. Prefer filePath, and download first, when "
-                        + "importing many.");
+                "BATCH FORM. Import many images in one call — each entry takes the same filePath / url / imageData / filename parameters as the single form, and exactly one source per entry. Use this instead of calling the tool once per icon. Max "
+                + BulkOperation.MAX_OPERATIONS
+                + " entries (the same cap bulk-mutate uses); the 1MB limit still applies to each image. Mutually exclusive with the top-level filePath/url/imageData. Entries are independent: the response reports every image that landed with its archive path, and every entry that failed with its reason, so a partial batch never needs re-sending whole. Entries are imported one after another, and a url entry can wait out its connect and download timeouts before failing — so a large batch of urls is a long-running call. Prefer filePath, and download first, when importing many.");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("images", imagesProp);
@@ -200,8 +191,9 @@ public class ImageHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-image-to-model")
-                .description("[Images] Import an image (icon) into the model archive for use on view objects. "
-                        + "Preferred: filePath (local file) or url (HTTP download) — these bypass LLM text channel "
+                .description("[Images] Import an image (icon) into the model archive for use on view objects."
+                        + ResourceHandler.toolTopicPointer("add-image-to-model")
+                        + " Preferred: filePath (local file) or url (HTTP download) — these bypass LLM text channel "
                         + "and avoid base64 corruption. Fallback: imageData (base64). "
                         + "Provide exactly ONE of filePath, url, or imageData per image. "
                         + "Importing several images? Pass the 'images' array instead of calling this "
@@ -438,8 +430,8 @@ public class ImageHandler {
                 "Set imagePosition to control placement: bottom-left (recommended), top-right (default), fill, etc.",
                 "Images are deduplicated — re-importing the same bytes returns the existing path"));
         if (!failures.isEmpty()) {
-            nextSteps.add("Retry only the indices listed in failures — the imported images are "
-                    + "already in the archive and re-sending them is unnecessary");
+            nextSteps.add(CallWarnings.record("Retry only the indices listed in failures — the imported images are "
+                    + "already in the archive and re-sending them is unnecessary"));
         }
 
         String modelVersion = accessor.getModelVersion();

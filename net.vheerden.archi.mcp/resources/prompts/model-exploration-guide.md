@@ -5,7 +5,7 @@
 Follow this sequence when exploring any ArchiMate model:
 
 0. **`get-models` (when more than one model may be open)** — Lists the open models with their ids. With two or more open, pass `modelId` on every call: a change that names no model is refused with `MODEL_AMBIGUOUS`, and a read follows whichever model is active in Archi.
-1. **`get-model-info`** — Always call first. Returns model name, element/relationship/view counts, type distributions, layer distributions, `specializationCount`, and model-size-aware `nextSteps` suggestions.
+1. **`get-model-info`** — Always call first. Returns model name, element/relationship/view counts, type distributions, layer distributions, `specializationCount`, and, in full replies, model-size-aware `nextSteps` suggestions.
 2. **`list-specializations` (conditional)** — If `specializationCount > 0`, call this next to learn the model's specialization vocabulary before searching or creating elements. The catalog changes how subsequent searches and creations should be framed.
 3. **Targeted search** — Use `search-elements` with text queries and type/layer/specialization filters to find specific elements.
 4. **Traverse from anchors** — Use `get-relationships` on discovered elements to map dependencies and connections.
@@ -69,7 +69,7 @@ The `get-model-info` response provides planning data:
 
 | Goal | Preferred Tool | Why |
 |------|---------------|-----|
-| Understand model scope | `get-model-info` | Provides counts, distributions, and scale-aware next steps |
+| Understand model scope | `get-model-info` | Provides counts and distributions |
 | Find elements by name/description | `search-elements` with `query` | Full-text search across names, docs, properties |
 | Find elements by type | `search-elements` with `type` | Filtered search returns only matching types |
 | List all views/diagrams | `get-views` | Returns view names, viewpoints, folder paths |
@@ -90,7 +90,7 @@ The `get-model-info` response provides planning data:
 
 ## Dynamic nextSteps
 
-The `get-model-info` response includes a `nextSteps` array with model-size-aware recommendations. These suggestions are tailored to the actual model's element count and composition, providing contextually appropriate guidance at the point of first contact. Follow these suggestions as your starting point.
+When the server sends full replies (off by default), the `get-model-info` response includes a `nextSteps` array with model-size-aware recommendations. These suggestions are tailored to the actual model's element count and composition, providing contextually appropriate guidance at the point of first contact. Follow these suggestions as your starting point.
 
 ## Specialization-Aware Creation
 

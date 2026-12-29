@@ -2,6 +2,8 @@ package net.vheerden.archi.mcp.model;
 
 import java.util.List;
 
+import net.vheerden.archi.mcp.model.routing.EgressOutcome;
+
 import com.archimatetool.editor.model.commands.NonNotifyingCompoundCommand;
 
 /**
@@ -22,16 +24,27 @@ final class AutoRoutePassResult {
     final List<String> hiddenLabelIds;
     /** The self-connections this pass did not route, each left with its loop. */
     final List<String> selfConnectionIds;
+    /**
+     * What the terminal-egress pass did on the routes this pass writes; null when the pass routed
+     * nothing (only self-connections, each left its loop), so no egress check ran.
+     */
+    final EgressOutcome egress;
 
     AutoRoutePassResult(NonNotifyingCompoundCommand compound, int routedCount,
             int labelsOptimized, boolean routerTypeSwitched, List<String> hiddenLabelIds,
-            List<String> selfConnectionIds) {
+            List<String> selfConnectionIds, EgressOutcome egress) {
+        this.egress = egress;
         this.compound = compound;
         this.routedCount = routedCount;
         this.labelsOptimized = labelsOptimized;
         this.routerTypeSwitched = routerTypeSwitched;
         this.hiddenLabelIds = (hiddenLabelIds != null) ? hiddenLabelIds : List.of();
         this.selfConnectionIds = (selfConnectionIds != null) ? selfConnectionIds : List.of();
+    }
+
+    /** The egress outcome of {@code pass}, or null when there was no pass or it routed nothing. */
+    static EgressOutcome egressOf(AutoRoutePassResult pass) {
+        return pass != null ? pass.egress : null;
     }
 
     /** The self-connections {@code pass} did not route, or none when there was no pass. */

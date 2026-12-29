@@ -462,6 +462,19 @@ final class StylingHelper {
         }
     }
 
+    /** Whether {@code styling} asks for a font change: a name, a size or a style. */
+    static boolean changesFont(StylingParams styling) {
+        return styling != null
+                && (styling.fontName() != null || styling.fontSize() != null || styling.fontStyle() != null);
+    }
+
+    /** The font string an object holding {@code existing} carries once {@code styling} is applied to it. */
+    static String fontAfter(String existing, StylingParams styling) {
+        return changesFont(styling)
+                ? assembleFontString(existing, styling.fontName(), styling.fontSize(), styling.fontStyle())
+                : existing;
+    }
+
     /**
      * Assembles a composite font string from the existing string + any non-null override
      * components, against Archi's default view font read now ({@link DefaultViewFont#read()}).
@@ -664,12 +677,8 @@ final class StylingHelper {
         // Typography — fontName/fontSize/fontStyle ride on IFontAttribute.setFont(String).
         // The composite-string is merged via assembleFontString so partial updates preserve
         // unspecified components.
-        if ((styling.fontName() != null || styling.fontSize() != null || styling.fontStyle() != null)
-                && diagramObj instanceof IFontAttribute fa) {
-            String existing = fa.getFont();
-            String merged = assembleFontString(existing,
-                    styling.fontName(), styling.fontSize(), styling.fontStyle());
-            fa.setFont(merged);
+        if (changesFont(styling) && diagramObj instanceof IFontAttribute fa) {
+            fa.setFont(fontAfter(fa.getFont(), styling));
         }
         // gradient — typed setter on IDiagramModelObject. Empty string clears to default (-1).
         if (styling.gradient() != null) {
@@ -1199,12 +1208,12 @@ final class StylingHelper {
      *       the connection's own name.</li>
      * </ul>
      *
-     * @param queuedVisibility connection id → visibility a queued command will set, or null outside
-     *                         batch mode; see {@link LabelVisibilityReadback#isShown}
+     * @param queued the visibility and relationship names an open batch has queued, or null outside
+     *               batch mode
      * @return the label text (never null); empty string when nothing is displayed
      */
-    static String resolveConnectionLabelText(IDiagramModelConnection conn, Map<String, Boolean> queuedVisibility) {
-        if (!LabelVisibilityReadback.isShown(conn, queuedVisibility)) {
+    static String resolveConnectionLabelText(IDiagramModelConnection conn, QueuedLabels queued) {
+        if (!LabelVisibilityReadback.isShown(conn, QueuedLabels.visibilityOf(queued))) {
             return "";
         }
         if (conn instanceof IDiagramModelArchimateConnection archConn) {
@@ -1213,7 +1222,7 @@ final class StylingHelper {
                 return labelExpression;
             }
             IArchimateRelationship rel = archConn.getArchimateRelationship();
-            return (rel != null && rel.getName() != null) ? rel.getName() : "";
+            return rel != null ? QueuedLabels.nameOf(rel, queued) : "";
         }
         String name = conn.getName();
         return name != null ? name : "";

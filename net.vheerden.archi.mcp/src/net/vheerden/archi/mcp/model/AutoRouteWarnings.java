@@ -8,12 +8,12 @@ import java.util.Map;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.gef.commands.Command;
+import org.eclipse.gef.commands.CompoundCommand;
 
 import com.archimatetool.model.IArchimateDiagramModel;
 import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelConnection;
-import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelGroup;
 import com.archimatetool.model.IDiagramModelNote;
 import com.archimatetool.model.IDiagramModelObject;
@@ -242,10 +242,43 @@ final class AutoRouteWarnings {
      * {@link #withLayoutOverNotes}). One call per result site, so each site reads the same.
      */
     static AutoLayoutAndRouteResultDto withLayoutWarnings(AutoLayoutAndRouteResultDto dto,
-            List<String> selfConnectionIds, IArchimateDiagramModel view, Command layout, DispatchArm arm,
-            MutationDispatcher dispatcher, String sessionId) {
-        return withLayoutOverNotes(withSelfConnectionsKeptByLayout(dto, selfConnectionIds), view, layout, arm,
+            List<String> selfConnectionIds, EgressOutcome egress, IArchimateDiagramModel view, Command layout,
+            DispatchArm arm, MutationDispatcher dispatcher, String sessionId) {
+        return withLayoutOverNotes(withEgress(withSelfConnectionsKeptByLayout(dto, selfConnectionIds), egress, arm),
+                view, layout, arm, dispatcher, sessionId);
+    }
+
+    /**
+     * {@link #withLayoutWarnings} for grouped mode, which also carries anchored objects along: after those
+     * warnings, where it left them badly placed ({@link FollowerPlacementWarnings}).
+     */
+    static AutoLayoutAndRouteResultDto withGroupedLayoutWarnings(AutoLayoutAndRouteResultDto dto,
+            List<String> selfConnectionIds, EgressOutcome egress, IArchimateDiagramModel view, CompoundCommand layout,
+            DispatchArm arm, MutationDispatcher dispatcher, String sessionId) {
+        AutoLayoutAndRouteResultDto warned = withLayoutWarnings(dto, selfConnectionIds, egress, view, layout, arm,
                 dispatcher, sessionId);
+        List<StructuredWarningDto> followers = FollowerPlacementWarnings.besideLayoutOverNotes(view, layout, arm,
+                dispatcher, sessionId);
+        return followers.isEmpty() ? warned : warned.withStructuredWarnings(
+                CascadeOverlapWarning.alongside(warned.structuredWarnings(), followers));
+    }
+
+    /**
+     * {@code dto} with the egress warnings of the routing pass whose routes the layout writes (as
+     * {@code auto-route-connections} reports them) and {@code egressCoverage} {@code "checked"}; or,
+     * when {@code egress} is null because the routes are the layout engine's own and no egress pass
+     * judged them, {@code egressCoverage} {@code "not-checked"} and no egress warning.
+     */
+    static AutoLayoutAndRouteResultDto withEgress(AutoLayoutAndRouteResultDto dto, EgressOutcome egress,
+            DispatchArm arm) {
+        if (egress == null) {
+            return dto.withEgressCoverage(LayoutQualityAssessor.COVERAGE_NOT_CHECKED);
+        }
+        List<StructuredWarningDto> structured = dto.structuredWarnings() == null ? new ArrayList<>()
+                : new ArrayList<>(dto.structuredWarnings());
+        emitEgressOutcome(egress, arm, new ArrayList<>(), structured);
+        return dto.withStructuredWarnings(List.copyOf(structured))
+                .withEgressCoverage(LayoutQualityAssessor.COVERAGE_CHECKED);
     }
 
     /**
@@ -253,63 +286,33 @@ final class AutoRouteWarnings {
      * note the layout leaves overlapping an object that is not a note, or {@code dto} itself when
      * there is none (and on a view without notes nothing is computed).
      *
-     * <p>The geometry is the layout's: each object's rectangle is the one the last
-     * {@code UpdateViewObjectCommand} in {@code layout} gives it, else its own, and an absolute
-     * position climbs those rectangles through its containers. So the reading is the same on every
-     * arm: once the layout is applied it is the view's, and in a batch or awaiting approval it is the
-     * layout the call computed. A pair is judged as {@code assess-layout} judges it: boxes of no
-     * width or height are not drawn and are skipped, the overlap is strict, and a note is not flagged
-     * against the container that directly holds it.</p>
-     *
-     * <p>On the queued arm the objects are those the open batch will leave on the view
-     * ({@link StagedViewState#objectsOn}): a note the batch placed earlier is there when the layout
-     * is, though it is not on the view yet. An object the batch has not attached is climbed through
-     * the container its add names, and a rectangle the batch's last bounds update gives an object is
-     * its own unless the layout moves it. The other arms read the view as it is.</p>
+     * <p>The geometry is the layout's, read as {@link PlannedGeometry} reads it. A pair is judged as
+     * {@code assess-layout} judges it: boxes of no width or height are not drawn and are skipped, the
+     * overlap is strict, and a note is not flagged against the container that directly holds it.</p>
      *
      * @param dispatcher the session's dispatcher, read on the queued arm only; may be null
      */
     static AutoLayoutAndRouteResultDto withLayoutOverNotes(AutoLayoutAndRouteResultDto dto,
             IArchimateDiagramModel view, Command layout, DispatchArm arm, MutationDispatcher dispatcher,
             String sessionId) {
-        List<IDiagramModelObject> objects = new ArrayList<>();
-        Map<String, IDiagramModelContainer> parents = Map.of();
-        Map<IDiagramModelObject, int[]> laidOut = new java.util.HashMap<>();
-        if (arm == DispatchArm.QUEUED && dispatcher != null) {
-            StagedViewState staged = StagedViewState.of(dispatcher, sessionId, null);
-            objects.addAll(staged.objectsOn(view));
-            parents = staged.stagedParents();
-            for (Command leaf : staged.leaves()) {
-                if (leaf instanceof UpdateViewObjectCommand update && update.getDiagramObject() != null
-                        && !NamedAxes.NONE.equals(update.getAxes())) {
-                    laidOut.put(update.getDiagramObject(), new int[] { update.getNewX(), update.getNewY(),
-                            update.getNewWidth(), update.getNewHeight() });
-                }
-            }
-        } else {
-            collect(view, objects);
-        }
+        PlannedGeometry plan = new PlannedGeometry(view, arm, dispatcher, sessionId);
+        List<IDiagramModelObject> objects = plan.objects();
         if (objects.stream().noneMatch(o -> o instanceof IDiagramModelNote)) {
             return dto;
         }
-        MutationContext.forEachCommand(layout, leaf -> {
-            if (leaf instanceof UpdateViewObjectCommand update && update.getDiagramObject() != null) {
-                laidOut.put(update.getDiagramObject(), new int[] { update.getNewX(), update.getNewY(),
-                        update.getNewWidth(), update.getNewHeight() });
-            }
-        });
+        plan.with(layout);
         List<String> noteIds = new ArrayList<>();
         List<String> pairs = new ArrayList<>();
         int count = 0;
         for (IDiagramModelObject note : objects) {
-            int[] n = absolute(note, laidOut, parents);
-            if (!(note instanceof IDiagramModelNote) || n[2] <= 0 || n[3] <= 0) {
+            int[] n = plan.absolute(note);
+            if (!(note instanceof IDiagramModelNote) || !PlannedGeometry.drawn(n)) {
                 continue;
             }
             for (IDiagramModelObject other : objects) {
-                int[] o = absolute(other, laidOut, parents);
-                if (other instanceof IDiagramModelNote || other == parentOf(note, parents) || o[2] <= 0 || o[3] <= 0
-                        || !(n[0] < o[0] + o[2] && n[0] + n[2] > o[0] && n[1] < o[1] + o[3] && n[1] + n[3] > o[1])) {
+                int[] o = plan.absolute(other);
+                if (other instanceof IDiagramModelNote || other == plan.parentOf(note) || !PlannedGeometry.drawn(o)
+                        || !PlannedGeometry.overlap(n, o)) {
                     continue;
                 }
                 count++;
@@ -349,49 +352,6 @@ final class AutoRouteWarnings {
             + "(note, object) pair, as assess-layout's noteOverlapCount counts them. Move each note clear with "
             + AutoRouteWarnings.NOTE_MOVE_REMEDY_TOOL + ", or re-add it with add-note-to-view position below-content, which "
             + "places it below the content and every other note.";
-
-    private static void collect(IDiagramModelContainer container, List<IDiagramModelObject> into) {
-        for (IDiagramModelObject child : container.getChildren()) {
-            into.add(child);
-            if (child instanceof IDiagramModelContainer nested) {
-                collect(nested, into);
-            }
-        }
-    }
-
-    /**
-     * {@code object}'s rectangle in canvas coordinates, each rectangle on the climb as {@code laidOut}
-     * gives it. An object not attached yet climbs through the container its staged add names in
-     * {@code parents}; the climb is bounded against a malformed queue.
-     */
-    private static int[] absolute(IDiagramModelObject object, Map<IDiagramModelObject, int[]> laidOut,
-            Map<String, IDiagramModelContainer> parents) {
-        int[] own = rectangle(object, laidOut);
-        int x = own[0];
-        int y = own[1];
-        int queuedHops = object.eContainer() == null ? 1 : 0;
-        Object up = parentOf(object, parents);
-        while (up instanceof IDiagramModelObject container && queuedHops <= parents.size()) {
-            int[] offset = rectangle(container, laidOut);
-            x += offset[0];
-            y += offset[1];
-            queuedHops += container.eContainer() == null ? 1 : 0;
-            up = parentOf(container, parents);
-        }
-        return new int[] { x, y, own[2], own[3] };
-    }
-
-    /** The live container of {@code object}, or the one its staged add names when it is not attached yet. */
-    private static Object parentOf(IDiagramModelObject object, Map<String, IDiagramModelContainer> parents) {
-        EObject live = object.eContainer();
-        return live != null ? live : parents.get(object.getId());
-    }
-
-    private static int[] rectangle(IDiagramModelObject object, Map<IDiagramModelObject, int[]> laidOut) {
-        int[] staged = laidOut.get(object);
-        return staged != null ? staged : new int[] { object.getBounds().getX(), object.getBounds().getY(),
-                object.getBounds().getWidth(), object.getBounds().getHeight() };
-    }
 
     /** The kept clause wherever nothing can change them before the response is read. */
     private static final String KEPT_AS_STORED =
@@ -455,11 +415,36 @@ final class AutoRouteWarnings {
      */
     static void emitEgressOutcome(EgressOutcome egress, DispatchArm arm,
             List<String> warnings, List<StructuredWarningDto> structuredWarnings) {
-        if (egress == null) {
-            return;
+        emitEgressOutcomes(java.util.Collections.singletonList(egress), arm, warnings, structuredWarnings);
+    }
+
+    /**
+     * Emits the egress warnings for every routing pass whose routes the call writes, read after the
+     * last of them: the first pass and each {@code autoNudge} re-route. A re-route routes only the
+     * connections the passes before it failed, so the passes judge disjoint routes and their
+     * outcomes add up: the rollbacks are summed into one layout-bound entry, and the hugging
+     * connections of every pre-gated pass are named in one pre-gated entry, with the gap of the
+     * last pass that skipped. {@code null} outcomes are passed over.
+     */
+    static void emitEgressOutcomes(List<EgressOutcome> passes, DispatchArm arm,
+            List<String> warnings, List<StructuredWarningDto> structuredWarnings) {
+        int rolledBack = 0;
+        Double gap = null;
+        List<String> hugging = new ArrayList<>();
+        for (EgressOutcome pass : passes) {
+            if (pass == null) {
+                continue;
+            }
+            rolledBack += pass.rolledBack();
+            if (pass.preGated()) {
+                gap = pass.preGateGapP10();
+                pass.huggingConnectionIds().stream().filter(id -> !hugging.contains(id)).forEach(hugging::add);
+            }
         }
-        emitEgressLiftLayoutBound(egress.rolledBack(), arm, warnings, structuredWarnings);
-        emitEgressLiftPreGated(egress, arm, warnings, structuredWarnings);
+        emitEgressLiftLayoutBound(rolledBack, arm, warnings, structuredWarnings);
+        if (gap != null) {
+            emitEgressLiftPreGated(new EgressOutcome(0, gap, hugging), arm, warnings, structuredWarnings);
+        }
     }
 
     /**
@@ -470,10 +455,10 @@ final class AutoRouteWarnings {
      * held before the call, and not quite the routes it writes either: a later stage spreads shared
      * ports along their faces. So the message dates the gap to the pass, and {@code assess-layout}
      * can read a different gap on the written routes. The ids of the hugging connections ride as
-     * {@code remediationViolatorIds}: counted on the first routing pass's clear routes after the
-     * spread. A violated route written under {@code force} is not counted, and with
-     * {@code autoNudge} the re-route's outcome is not reported and the first pass's routes are not
-     * re-judged against the faces the nudge moved.
+     * {@code remediationViolatorIds}: counted on every route the pass writes after the spread,
+     * a violated route written under {@code force} included, and with {@code autoNudge} on each
+     * re-route's routes too ({@link #emitEgressOutcomes}). A route the first pass wrote is not
+     * re-judged against faces a later nudge moved.
      */
     static void emitEgressLiftPreGated(EgressOutcome egress, DispatchArm arm,
             List<String> warnings, List<StructuredWarningDto> structuredWarnings) {

@@ -152,7 +152,7 @@ public class ElementOmissionSurfaceParityTest {
     /** Description plus every input-schema property description — all of what a client is served. */
     private String servedSurfaceOf(CommandRegistry registry, String toolName) {
         McpSchema.Tool tool = toolNamed(registry, toolName);
-        StringBuilder surface = new StringBuilder(tool.description());
+        StringBuilder surface = new StringBuilder(net.vheerden.archi.mcp.registry.PublishedText.of(tool));
         Map<String, Object> props = tool.inputSchema() == null ? null : tool.inputSchema().properties();
         if (props != null) {
             for (Object value : props.values()) {

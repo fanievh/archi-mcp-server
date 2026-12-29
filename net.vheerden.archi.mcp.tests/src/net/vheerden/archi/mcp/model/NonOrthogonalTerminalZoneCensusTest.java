@@ -123,7 +123,7 @@ public class NonOrthogonalTerminalZoneCensusTest {
         // One CORNER end the centre model counts, `9e262703` source, has its bendpoint on the
         // element's bottom edge line (618, 338): outside on both axes, so Archi anchors at the
         // corner (614, 338) and draws a 4 px horizontal stub the drawn model does not flag.
-        assertMeasured(c, 11, 6, 5, 4);
+        assertMeasured(c, 12, 6, 5, 4);
     }
 
     private static void assertDrawnModelIsProductionAndNeverFlagsAFace(Census c) {

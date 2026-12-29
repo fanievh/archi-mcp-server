@@ -2,8 +2,9 @@ package net.vheerden.archi.mcp.model.routing;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,7 +42,8 @@ public class OrthogonalVisibilityGraph {
     private final int margin;
     private final int perimeterMargin;
     private final boolean inclusiveBoundaries;
-    private final Map<VisNode, List<VisEdge>> adjacency = new HashMap<>();
+    /** By position, never by hash: a node's hash holds an enum's, which differs from one JVM to the next. */
+    private final Map<VisNode, List<VisEdge>> adjacency = new LinkedHashMap<>();
     private List<ExpandedRect> expandedObstacles = Collections.emptyList();
 
     public OrthogonalVisibilityGraph() {
@@ -141,10 +143,9 @@ public class OrthogonalVisibilityGraph {
         Set<VisNode> scanNodes = computeScanIntersections(nodes);
         nodes.addAll(scanNodes);
 
-        // Initialize adjacency for all nodes
-        for (VisNode n : nodes) {
-            adjacency.put(n, new ArrayList<>());
-        }
+        // Initialize adjacency for all nodes, in position order
+        nodes.stream().sorted(Comparator.comparingInt(VisNode::x).thenComparingInt(VisNode::y)
+                .thenComparing(VisNode::type)).forEach(n -> adjacency.put(n, new ArrayList<>()));
 
         // Step 5: Build edges between co-linear, unblocked node pairs
         buildEdges();
@@ -348,9 +349,9 @@ public class OrthogonalVisibilityGraph {
      */
     private void buildEdges() {
         // Group nodes by x-coordinate (vertical scan lines)
-        Map<Integer, List<VisNode>> byX = new HashMap<>();
+        Map<Integer, List<VisNode>> byX = new LinkedHashMap<>();
         // Group nodes by y-coordinate (horizontal scan lines)
-        Map<Integer, List<VisNode>> byY = new HashMap<>();
+        Map<Integer, List<VisNode>> byY = new LinkedHashMap<>();
 
         for (VisNode n : adjacency.keySet()) {
             byX.computeIfAbsent(n.x(), k -> new ArrayList<>()).add(n);

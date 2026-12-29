@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pure-geometry two-phase crossing minimizer for grouped views.
@@ -92,14 +93,25 @@ class CrossingMinimizer {
      */
     OptimizationResult optimize(List<GroupInfo> groups, List<InterGroupEdge> edges,
                                 boolean reverseSweep) {
+        return optimize(groups, edges, reverseSweep, Set.of());
+    }
+
+    /**
+     * As {@link #optimize(List, List, boolean)}, leaving some groups in the order they have. Their
+     * elements and lines still count, so both crossing counts describe the order that is returned.
+     *
+     * @param fixedGroupIds groups that are never reordered; ids of other things are ignored
+     */
+    OptimizationResult optimize(List<GroupInfo> groups, List<InterGroupEdge> edges,
+                                boolean reverseSweep, Set<String> fixedGroupIds) {
         if (groups == null || groups.isEmpty() || edges == null || edges.isEmpty()) {
             return new OptimizationResult(0, 0, List.of(), Map.of(), 0);
         }
 
-        // Filter groups with > 1 element (single-element groups can't be reordered)
+        // Filter groups with > 1 element (single-element groups can't be reordered) and not held
         List<GroupInfo> optimizableGroups = new ArrayList<>();
         for (GroupInfo group : groups) {
-            if (group.elementIds().size() > 1) {
+            if (group.elementIds().size() > 1 && !fixedGroupIds.contains(group.groupId())) {
                 optimizableGroups.add(group);
             }
         }

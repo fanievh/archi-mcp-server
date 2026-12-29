@@ -1,5 +1,7 @@
 package net.vheerden.archi.mcp.response;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import net.vheerden.archi.mcp.response.FieldSelector.FieldPreset;
@@ -7,11 +9,11 @@ import net.vheerden.archi.mcp.response.FieldSelector.FieldPreset;
 /**
  * Token estimation utility for dry-run cost estimation.
  *
- * <p>Estimates approximate token counts for query results based on item count,
- * field preset, and item type. Uses character-per-item heuristics divided by
- * a standard chars-per-token ratio.</p>
+ * <p>Estimates approximate token counts for query results. Element rows are priced on the
+ * characters the caller measured for them; every other row on a character width per item, by field
+ * preset and item type. The total is divided by a standard chars-per-token ratio.</p>
  *
- * <p><strong>Architecture boundary:</strong> This class imports only
+ * <p><strong>Architecture boundary:</strong> This class takes numbers, never DTOs, and imports only
  * {@link FieldSelector.FieldPreset}. It has no handler, model, or session dependencies.</p>
  */
 public final class CostEstimator {
@@ -31,76 +33,16 @@ public final class CostEstimator {
 	// fixture cannot support. A future re-measurement should round the same way rather than
 	// pinning an exact byte count.
 	//
-	// The bound is 1.85% rather than the 1.1% this paragraph used to claim, and it is worth saying
-	// which pairs set it, because three of them exceeded the old figure: RELATIONSHIP_MINIMAL is
-	// the widest at 54 -> 55 = 1.85%, then ELEMENT_MINIMAL and ELEMENT_SUMMARY_MINIMAL at
-	// 81 -> 80 = 1.23%. A rounding step of 5 is a larger fraction of a narrow width than of a wide
-	// one, so it is always the smallest constants that set this bound, and adding a narrower one
-	// would move it again.
+	// The pairs that set the bound are RELATIONSHIP_MINIMAL at 54 -> 55 = 1.85%, then
+	// ELEMENT_SUMMARY_MINIMAL at 81 -> 80 = 1.23%. A rounding step of 5 is a larger fraction of a
+	// narrow width than of a wide one, so it is always the smallest constants that set this bound,
+	// and adding a narrower one would move it again.
 	//
-	// ELEMENT_STANDARD_CHARS is the one constant here that is NOT a rounding: it is 250 against a
-	// measured 262, which is 4.6% away and is a deliberate choice made for the reason its own
-	// Javadoc gives. Reading this paragraph as covering it would be reading it as a claim about a
-	// constant it has never described.
-
-	/**
-	 * Minimal is {@code id} and {@code name} only: measured 81 chars on 2026-09-05 by the same
-	 * method as the view and relationship widths below, rounded to 80.
-	 *
-	 * <p>This is the first measurement this constant has had. The previous 60 was a
-	 * pre-measurement estimate, and it was 26% low -- outside the accuracy these estimates are
-	 * held to, in the direction that under-charges the caller.</p>
-	 */
-	static final int ELEMENT_MINIMAL_CHARS = 80;
-
-	/**
-	 * Measured 262 chars against the census fixture for an element carrying {@code documentation}.
-	 * Left at the 250 it was set to independently of any measurement: 4.6% apart is well inside
-	 * the accuracy contract, and this width doubles as the control that validates the measurement
-	 * method itself.
-	 *
-	 * <p><strong>No single value can hold the accuracy contract for this width, and this one is
-	 * the best available.</strong> Re-measured on 2026-09-05 over the 1959 elements in the eight
-	 * captured reference models -- rebuilt from the stored models and put through the real field
-	 * selector, so these are the widths the serializer really emits and not a reconstruction:</p>
-	 *
-	 * <pre>
-	 *   216  233  268  240  247  255  368  368      chars per standard element row, one per model
-	 * </pre>
-	 *
-	 * <p>That is a 1.70x spread against an accuracy band that spans at most 1.2/0.8 = 1.50x, so the
-	 * disjointness is arithmetic rather than a matter of choosing better: holding the narrowest
-	 * model needs a width of at most 259 and holding the widest needs at least 295. Sweeping every
-	 * candidate from 150 to 450, the fewest models any single width can hold is six of eight, and
-	 * the whole range 215 to 255 achieves it. The shipped 250 is inside that optimal set. Moving it
-	 * toward the widest models would make the estimator worse, not better: 262 misses three models,
-	 * 283 misses four, and the widest model's own 368 misses six.
-	 *
-	 * <p>The spread is drift rather than noise. The two newest models are about 40% wider than the
-	 * six older ones -- longer names, roughly double the documentation, and properties on 28-49% of
-	 * elements against 0-18% -- so a measurement taken against any one model is a measurement of
-	 * when that model was captured. That is also why a width derived from the elements actually in
-	 * hand, rather than a constant, is the only thing that could hold the contract across this
-	 * range; it is a different shape of change and is tracked separately.</p>
-	 *
-	 * <p>All eight models are one lineage rather than a sample of real models in general, so this
-	 * is evidence about the spread a single corpus contains, which is the point being made.</p>
-	 */
-	static final int ELEMENT_STANDARD_CHARS = 250;
-
-	/**
-	 * Equal to {@link #ELEMENT_STANDARD_CHARS}, and equal by derivation rather than by
-	 * coincidence: {@code FieldSelector} defines the full element field set as the standard one,
-	 * so the full preset selects exactly the fields standard selects and the serializer emits the
-	 * identical row. There is no measurement of its own to record because there is no distinct row
-	 * to measure.
-	 *
-	 * <p><strong>Moving one of these two without the other is a defect rather than a choice.</strong>
-	 * Two tests pin them equal, one of them in a different class from this constant's own, so an
-	 * estimator-only test run will not show the second failing. If a future field set makes the
-	 * full preset genuinely wider, measure it and move both pins deliberately.</p>
-	 */
-	static final int ELEMENT_FULL_CHARS = 250;
+	// Element rows have no width here. Over the 1959 elements of eight captured reference models a
+	// standard element row averages from 216 to 368 chars per model, a 1.70x spread that no single
+	// width can hold within 20%: names, documentation and properties are the author's own text. The
+	// caller holds the elements when it estimates, so it measures the rows it would send
+	// (ResponseFormatter.elementChars) and passes their characters in.
 
 	/**
 	 * View widths, measured 2026-09-04 by serializing a census-calibrated
@@ -348,12 +290,12 @@ public final class CostEstimator {
 	 * appears only on the paged branch of three of the six call sites, and {@code get-view-contents}
 	 * and {@code get-relationships} are not paged and never carry one at all -- so a constant
 	 * widened to include it would be more than 20% out on every unpaginated response, which is
-	 * asserted rather than asserted-of.</p>
+	 * asserted rather than asserted-of. A dry run whose matches exceed one page says so instead.</p>
 	 *
-	 * <p>The response format is the larger omission of the three and the least visible. The dry-run
-	 * branch returns above the format branches at every one of the six call sites, so one estimate
-	 * is published for {@code json}, {@code graph} and {@code summary} alike, anchored on
-	 * {@code json}. That over-reports a narrower format rather than under-reporting it, but a
+	 * <p>The response format is the larger omission of the three. The dry-run branch returns above the
+	 * format branches at every one of the six call sites, so one estimate is published for
+	 * {@code json}, {@code graph} and {@code summary} alike, anchored on {@code json}, and a caller
+	 * who asked for another format is told so ({@link #assumptions}). A
 	 * format is not narrower by construction: on {@code get-view-contents} a graph or tree response
 	 * can be the longer one (its envelope is, and a graph copies some rows whole with a marker
 	 * added), so that tool prices its format's measured excess on top of the json estimate -- see
@@ -362,7 +304,7 @@ public final class CostEstimator {
 	 * plus the name of the top-level key. What diverges is the payload shape and the per-tool
 	 * suggestions.</p>
 	 *
-	 * <p>Field-level exclusions narrow the element and relationship rows rather than removing an
+	 * <p>Field-level exclusions narrow the relationship and view rows rather than removing an
 	 * array, and a row width cannot be derived from a count. They over-report, which is the safe
 	 * direction, and modelling them would mean teaching this class the field selector's
 	 * semantics.</p>
@@ -419,8 +361,7 @@ public final class CostEstimator {
 	// Above depth 0 the row is composed rather than flat, because its parts move
 	// independently: the relationship half is assembled by the traversal handler and is fixed,
 	// while the elements embedded in it are filtered by the caller's preset. Composing the width
-	// from the parts is what lets the depth-1 element half and the traverse-mode element half
-	// read one measurement instead of two constants that would drift apart.
+	// from the parts is what lets the element half be measured where the caller holds the elements.
 
 	/**
 	 * The fixed part of one expanded relationship row: its own {@code id}, {@code name} and
@@ -434,15 +375,8 @@ public final class CostEstimator {
 	 * One embedded element summary: {@code id} and {@code name} at the minimal preset, measured
 	 * 81 chars and rounded to 80.
 	 *
-	 * <p><strong>One width, two readers.</strong> The depth-mode expansion at depth 1 and the
-	 * traverse-mode element list build the identical map -- the same two field sets through the
-	 * same field-selection helper -- from two different classes. A second constant for the second
-	 * reader would be a drift hazard, so both read this one.</p>
-	 *
-	 * <p>It equals {@link #ELEMENT_MINIMAL_CHARS} today, and that is a coincidence of two field
-	 * sets defined in different places rather than an identity: one is the minimal preset's field
-	 * set, the other is the summary shape the traversal code hardcodes. Aliasing them would tie
-	 * together two things nothing keeps equal.</p>
+	 * <p>Only the depth-1 expansion is priced on it. A traverse reply is estimated once the traversal has
+	 * run, so its summaries are measured instead.</p>
 	 */
 	static final int ELEMENT_SUMMARY_MINIMAL_CHARS = 80;
 
@@ -467,19 +401,29 @@ public final class CostEstimator {
 	static final int HOP_RELATIONSHIP_CHARS = 205;
 
 	/**
-	 * What depth 3 attaches to each embedded element beyond the element's own row: the
+	 * The {@code ,"relationships":[]} key depth 3 adds to each embedded element, brackets included.
+	 */
+	static final int NESTED_LIST_CHARS = 19;
+
+	/**
+	 * What depth 3 attaches to each connected element beyond the element's own row: the
 	 * {@code relationships} key with its brackets, measured 19 chars, plus the nested rows
 	 * themselves at 183 chars each. At the census incidence of 2.41 relationships per element
-	 * (2365 relationships across 1959 elements, each touching two), that is 460.
+	 * (2365 relationships across 1959 elements, each touching two), that is 460. The queried
+	 * element, the other end of every row, is not priced on it: how many relationships it carries
+	 * is known.
 	 *
 	 * <p>The incidence is the whole uncertainty in the depth-3 width and it is large: an element
 	 * with no relationships costs 19 here and one with five costs 934. No single width holds the
 	 * accuracy contract across that range -- the shipped figure holds it either side of the
 	 * census incidence and not far beyond. The nested rows also deliberately do not follow the
 	 * caller's preset, which is why this is a separate quantity rather than another column of the
-	 * widths above. Tracked separately.</p>
+	 * widths above. A depth-3 estimate states the assumption ({@link #assumptions}).</p>
 	 */
 	static final int DEPTH_3_NESTED_CHARS_PER_ELEMENT = 460;
+
+	/** The census incidence {@link #DEPTH_3_NESTED_CHARS_PER_ELEMENT} is priced at, as a reply states it. */
+	static final String TYPICAL_RELATIONSHIPS_PER_ELEMENT = "2.4";
 
 	// --- Recommendation thresholds ---
 
@@ -490,7 +434,7 @@ public final class CostEstimator {
 	 * Item types for cost estimation.
 	 */
 	public enum ItemType {
-		ELEMENT, VIEW, RELATIONSHIP
+		VIEW, RELATIONSHIP
 	}
 
 	private CostEstimator() {
@@ -514,7 +458,18 @@ public final class CostEstimator {
 	}
 
 	/**
-	 * How many rows a get-view-contents response carries in each of its arrays.
+	 * Estimates token count for a list of elements.
+	 *
+	 * @param elementChars the characters the element rows take in the reply, as measured by the caller
+	 * @return estimated token count
+	 */
+	public static int estimateTokensForElements(int elementChars) {
+		return charsToTokens(Math.max(0, elementChars) + ENVELOPE_OVERHEAD_CHARS);
+	}
+
+	/**
+	 * How many rows a get-view-contents response carries in each of its arrays but the element one,
+	 * which the caller measures.
 	 *
 	 * <p>Named counts rather than positional arguments, and a record rather than the
 	 * response object itself. The record keeps the architecture boundary above -- this class still
@@ -534,7 +489,6 @@ public final class CostEstimator {
 	 * to learn what exclusion means.</p>
 	 */
 	public record ViewContentsCounts(
-			int elementCount,
 			int relationshipCount,
 			int visualNodeCount,
 			int connectionCount,
@@ -548,27 +502,29 @@ public final class CostEstimator {
 	/**
 	 * Estimates token count for a get-view-contents dry run.
 	 *
-	 * <p>The response carries parallel arrays and this charges for every one of them. Only the first
-	 * two follow the caller's preset: the field selector runs the element and relationship rows
-	 * through its preset-aware filter and emits the visual arrays raw. So narrowing the preset
-	 * narrows two terms and leaves the rest, and on a view whose visual arrays dominate -- which is
-	 * most views, since the connection row alone is 2.5x an element row -- the saving a narrower
-	 * preset buys is a small fraction of the whole.</p>
+	 * <p>The response carries parallel arrays and this charges for every one of them. Only the element
+	 * and relationship rows follow the caller's preset: the field selector runs them through its
+	 * preset-aware filter and emits the visual arrays raw. So narrowing the preset narrows two terms and
+	 * leaves the rest, and on a view whose visual arrays dominate -- which is most views, since the
+	 * connection row is far wider than an element row -- the saving a narrower preset buys is a small
+	 * fraction of the whole.</p>
 	 *
 	 * <p><strong>What this deliberately does not model.</strong> Field-level exclusions
-	 * ({@code documentation}, {@code properties}, {@code layer}, {@code type},
-	 * {@code specialization}) narrow the element and relationship ROWS rather than removing an
-	 * array, and a row width cannot be derived from a count. Modelling them would mean teaching
-	 * this class the field selector's semantics, which the architecture boundary above rules out.
-	 * They are left unmodelled knowingly: the effect is to over-report a caller who used one, which
-	 * is the safe direction for a budget.</p>
+	 * ({@code documentation}, {@code properties}, {@code type}, {@code specialization}) narrow the
+	 * relationship ROWS rather than removing an array, and a row width cannot be derived from a count.
+	 * Modelling them would mean teaching this class the field selector's semantics, which the
+	 * architecture boundary above rules out. They are left unmodelled knowingly: the effect is to
+	 * over-report a caller who used one, which is the safe direction for a budget. The measured element
+	 * characters already follow every exclusion.</p>
 	 *
-	 * @param counts the rows the response will carry, per array
-	 * @param preset the field preset used for the query
+	 * @param elementChars the characters the element rows take in the reply, as measured by the caller
+	 * @param counts       the rows the response will carry, per other array
+	 * @param preset       the field preset used for the query
 	 * @return estimated token count
 	 */
-	public static int estimateTokensForViewContents(ViewContentsCounts counts, FieldPreset preset) {
-		return charsToTokens(viewContentsChars(counts, preset));
+	public static int estimateTokensForViewContents(int elementChars, ViewContentsCounts counts,
+			FieldPreset preset) {
+		return charsToTokens(viewContentsChars(elementChars, counts, preset));
 	}
 
 	/**
@@ -594,14 +550,15 @@ public final class CostEstimator {
 	 * they join from {@code visualMetadata} and {@code connections} even when the caller excludes
 	 * those arrays, which the json estimate then charges nothing for.</p>
 	 *
-	 * @param counts the rows the response will carry, per array
-	 * @param preset the field preset used for the query
-	 * @param format the response format the caller asked for
+	 * @param elementChars the characters the element rows take in the json reply, as measured by the caller
+	 * @param counts       the rows the response will carry, per other array
+	 * @param preset       the field preset used for the query
+	 * @param format       the response format the caller asked for
 	 * @return estimated token count
 	 */
-	public static int estimateTokensForViewContents(ViewContentsCounts counts, FieldPreset preset,
-			ResponseFormat format) {
-		return charsToTokens(viewContentsChars(counts, preset) + formatExcessChars(counts, format)
+	public static int estimateTokensForViewContents(int elementChars, ViewContentsCounts counts,
+			FieldPreset preset, ResponseFormat format) {
+		return charsToTokens(viewContentsChars(elementChars, counts, preset) + formatExcessChars(counts, format)
 				+ (format == ResponseFormat.GRAPH && preset == FieldPreset.MINIMAL
 						? counts.relationshipCount() * GRAPH_MINIMAL_EDGE_ENDS_CHARS : 0));
 	}
@@ -619,8 +576,7 @@ public final class CostEstimator {
 		};
 	}
 
-	private static int viewContentsChars(ViewContentsCounts counts, FieldPreset preset) {
-		int elementChars = counts.elementCount() * getCharsPerItem(preset, ItemType.ELEMENT);
+	private static int viewContentsChars(int elementChars, ViewContentsCounts counts, FieldPreset preset) {
 		int relationshipChars = counts.relationshipCount() * getCharsPerItem(preset, ItemType.RELATIONSHIP);
 		int visualChars = (counts.visualNodeCount() * VISUAL_NODE_CHARS)
 				+ (counts.connectionCount() * VIEW_CONNECTION_CHARS)
@@ -638,23 +594,16 @@ public final class CostEstimator {
 	 * <p>A traverse response is not a list of element rows and relationship rows, which is why it
 	 * has its own estimate. The traversal engine assembles both halves itself: each discovered
 	 * element arrives as a two-or-three field summary nested inside the hop relationship that
-	 * reached it, never as the full element row. At the standard preset that is a summary of
-	 * 105 chars against an element row of 250.</p>
+	 * reached it, never as the full element row. The traversal has run by the time its reply is
+	 * estimated, so the caller measures those summaries; the hop half has a fixed width.</p>
 	 *
-	 * <p>Only the element half moves with the preset. The preset is still taken here rather than a
-	 * flag, so this call site reads the same as its siblings and the caller does not have to
-	 * re-derive which of its two halves the preset reaches.</p>
-	 *
-	 * @param elementCount      number of elements discovered
+	 * @param elementChars      the characters the discovered elements' summaries take in the reply
 	 * @param relationshipCount number of hop relationships
-	 * @param preset            the field preset used for the query
-	 * @return estimated token count
+	 * @return estimated token count; the envelope alone when neither is positive
 	 */
-	public static int estimateTokensForTraversal(int elementCount, int relationshipCount, FieldPreset preset) {
-		int elementChars = elementCount * elementSummaryChars(preset);
-		int relationshipChars = relationshipCount * HOP_RELATIONSHIP_CHARS;
-		int totalChars = elementChars + relationshipChars + ENVELOPE_OVERHEAD_CHARS;
-		return charsToTokens(totalChars);
+	public static int estimateTokensForTraversal(int elementChars, int relationshipCount) {
+		return charsToTokens(Math.max(0, elementChars)
+				+ (Math.max(0, relationshipCount) * HOP_RELATIONSHIP_CHARS) + ENVELOPE_OVERHEAD_CHARS);
 	}
 
 	/**
@@ -666,55 +615,74 @@ public final class CostEstimator {
 	 * {@link #estimateTokens(int, FieldPreset, ItemType)} for {@link ItemType#RELATIONSHIP}.</p>
 	 *
 	 * <p>At depth 1 and above the row is composed: a fixed relationship header the traversal
-	 * handler assembles itself, plus the two elements embedded in it. Those elements <em>are</em>
-	 * filtered by the caller's preset, at every depth, so the estimate follows it: {@code standard}
-	 * and {@code full} select the same element fields and are therefore identical, while
-	 * {@code minimal} is strictly narrower at all three depths. What each depth embeds differs --
-	 * a two-or-three field summary at depth 1, the full element row at depth 2, and that row plus
-	 * the element's own relationships at depth 3.</p>
+	 * handler assembles itself, plus the two elements embedded in it. What each depth embeds differs
+	 * -- a two-or-three field summary at depth 1, the full element row at depth 2, and that row plus
+	 * the element's own relationships at depth 3. One of the two is always the queried element, so
+	 * depth 3 repeats all {@code relationshipCount} of its relationships in every row and the estimate
+	 * grows with their square; the other end's are assumed ({@link #DEPTH_3_NESTED_CHARS_PER_ELEMENT}).</p>
 	 *
 	 * @param relationshipCount number of relationships
 	 * @param depth             expansion depth (0-3)
 	 * @param preset            the field preset used for the query
+	 * @param embeddedChars     from depth 2, the characters the full rows of both ends of every
+	 *                          relationship take in the reply, as measured by the caller; not read below
 	 * @return estimated token count
 	 */
-	public static int estimateTokensForDepth(int relationshipCount, int depth, FieldPreset preset) {
+	public static int estimateTokensForDepth(int relationshipCount, int depth, FieldPreset preset,
+			int embeddedChars) {
 		if (relationshipCount <= 0) {
 			return charsToTokens(ENVELOPE_OVERHEAD_CHARS);
 		}
 		if (depth == 0) {
 			return estimateTokens(relationshipCount, preset, ItemType.RELATIONSHIP);
 		}
-		int charsPerRelationship = EXPANDED_RELATIONSHIP_HEADER_CHARS
-				+ (2 * charsPerEmbeddedElement(depth, preset));
-		int totalChars = (relationshipCount * charsPerRelationship) + ENVELOPE_OVERHEAD_CHARS;
-		return charsToTokens(totalChars);
+		// The depth-3 term grows with the square of the count, past an int at a few thousand.
+		long perRelationship = EXPANDED_RELATIONSHIP_HEADER_CHARS;
+		if (depth == 1) {
+			perRelationship += 2 * elementSummaryChars(preset);
+		} else if (depth >= 3) {
+			perRelationship += DEPTH_3_NESTED_CHARS_PER_ELEMENT + NESTED_LIST_CHARS
+					+ ((long) relationshipCount * RELATIONSHIP_STANDARD_CHARS);
+		}
+		return charsToTokens((relationshipCount * perRelationship) + (depth >= 2 ? Math.max(0, embeddedChars) : 0)
+				+ ENVELOPE_OVERHEAD_CHARS);
 	}
 
 	/**
-	 * What one embedded element costs at the given expansion depth. Depths outside 0-3 are not
-	 * reachable: the traversal handler rejects them against its own minimum and maximum before it
-	 * estimates. Should that ever stop being true, the default arm here falls to the widest branch
-	 * rather than the narrowest, so a validation gap upstream would over-report rather than hand a
-	 * caller a budget that is too small.
+	 * What a dry run's figure takes for granted about the reply, for the caller to read beside it: that
+	 * it prices json when another format was asked for, that it covers every match although one reply
+	 * holds a page, and the connectivity a depth-3 width assumes.
+	 *
+	 * @param format the format asked for
+	 * @param total  the matches the estimate covers
+	 * @param limit  the page size, or null for a tool that does not page
+	 * @param depth  the expansion depth, or 0 where there is none
+	 * @return the statements that apply; empty when none does
 	 */
-	private static int charsPerEmbeddedElement(int depth, FieldPreset preset) {
-		return switch (depth) {
-		case 1 -> elementSummaryChars(preset);
-		case 2 -> getCharsPerItem(preset, ItemType.ELEMENT);
-		default -> getCharsPerItem(preset, ItemType.ELEMENT) + DEPTH_3_NESTED_CHARS_PER_ELEMENT;
-		};
+	public static List<String> assumptions(ResponseFormat format, int total, Integer limit, int depth) {
+		List<String> stated = new ArrayList<>();
+		if (format != ResponseFormat.JSON) {
+			stated.add("The estimate prices format=json. A format=" + format.value()
+					+ " reply has another shape and length.");
+		}
+		// A summary covers every match in one reply, whatever the limit.
+		if (limit != null && total > limit && format != ResponseFormat.SUMMARY) {
+			stated.add("The estimate covers all " + total + " matches. One reply holds at most " + limit
+					+ " of them and adds a cursor for the next page, which the estimate leaves out.");
+		}
+		if (depth >= 3) {
+			stated.add("Depth 3 nests the relationships of each connected element. The estimate assumes a typical "
+					+ TYPICAL_RELATIONSHIPS_PER_ELEMENT + " for each; better connected elements make a longer reply.");
+		}
+		return stated;
 	}
 
 	/**
 	 * The width of one embedded element summary.
 	 *
 	 * <p>The test against {@code MINIMAL} rather than a switch means an unset preset lands on the
-	 * standard width here, but that is not a null-safety guarantee and must not be read as one:
-	 * the depth-2 and depth-3 branches beside this one resolve their width through
-	 * {@link #getCharsPerItem}, whose switch would reject a null. No shipped call site can pass
-	 * one -- every dry-run caller resolves its preset before estimating -- so neither branch
-	 * carries an unreachable arm to make the two agree.</p>
+	 * standard width here. No shipped call site can pass one: every dry-run caller resolves its preset
+	 * before estimating.</p>
 	 */
 	private static int elementSummaryChars(FieldPreset preset) {
 		return preset == FieldPreset.MINIMAL ? ELEMENT_SUMMARY_MINIMAL_CHARS
@@ -750,7 +718,7 @@ public final class CostEstimator {
 	 * <p>The caller supplies {@code minimalTokens} rather than an item type because only the caller
 	 * knows which estimator produced {@code estimatedTokens}. A projection computed here from an
 	 * item type alone is on the right scale only for callers that estimated with
-	 * {@link #estimateTokens(int, FieldPreset, ItemType)}; a caller that estimated with
+	 * {@link #estimateTokens}; a caller that estimated with
 	 * {@link #estimateTokensForDepth} or {@link #estimateTokensForViewContents} would have its saving computed
 	 * against a different quantity entirely and could advertise a reduction that does not exist.
 	 * Requiring the projection as an argument makes the two figures come from the same source.</p>
@@ -791,11 +759,6 @@ public final class CostEstimator {
 
 	private static int getCharsPerItem(FieldPreset preset, ItemType itemType) {
 		return switch (itemType) {
-		case ELEMENT -> switch (preset) {
-		case MINIMAL -> ELEMENT_MINIMAL_CHARS;
-		case STANDARD -> ELEMENT_STANDARD_CHARS;
-		case FULL -> ELEMENT_FULL_CHARS;
-		};
 		case VIEW -> switch (preset) {
 		case MINIMAL -> VIEW_MINIMAL_CHARS;
 		case STANDARD -> VIEW_STANDARD_CHARS;
@@ -809,7 +772,7 @@ public final class CostEstimator {
 		};
 	}
 
-	private static int charsToTokens(int chars) {
-		return (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
+	private static int charsToTokens(long chars) {
+		return (int) Math.min(Integer.MAX_VALUE, (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN);
 	}
 }

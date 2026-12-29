@@ -326,6 +326,26 @@ public class BaseTestAccessor implements ArchiModelAccessor {
         throw new UnsupportedOperationException("addToView not implemented in test accessor");
     }
 
+    /** Forwards to the form a test overrides. */
+    @Override
+    public MutationResult<AddToViewResultDto> addToView(String sessionId, String viewId,
+            String elementId, Integer x, Integer y, Integer width, Integer height,
+            boolean autoConnect, String parentViewObjectId, StylingParams styling,
+            ImageParams imageParams, String labelExpression) {
+        return addToView(sessionId, viewId, elementId, x, y, width, height, autoConnect, parentViewObjectId,
+                styling, imageParams);
+    }
+
+    /** Forwards to the form a test overrides. */
+    @Override
+    public MutationResult<AddToViewResultDto> addToView(String sessionId, String viewId,
+            String elementId, Integer x, Integer y, Integer width, Integer height,
+            boolean autoConnect, String parentViewObjectId, StylingParams styling,
+            ImageParams imageParams, String labelExpression, boolean sizedFromName) {
+        return addToView(sessionId, viewId, elementId, x, y, width, height, autoConnect, parentViewObjectId,
+                styling, imageParams, labelExpression);
+    }
+
     @Override
     public MutationResult<ViewGroupDto> addGroupToView(String sessionId, String viewId,
             String label, Integer x, Integer y, Integer width, Integer height,
@@ -373,6 +393,16 @@ public class BaseTestAccessor implements ArchiModelAccessor {
             StylingParams styling, ImageParams imageParams, String labelExpression,
             String anchorTarget, String anchorEdge, Integer anchorDx, Integer anchorDy) {
         throw new UnsupportedOperationException("updateViewObject not implemented in test accessor");
+    }
+
+    /** Forwards to the form a test overrides. */
+    @Override
+    public MutationResult<ViewObjectDto> updateViewObject(String sessionId, String viewObjectId,
+            Integer x, Integer y, Integer width, Integer height, String text,
+            StylingParams styling, ImageParams imageParams, String labelExpression,
+            String anchorTarget, String anchorEdge, Integer anchorDx, Integer anchorDy, String parentViewObjectId) {
+        return updateViewObject(sessionId, viewObjectId, x, y, width, height, text, styling, imageParams,
+                labelExpression, anchorTarget, anchorEdge, anchorDx, anchorDy);
     }
 
     @Override
@@ -465,7 +495,8 @@ public class BaseTestAccessor implements ArchiModelAccessor {
     @Override
     public MutationResult<AutoLayoutAndRouteResultDto> autoLayoutAndRoute(
             String sessionId, String viewId, String mode,
-            String direction, int spacing, String targetRating, String labelPolicy) {
+            String direction, int spacing, String targetRating, String labelPolicy,
+            Boolean keepArrangements) {
         throw new UnsupportedOperationException(
                 "autoLayoutAndRoute not implemented in test accessor");
     }
@@ -516,6 +547,16 @@ public class BaseTestAccessor implements ArchiModelAccessor {
             Boolean showLabel, StylingParams styling) {
         throw new UnsupportedOperationException(
                 "autoConnectView not implemented in test accessor");
+    }
+
+    /** Forwards to the form a test overrides. */
+    @Override
+    public MutationResult<AutoConnectResultDto> autoConnectView(
+            String sessionId, String viewId,
+            List<String> elementIds, List<String> relationshipTypes,
+            List<String> relationshipIds,
+            Boolean showLabel, StylingParams styling, String direction) {
+        return autoConnectView(sessionId, viewId, elementIds, relationshipTypes, relationshipIds, showLabel, styling);
     }
 
     @Override
@@ -621,6 +662,13 @@ public class BaseTestAccessor implements ArchiModelAccessor {
     public ExportResult exportView(String viewId, String format, double scale, int quality,
             boolean inline, String outputDirectory) {
         throw new UnsupportedOperationException("exportView not implemented in test accessor");
+    }
+
+    /** Forwards to the six-argument form, which a test overrides; the bounds check is the real accessor's. */
+    @Override
+    public ExportResult exportView(String viewId, String format, double scale, int quality,
+            boolean inline, String outputDirectory, java.util.function.Consumer<ContentBounds> rasterBoundsCheck) {
+        return exportView(viewId, format, scale, quality, inline, outputDirectory);
     }
 
     @Override

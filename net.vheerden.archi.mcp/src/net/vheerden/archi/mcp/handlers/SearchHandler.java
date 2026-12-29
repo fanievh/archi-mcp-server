@@ -167,13 +167,12 @@ public class SearchHandler {
 
         Map<String, Object> fieldsProp = new LinkedHashMap<>();
         fieldsProp.put("type", "string");
-        fieldsProp.put("description", "Field verbosity preset for element data. "
-                + "'minimal' returns only id and name. "
-                + "'standard' (default) returns id, name, type, specialization, layer, documentation, properties. "
-                + "An element reports documentation and properties only when it has "
-                + "them, so an absent field means the element carries nothing there "
-                + "rather than that it was left out. "
-                + "'full' returns all available fields.");
+        fieldsProp.put("description",
+                "Field verbosity preset for element data. 'minimal' returns only id and name. 'standard' "
+                + "(default) returns id, name, type, specialization, layer, documentation, properties. An "
+                + "element reports documentation and properties only when it has them, so an absent field "
+                + "means the element carries nothing there rather than that it was left out. 'full' returns "
+                + "all available fields.");
         fieldsProp.put("enum", List.of("minimal", "standard", "full"));
         properties.put("fields", fieldsProp);
 
@@ -182,11 +181,7 @@ public class SearchHandler {
         Map<String, Object> excludeItems = new LinkedHashMap<>();
         excludeItems.put("type", "string");
         excludeProp.put("items", excludeItems);
-        excludeProp.put("description", "Fields to exclude from element data. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, layer, type, "
-                + "viewpointType, folderPath, visualMetadata. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("element data", FieldSelector.ELEMENT_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         Map<String, Object> limitProp = new LinkedHashMap<>();
@@ -213,38 +208,39 @@ public class SearchHandler {
 
         Map<String, Object> formatProp = new LinkedHashMap<>();
         formatProp.put("type", "string");
-        formatProp.put("description", "Response format. 'json' (default) returns standard result array. "
-                + "'graph' returns nodes/edges structure (nodes = elements, edges = empty for search). "
-                + "'summary' returns condensed natural language overview with type/layer distributions.");
+        formatProp.put("description",
+                "Response format. 'json' (default) returns standard result array. 'graph' returns "
+                + "nodes/edges structure (nodes = elements, edges = empty for search). 'summary' returns "
+                + "condensed natural language overview with type/layer distributions.");
         formatProp.put("enum", List.of("json", "graph", "summary"));
         properties.put("format", formatProp);
+
+        properties.put(PropertyKeys.KEY, PropertyKeys.parameter());
 
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
                 "object", properties, List.of("query"), null, null, null);
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("search-elements")
-                .description("[Search] Search across all ArchiMate elements by text, optionally filtered "
-                        + "by element type and/or layer. Matches against element names, documentation, "
-                        + "and property values using case-insensitive substring matching. "
-                        + "The primary exploration tool for medium and large models. "
-                        + "Use query='' to list all elements. "
-                        + "Use type/layer filters to narrow results efficiently. "
-                        + "Results are paginated if they exceed the limit. "
-                        + "Use the cursor from _meta.cursor to retrieve subsequent pages. "
-                        + "Use 'fields' to control response verbosity and 'exclude' to omit specific fields. "
-                        + "Set dryRun=true to get a cost estimate without returning results. "
-                        + "Set format=graph for node/edge structure, format=summary for condensed text overview. "
-                        + "Results include specialization field for each element. "
-                        + "Supports optional specialization filter for exact-match filtering by specialization name. "
-                        + "Related: get-element (full details by ID), "
+                .description("[Search] Search across all ArchiMate elements by text, optionally filtered by element type "
+                        + "and/or layer."
+                        + ResourceHandler.toolTopicPointer("search-elements")
+                        + " Matches against element names, documentation, and property values using case-insensitive "
+                        + "substring matching. The primary exploration tool for medium and large models. Use query='' "
+                        + "to list all elements. Use type/layer filters to narrow results efficiently. Results are "
+                        + "paginated if they exceed the limit. Use the cursor from _meta.cursor to retrieve subsequent "
+                        + "pages. Use 'fields' to control response verbosity and 'exclude' to omit specific fields. "
+                        + "Set dryRun=true to get a cost estimate without returning results. Set format=graph for "
+                        + "node/edge structure, format=summary for condensed text overview. Results include "
+                        + "specialization field for each element. Supports optional specialization filter for "
+                        + "exact-match filtering by specialization name. Related: get-element (full details by ID), "
                         + "get-relationships (explore connections from a found element).")
                 .inputSchema(inputSchema)
                 .build();
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(tool)
-                .callHandler(this::handleSearchElements)
+                .callHandler(PropertyKeys.filtering(this::handleSearchElements, formatter))
                 .build();
     }
 
@@ -324,29 +320,7 @@ public class SearchHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = request.arguments().get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
-                }
+                excludeParam = ToolArguments.excludeFields(request.arguments(), FieldSelector.ELEMENT_EXCLUDE_FIELDS);
             }
 
             // Extract dryRun parameter
@@ -499,13 +473,15 @@ public class SearchHandler {
             // Dry-run early return: estimate cost without data
             if (dryRun) {
                 logger.info("Handling search-elements with dryRun=true");
-                int estimatedTokens = CostEstimator.estimateTokens(totalCount, preset, CostEstimator.ItemType.ELEMENT);
-                int tokensAtStandard = CostEstimator.estimateTokens(totalCount, FieldSelector.FieldPreset.STANDARD,
-                        CostEstimator.ItemType.ELEMENT);
+                // Priced on the rows themselves: how long an element is depends on what its author wrote.
+                int estimatedTokens = CostEstimator.estimateTokensForElements(
+                        formatter.elementChars(allMatches, preset, effectiveExclude));
+                int tokensAtStandard = CostEstimator.estimateTokensForElements(
+                        formatter.elementChars(allMatches, FieldSelector.FieldPreset.STANDARD, effectiveExclude));
                 String recommendedPreset = CostEstimator.recommendPreset(tokensAtStandard);
                 String recommendation = CostEstimator.buildRecommendation(totalCount, estimatedTokens, preset,
-                        CostEstimator.estimateTokens(totalCount, FieldSelector.FieldPreset.MINIMAL,
-                                CostEstimator.ItemType.ELEMENT));
+                        CostEstimator.estimateTokensForElements(formatter.elementChars(allMatches,
+                                FieldSelector.FieldPreset.MINIMAL, effectiveExclude)));
                 logger.debug("DryRun estimate: {} items, ~{} tokens at {} preset", totalCount, estimatedTokens, preset);
 
                 List<String> dryRunNextSteps = new ArrayList<>();
@@ -524,7 +500,8 @@ public class SearchHandler {
 
                 Map<String, Object> dryRunEnvelope = formatter.formatDryRun(
                         totalCount, estimatedTokens, recommendedPreset,
-                        recommendation, dryRunNextSteps, modelVersion);
+                        recommendation, dryRunNextSteps, modelVersion,
+                        CostEstimator.assumptions(format, totalCount, limit, 0));
                 if (modelChanged) {
                     ResponseFormatter.addModelChangedFlag(dryRunEnvelope);
                 }
@@ -703,9 +680,8 @@ public class SearchHandler {
         Map<String, Object> queryProp = new LinkedHashMap<>();
         queryProp.put("type", "string");
         queryProp.put("description",
-                "Text to search for across relationship names, documentation, "
-                + "and property values (case-insensitive substring match). "
-                + "Use an empty string to return all relationships "
+                "Text to search for across relationship names, documentation, and property values "
+                + "(case-insensitive substring match). Use an empty string to return all relationships "
                 + "(subject to pagination and session filters).");
         properties.put("query", queryProp);
 
@@ -745,10 +721,10 @@ public class SearchHandler {
 
         Map<String, Object> fieldsProp = new LinkedHashMap<>();
         fieldsProp.put("type", "string");
-        fieldsProp.put("description", "Field verbosity preset for relationship data. "
-                + "'minimal' returns only id and name. "
-                + "'standard' (default) returns id, name, type, sourceId, targetId. "
-                + "'full' returns all fields including specialization, documentation, properties, sourceName, targetName.");
+        fieldsProp.put("description",
+                "Field verbosity preset for relationship data. 'minimal' returns only id and name. "
+                + "'standard' (default) returns id, name, type, sourceId, targetId. 'full' returns all fields "
+                + "including specialization, documentation, properties, sourceName, targetName.");
         fieldsProp.put("enum", List.of("minimal", "standard", "full"));
         properties.put("fields", fieldsProp);
 
@@ -757,10 +733,7 @@ public class SearchHandler {
         Map<String, Object> excludeItems = new LinkedHashMap<>();
         excludeItems.put("type", "string");
         excludeProp.put("items", excludeItems);
-        excludeProp.put("description", "Fields to exclude from relationship data. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, type. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("relationship data", FieldSelector.RELATIONSHIP_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         Map<String, Object> limitProp = new LinkedHashMap<>();
@@ -792,25 +765,25 @@ public class SearchHandler {
         formatProp.put("enum", List.of("json", "graph", "summary"));
         properties.put("format", formatProp);
 
+        properties.put(PropertyKeys.KEY, PropertyKeys.parameter());
+
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
                 "object", properties, List.of("query"), null, null, null);
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("search-relationships")
-                .description("[Search] Search across ALL ArchiMate relationships in the model by text, "
-                        + "type, and source/target element layer. No element ID needed. "
-                        + "Matches against relationship names, documentation, and property values "
-                        + "(case-insensitive substring match). "
-                        + "Use query='' to list all relationships. "
-                        + "Use type filter to find specific relationship types (e.g., type='FlowRelationship'). "
-                        + "Use sourceLayer/targetLayer to find cross-layer relationships "
-                        + "(e.g., sourceLayer='Business', targetLayer='Application'). "
-                        + "Results are paginated if they exceed the limit. "
-                        + "Use fields='full' to include documentation, properties, and resolved source/target names. "
-                        + "Even under fields='full' a relationship reports properties only when "
-                        + "the relationship has any, so an absent properties field means it "
-                        + "carries none rather than that the field was excluded. "
-                        + "WHEN TO USE: Find relationships by text/type/layer across the entire model. "
+                .description("[Search] Search across ALL ArchiMate relationships in the model by text, type, and "
+                        + "source/target element layer."
+                        + ResourceHandler.toolTopicPointer("search-relationships")
+                        + " No element ID needed. Matches against relationship names, documentation, and property "
+                        + "values (case-insensitive substring match). Use query='' to list all relationships. Use type "
+                        + "filter to find specific relationship types (e.g., type='FlowRelationship'). Use "
+                        + "sourceLayer/targetLayer to find cross-layer relationships (e.g., sourceLayer='Business', "
+                        + "targetLayer='Application'). Results are paginated if they exceed the limit. Use "
+                        + "fields='full' to include documentation, properties, and resolved source/target names. Even "
+                        + "under fields='full' a relationship reports properties only when the relationship has any, "
+                        + "so an absent properties field means it carries none rather than that the field was "
+                        + "excluded. WHEN TO USE: Find relationships by text/type/layer across the entire model. "
                         + "Supports optional specialization filter for exact-match filtering by specialization name. "
                         + "USE INSTEAD: get-relationships when you have a specific element ID and want its connections.")
                 .inputSchema(inputSchema)
@@ -818,7 +791,7 @@ public class SearchHandler {
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(tool)
-                .callHandler(this::handleSearchRelationships)
+                .callHandler(PropertyKeys.filtering(this::handleSearchRelationships, formatter))
                 .build();
     }
 
@@ -921,29 +894,7 @@ public class SearchHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = request.arguments().get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
-                }
+                excludeParam = ToolArguments.excludeFields(request.arguments(), FieldSelector.RELATIONSHIP_EXCLUDE_FIELDS);
             }
 
             // Extract dryRun parameter
@@ -1126,7 +1077,8 @@ public class SearchHandler {
 
                 Map<String, Object> dryRunEnvelope = formatter.formatDryRun(
                         totalCount, estimatedTokens, recommendedPreset,
-                        recommendation, dryRunNextSteps, modelVersion);
+                        recommendation, dryRunNextSteps, modelVersion,
+                        CostEstimator.assumptions(format, totalCount, limit, 0));
                 if (modelChanged) {
                     ResponseFormatter.addModelChangedFlag(dryRunEnvelope);
                 }

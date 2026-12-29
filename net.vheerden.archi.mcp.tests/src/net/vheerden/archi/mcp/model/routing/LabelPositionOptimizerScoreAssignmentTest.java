@@ -49,7 +49,7 @@ public class LabelPositionOptimizerScoreAssignmentTest {
                 optimizer.computeTotalScore(v.asIs(), v.in, v.paths, v.boxes, v.excludes), 0.0);
     }
 
-    /** The search alone would move c2 to Target and end higher than the labels already score. */
+    /** The search alone would move c0 to Source and end higher than the labels already score. */
     @Test
     public void bestTrial_canScoreWorseThanTheLabelsAsTheyStand() {
         View v = worse();
@@ -58,10 +58,10 @@ public class LabelPositionOptimizerScoreAssignmentTest {
 
         assertEquals(1.5, v.score(optimizer, v.asIs()), 0.0);
         assertEquals(2.0, best.totalScore(), 0.0);
-        assertEquals(Map.of("c2", TARGET), best.changedPositions());
+        assertEquals(Map.of("c0", SOURCE), best.changedPositions());
     }
 
-    /** The search alone would move c0 to Target for no gain: the same total as the labels already score. */
+    /** The search alone would move c1 to Source for no gain: the same total as the labels already score. */
     @Test
     public void bestTrial_canMoveALabelForNoGain() {
         View v = churn();
@@ -70,7 +70,7 @@ public class LabelPositionOptimizerScoreAssignmentTest {
 
         assertEquals(2.0, v.score(optimizer, v.asIs()), 0.0);
         assertEquals(2.0, best.totalScore(), 0.0);
-        assertEquals(Map.of("c0", TARGET), best.changedPositions());
+        assertEquals(Map.of("c1", SOURCE), best.changedPositions());
     }
 
     @Test
@@ -93,20 +93,23 @@ public class LabelPositionOptimizerScoreAssignmentTest {
 
     // ==================== fixtures (found by a seeded search; see the class comment) ====================
 
-    /** b0 60,140 / b1 20,320 / b2 280,40; c0 b0-b2 Target, c1 b1-b2 Source, c2 b1-b2 Middle. */
+    /**
+     * b0 120,180 / b1 200,260 / b2 20,20; c0 b1-b2 Middle, c1 b2-b1 Target, c2 b0-b1 Source. The gap depends on the
+     * exact label boxes, so a change to the scored label size or its inset needs both fixtures found again.
+     */
     static View worse() {
-        View v = new View(box("b0", 60, 140), box("b1", 20, 320), box("b2", 280, 40));
-        v.connect("c0", 0, 2, "sends orders", TARGET);
-        v.connect("c1", 1, 2, "uses", SOURCE);
-        v.connect("c2", 1, 2, "serves", MIDDLE);
+        View v = new View(box("b0", 120, 180), box("b1", 200, 260), box("b2", 20, 20));
+        v.connect("c0", 1, 2, "sends orders", MIDDLE);
+        v.connect("c1", 2, 1, "notifies", TARGET);
+        v.connect("c2", 0, 1, "uses", SOURCE);
         return v;
     }
 
-    /** b0 400,40 / b1 100,80 / b2 160,0; c0 b1-b2 Source, c1 b1-b2 Target. */
+    /** b0 180,60 / b1 160,160 / b2 20,40; c0 b1-b2 Source, c1 b1-b2 Target. */
     static View churn() {
-        View v = new View(box("b0", 400, 40), box("b1", 100, 80), box("b2", 160, 0));
-        v.connect("c0", 1, 2, "uses", SOURCE);
-        v.connect("c1", 1, 2, "notifies", TARGET);
+        View v = new View(box("b0", 180, 60), box("b1", 160, 160), box("b2", 20, 40));
+        v.connect("c0", 1, 2, "notifies", SOURCE);
+        v.connect("c1", 1, 2, "sends orders", TARGET);
         return v;
     }
 

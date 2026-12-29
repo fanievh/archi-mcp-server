@@ -17,10 +17,10 @@ import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.registry.ResourceRegistry;
 
 /**
- * The tool and resource counts the README and the unreleased CHANGELOG section state are the counts
+ * The tool and resource counts the README and the current CHANGELOG entry state are the counts
  * the server registers.
  *
- * <p>Only the README and the CHANGELOG's {@code ## v1.10.0} section are read: a released section is
+ * <p>Only the README and the CHANGELOG's entry for the current version are read: an older entry is
  * history and keeps the count it shipped with. In them, "N MCP tools" or "N tools" is the whole surface
  * or the read-only one; "the N that could change" is the count a read-only server leaves out; "N MCP
  * resources" or "N resources" is the resource count; a README {@code ### Category (N tools)} heading is
@@ -30,7 +30,7 @@ import net.vheerden.archi.mcp.registry.ResourceRegistry;
  */
 public class PublishedCountsMatchTheRegistryTest {
 
-    private static final String CHANGELOG_SECTION = "## v1.10.0";
+    private static final String CHANGELOG_SECTION = "## v1.11.0";
 
     private static final Pattern HEADING = Pattern.compile("^### (.+) \\((\\d+) tools?\\)\\s*$");
     private static final Pattern TOOLS = Pattern.compile("(?<![\\w.])(\\d+)\\s+(?:MCP\\s+)?tools\\b");
@@ -50,7 +50,7 @@ public class PublishedCountsMatchTheRegistryTest {
         check("README.md", RepoFiles.read("README.md").split("\n", -1), 1, total, read, write, resources,
                 problems, matched);
         String changelog = RepoFiles.read("CHANGELOG.md");
-        // The heading may carry a suffix ("## v1.10.0 — DRAFT (unreleased)")
+        // The heading may carry a suffix ("## v1.11.0 — DRAFT (unreleased)")
         int heading = changelog.indexOf("\n" + CHANGELOG_SECTION);
         assertTrue("CHANGELOG.md has no " + CHANGELOG_SECTION + " section", heading >= 0);
         int start = heading + 1;

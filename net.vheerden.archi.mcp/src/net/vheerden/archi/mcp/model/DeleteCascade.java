@@ -61,13 +61,13 @@ final class DeleteCascade {
      * descending by index within each folder, view objects descending by index within each
      * container, so no removal shifts the index of one not yet made.
      *
-     * @param relationshipsFound every relationship the element has, including one no folder holds,
-     *                           which the delete cannot remove; this is the count a response reports
+     * @param relationshipsLeftBehind the ids of the element's relationships no folder holds, which the
+     *                                delete cannot remove and leaves in the model as they are
      */
     record OfElement(List<DeleteElementCommand.CascadedRelationship> relationships,
             List<DeleteElementCommand.CascadedViewReference> viewObjects,
             List<IDiagramModelConnection> viewConnections,
-            int relationshipsFound) {
+            List<String> relationshipsLeftBehind) {
     }
 
     /**
@@ -77,10 +77,11 @@ final class DeleteCascade {
      * @param relationships      the relationships attached to it, directly or through another
      *                           attached relationship, that a folder holds
      * @param viewConnections    the connections that draw it or one of those relationships
-     * @param relationshipsFound every attached relationship, including one no folder holds
+     * @param relationshipsLeftBehind the ids of the attached relationships no folder holds, left in the
+     *                                model as they are
      */
     record OfRelationship(List<DeleteElementCommand.CascadedRelationship> relationships,
-            List<IDiagramModelConnection> viewConnections, int relationshipsFound) {
+            List<IDiagramModelConnection> viewConnections, List<String> relationshipsLeftBehind) {
     }
 
     /** The cascade of deleting {@code element} from the model it is in now; empty when it is in none. */
@@ -104,8 +105,9 @@ final class DeleteCascade {
         List<IConnectable> removedObjects = new ArrayList<>();
         viewObjects.forEach(ref -> removedObjects.add(ref.viewObject()));
         addHanging(viewConnections, removedObjects);
-        return new OfElement(removable(unique.values(), "element"), List.copyOf(viewObjects),
-                List.copyOf(viewConnections), unique.size());
+        List<String> leftBehind = new ArrayList<>();
+        return new OfElement(removable(unique.values(), "element", leftBehind), List.copyOf(viewObjects),
+                List.copyOf(viewConnections), List.copyOf(leftBehind));
     }
 
     /**
@@ -122,8 +124,9 @@ final class DeleteCascade {
             connectionsInFolder(diagrams, drawn, viewConnections, new LinkedHashSet<>());
         }
         addHanging(viewConnections, List.of());
-        return new OfRelationship(removable(unique.values(), "relationship"), List.copyOf(viewConnections),
-                unique.size());
+        List<String> leftBehind = new ArrayList<>();
+        return new OfRelationship(removable(unique.values(), "relationship", leftBehind),
+                List.copyOf(viewConnections), List.copyOf(leftBehind));
     }
 
     /**
@@ -172,15 +175,16 @@ final class DeleteCascade {
     /**
      * The relationships a delete can remove, in the order it removes them: descending by index within
      * each folder. A relationship no folder holds exists only as a cross-reference and cannot be
-     * removed from one, so it is left as it is.
+     * removed from one, so it is left as it is, and its id added to {@code leftBehind}.
      */
     private static List<DeleteElementCommand.CascadedRelationship> removable(
-            Collection<IArchimateRelationship> found, String deleted) {
+            Collection<IArchimateRelationship> found, String deleted, List<String> leftBehind) {
         List<DeleteElementCommand.CascadedRelationship> relationships = new ArrayList<>();
         for (IArchimateRelationship rel : found) {
             if (!(rel.eContainer() instanceof IFolder folder)) {
                 logger.warn("Skipping orphaned relationship {} during {} deletion "
                         + "(exists in cross-references but not in containment tree)", rel.getId(), deleted);
+                leftBehind.add(rel.getId());
                 continue;
             }
             relationships.add(new DeleteElementCommand.CascadedRelationship(rel, folder,

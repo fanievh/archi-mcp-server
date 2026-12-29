@@ -2,8 +2,6 @@ package net.vheerden.archi.mcp.model;
 
 import java.util.concurrent.atomic.AtomicReference;
 
-import org.eclipse.swt.SWTError;
-import org.eclipse.swt.SWTException;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.widgets.Display;
@@ -15,7 +13,10 @@ import net.vheerden.archi.mcp.response.ErrorCode;
  *
  * <p>Uses aspect-ratio-aware sizing: target 1.5:1 (width:height),
  * clamped to [1.2:1, 2.5:1]. Never shrinks below Archi defaults (120x55).
- * Short names (<=15 chars) return defaults unchanged.</p>
+ * Short names (<=15 chars) in the view font return defaults unchanged.</p>
+ *
+ * <p>A label is measured in the font its object stores, or in Archi's default view font where it
+ * stores none ({@link NoteTextFit#drawnFont}), as a note's text is.</p>
  *
  * <p>Called from handlers and accessor methods for auto-sizing elements.</p>
  */
@@ -43,26 +44,6 @@ public final class ElementSizer {
     static final int LABEL_CHILD_CLEARANCE = 5;
     /** Default containment label top for null/empty/short labels (backward compatible). */
     static final int DEFAULT_LABEL_HEIGHT = 25;
-    /**
-     * Combined horizontal text inset (left + right) for note and group label-band sizing.
-     * Subtracted from the outer box width by the {@code fitTextBoxHeightToContent} callers
-     * to derive the actual text-wrap content width — Archi's figure renderer reserves a
-     * small horizontal margin inside the box, so the wrap-prediction width must be slightly
-     * narrower than the outer box width to avoid systematic line-count under-estimation.
-     * Calibrated conservatively (errs toward over-grow).
-     */
-    static final int HORIZONTAL_TEXT_INSET = 12;
-    /**
-     * Clamp ceiling for autosized note bodies. Pathological wall-of-text degrades to this
-     * height; content beyond the clamp keeps today's "clipped" behaviour.
-     */
-    static final int MAX_NOTE_HEIGHT = 600;
-    /**
-     * Clamp ceiling for autosized group label-bands. Same degrade semantics as
-     * {@link #MAX_NOTE_HEIGHT}, with a larger budget to accommodate longer descriptive
-     * group labels.
-     */
-    static final int MAX_GROUP_LABEL_BAND = 800;
 
     private ElementSizer() {}
 
@@ -70,16 +51,38 @@ public final class ElementSizer {
      * Computes auto-size dimensions for an element label.
      *
      * @param labelText the element's display name (may be null or empty)
+     * @param font      the font string the object stores, or null for Archi's view font
      * @return int array {width, height} in pixels
      * @throws ModelAccessException if SWT font metrics fail
      */
-    public static int[] computeAutoSize(String labelText) {
-        if (labelText == null || labelText.isEmpty() || labelText.length() <= SHORT_NAME_THRESHOLD) {
+    public static int[] computeAutoSize(String labelText, String font) {
+        if (fitsUnmeasured(labelText, font)) {
             return new int[] { DEFAULT_WIDTH, DEFAULT_HEIGHT };
         }
+        return dimensionsFor(labelText, measureText(labelText, font));
+    }
 
-        FontMetrics metrics = measureText(labelText);
-        return computeDimensions(labelText, metrics);
+    /**
+     * {@link #computeAutoSize} for an object a request is about to create: it stores no font yet, so
+     * its label is measured in the one {@code styling} will give it.
+     *
+     * @param styling the request's styling, or null when it sets none
+     * @throws ModelAccessException if the styling is invalid or SWT font metrics fail
+     */
+    public static int[] computeAutoSizeStyled(String labelText, StylingParams styling) {
+        if (styling != null) {
+            StylingHelper.validateStylingParams(styling);
+        }
+        return computeAutoSize(labelText, StylingHelper.fontAfter(null, styling));
+    }
+
+    /**
+     * Whether the label takes the default box without being measured. The length test is calibrated to
+     * the view font, so it says nothing about a name in a font the object stores for itself.
+     */
+    private static boolean fitsUnmeasured(String labelText, String font) {
+        return labelText == null || labelText.isEmpty()
+                || (font == null || font.isEmpty()) && labelText.length() <= SHORT_NAME_THRESHOLD;
     }
 
     /**
@@ -91,121 +94,16 @@ public final class ElementSizer {
      *
      * @param labelText the parent element's display name (may be null or empty)
      * @param elementWidth the resolved parent element width in pixels
+     * @param font the font string the parent stores, or null for Archi's view font
      * @return label height in pixels (~25px for single-line, more for multi-line)
      */
-    public static int computeLabelHeight(String labelText, int elementWidth) {
-        if (labelText == null || labelText.isEmpty() || labelText.length() <= SHORT_NAME_THRESHOLD) {
+    public static int computeLabelHeight(String labelText, int elementWidth, String font) {
+        if (fitsUnmeasured(labelText, font)) {
             return DEFAULT_LABEL_HEIGHT;
         }
 
-        FontMetrics metrics = measureText(labelText);
-        return computeLabelHeightFromMetrics(labelText, metrics, elementWidth);
-    }
-
-    /**
-     * Computes a fitted height for a text-bearing box (note body, group label-band).
-     *
-     * <p>Used by {@code prepareAddNoteToView} (note body) and {@code prepareAddGroupToView}
-     * (group label-band) to reserve room for descriptive text when the caller did not
-     * pin an explicit {@code height}. Mirrors the {@link #computeLabelHeight(String, int)}
-     * → {@link #computeLabelHeightFromMetrics(String, FontMetrics, int)} pattern: SWT
-     * measurement here, pure-geometry math in the {@code FromMetrics} overload.</p>
-     *
-     * <p>Formula: the text is split into paragraphs at each {@code '\n'}, each paragraph wraps on
-     * its own ({@code simulateWordWrap} at {@code width}), and {@code lineCount} is the sum;
-     * {@code height = lineCount × lineHeight + padding}, then clamped to
-     * {@code [minHeight, maxHeight]}. Pathological wall-of-text degrades to
-     * {@code maxHeight} (content beyond clamp keeps today's clipped behaviour).</p>
-     *
-     * @param text the content (note body or group label); null/empty returns {@code minHeight}
-     * @param width box content width in pixels (used as wrap width directly)
-     * @param padding additional vertical padding (combined top+bottom margin; e.g.
-     *                {@link #LABEL_VERTICAL_PADDING})
-     * @param minHeight floor — height never goes below this (typically the box's
-     *                  {@code DEFAULT_*_HEIGHT}). Preserves back-compat for short content.
-     * @param maxHeight ceiling — pathological cases degrade to this
-     * @return fitted height in pixels, clamped to {@code [minHeight, maxHeight]}
-     */
-    static int fitTextBoxHeightToContent(String text, int width, int padding,
-                                         int minHeight, int maxHeight) {
-        if (text == null || text.isEmpty()) {
-            return minHeight;
-        }
-        FontMetrics metrics = measureText(text);
-        return fitTextBoxHeightToContentFromMetrics(text, width, metrics, padding,
-                                                   minHeight, maxHeight);
-    }
-
-    /**
-     * As {@link #fitTextBoxHeightToContent}, but answers {@code fallback} instead of failing when
-     * the runtime has no SWT display to measure with.
-     *
-     * <p>The create-time callers want the loud failure: a note being created with no height and no
-     * measurement has no sensible size to fall back to. An UPDATE does have one — the height the
-     * object already holds — and failing an otherwise-valid text change because a font could not be
-     * measured would be a worse regression than the clipping this fit exists to prevent. A missing
-     * display is unreachable from a running Archi, where the server always has one.</p>
-     *
-     * <p>{@code SWTError} and {@code SWTException} are both caught deliberately: the platforms
-     * disagree about which of the two a display-less {@code Display.getDefault()} raises, and an
-     * {@code Error} on one of them escapes a catch written only for the other.</p>
-     */
-    static int fitTextBoxHeightToContentOrElse(String text, int width, int padding,
-                                               int minHeight, int maxHeight, int fallback) {
-        try {
-            return fitTextBoxHeightToContent(text, width, padding, minHeight, maxHeight);
-        } catch (SWTError | SWTException | ModelAccessException e) {
-            return fallback;
-        }
-    }
-
-    /**
-     * Pure-geometry overload — testable without SWT. Headless callers construct a fixed
-     * {@link FontMetrics} record and call this directly; mirrors
-     * {@link #computeLabelHeightFromMetrics(String, FontMetrics, int)}.
-     *
-     * <p><strong>Hard line breaks:</strong> each {@code '\n'} ends a paragraph, and each paragraph
-     * wraps on its own, so a break counts once: a line that fits the width is one line whatever
-     * its length. An empty paragraph (two breaks in a row, or a trailing break) is one line, as
-     * the note draws it. A {@code "\r\n"} is one break; a lone {@code '\r'} is whitespace, as the
-     * word wrap reads it. Callers that pre-interpret escape sequences must do so before calling,
-     * otherwise an un-interpreted {@code "\\n"} (literal backslash-n) is not a break.</p>
-     *
-     * <p><strong>Precondition:</strong> {@code metrics.wordWidths} should be
-     * sized to {@code text.split("\\s+").length}. {@link #measureText(String)} produces a
-     * conforming record; ad-hoc callers (tests) MUST match this contract or
-     * {@code simulateWordWrap} will silently truncate at the shorter length and the
-     * computed height may be smaller than reality.</p>
-     *
-     * <p>For {@code width <= 0}, returns {@code minHeight} (no useful wrap possible).</p>
-     */
-    static int fitTextBoxHeightToContentFromMetrics(String text, int width, FontMetrics metrics,
-                                                    int padding, int minHeight, int maxHeight) {
-        if (text == null || text.isEmpty() || metrics == null || width <= 0) {
-            return minHeight;
-        }
-        assert metrics.wordWidths.length == text.split("\\s+").length
-                : "FontMetrics.wordWidths length must match text word count";
-        int totalLineCount = 0;
-        // The word widths are one array for the whole text, so the paragraphs share one cursor into
-        // it. Leading whitespace splits to an empty first token that holds a slot; skip it.
-        String[] wholeText = text.split("\\s+");
-        int cursor = wholeText.length > 0 && wholeText[0].isEmpty() ? 1 : 0;
-        for (String paragraph : text.split("\n", -1)) {
-            String[] words = paragraph.split("\\s+");
-            int[] widths = new int[words.length];
-            for (int i = 0; i < words.length; i++) {
-                // An empty token (a paragraph's leading whitespace, or an empty paragraph) is no
-                // word of the whole text and takes no slot.
-                widths[i] = words[i].isEmpty() || cursor >= metrics.wordWidths.length
-                        ? 0 : metrics.wordWidths[cursor++];
-            }
-            totalLineCount += simulateWordWrap(paragraph, widths, metrics.spaceWidth, width);
-        }
-        assert cursor == metrics.wordWidths.length
-                : "paragraph words must consume every FontMetrics.wordWidths slot";
-        int height = totalLineCount * metrics.lineHeight + padding;
-        return Math.max(minHeight, Math.min(maxHeight, height));
+        int measured = computeLabelHeightFromMetrics(labelText, measureText(labelText, font), elementWidth);
+        return labelText.length() <= SHORT_NAME_THRESHOLD ? Math.max(DEFAULT_LABEL_HEIGHT, measured) : measured;
     }
 
     /**
@@ -248,20 +146,21 @@ public final class ElementSizer {
      *
      * @param labelText  the element's display name (may be null or empty)
      * @param fixedWidth the box width to preserve (typically the element's current width)
+     * @param font       the font string the object stores, or null for Archi's view font
      * @return int array {fixedWidth, height} in pixels — width is returned verbatim
      * @throws ModelAccessException if SWT font metrics fail
      */
-    public static int[] computeWrapFitDimensions(String labelText, int fixedWidth) {
+    public static int[] computeWrapFitDimensions(String labelText, int fixedWidth, String font) {
         if (labelText == null || labelText.isEmpty()) {
             return new int[] { fixedWidth, DEFAULT_HEIGHT };
         }
-        FontMetrics metrics = measureText(labelText);
+        FontMetrics metrics = measureText(labelText, font);
         return computeWrapFitDimensionsFromMetrics(labelText, metrics, fixedWidth);
     }
 
     /**
      * Pure-geometry wrap-fit computation — testable without SWT. Mirrors the
-     * {@link #computeWrapFitDimensions(String, int)} → {@code FromMetrics} split used by the other
+     * {@link #computeWrapFitDimensions(String, int, String)} → {@code FromMetrics} split used by the other
      * sizers (SWT measurement in the public method, pure math here).
      *
      * <p>Formula: {@code contentWidth = fixedWidth − HORIZONTAL_PADDING};
@@ -292,7 +191,11 @@ public final class ElementSizer {
         if (labelText == null || labelText.isEmpty() || labelText.length() <= SHORT_NAME_THRESHOLD) {
             return new int[] { DEFAULT_WIDTH, DEFAULT_HEIGHT };
         }
+        return dimensionsFor(labelText, metrics);
+    }
 
+    /** {@link #computeDimensions} for a label of any length: the length test is the caller's. */
+    private static int[] dimensionsFor(String labelText, FontMetrics metrics) {
         int singleLineWidth = metrics.textWidth + HORIZONTAL_PADDING;
 
         // Start with target aspect ratio: width = height * 1.5
@@ -364,9 +267,11 @@ public final class ElementSizer {
     }
 
     /**
-     * Measures text using SWT font metrics on the UI thread.
+     * Measures text using SWT font metrics on the UI thread, in the font Archi draws it in.
+     *
+     * @param font the font string the object stores, or null for Archi's view font
      */
-    static FontMetrics measureText(String labelText) {
+    static FontMetrics measureText(String labelText, String font) {
         AtomicReference<FontMetrics> metricsRef = new AtomicReference<>();
         AtomicReference<RuntimeException> errorRef = new AtomicReference<>();
 
@@ -374,8 +279,7 @@ public final class ElementSizer {
             GC gc = null;
             try {
                 gc = new GC(Display.getDefault());
-                // Use system font — matches Archi's default element label font
-                gc.setFont(Display.getDefault().getSystemFont());
+                gc.setFont(NoteTextFit.drawnFont(font, Display.getDefault()));
 
                 Point fullExtent = gc.textExtent(labelText);
                 int spaceWidth = gc.textExtent(" ").x;

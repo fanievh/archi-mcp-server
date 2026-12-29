@@ -5,12 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -24,6 +19,7 @@ import java.util.regex.Pattern;
 import org.junit.Test;
 
 import net.vheerden.archi.mcp.JavaSourceText;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.dto.BulkOperation;
 
 /**
@@ -258,7 +254,7 @@ public class BulkBatchReadCensusTest {
     /** Every {@code static} method {@code name} of the model class {@code cls}, bodies joined; null when none. */
     private static String staticBodies(String cls, String name) {
         String file = "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/" + cls + ".java";
-        if (!Files.isRegularFile(Paths.get("..", file)) && !Files.isRegularFile(Paths.get(file))) {
+        if (!Files.isRegularFile(RepoFiles.root().resolve(file))) {
             return null;
         }
         String code = JavaSourceText.blank(read(file));
@@ -328,17 +324,6 @@ public class BulkBatchReadCensusTest {
     }
 
     private static String read(String repoRelative) {
-        for (String root : new String[] {"..", "."}) {
-            Path path = Paths.get(root, repoRelative);
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("Could not resolve " + repoRelative + " from " + Paths.get("").toAbsolutePath()
-                + " — this census cannot silently cover nothing");
+        return RepoFiles.read(repoRelative);
     }
 }

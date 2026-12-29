@@ -53,15 +53,34 @@ class LabelClearance {
         if (textPosition == 0 || textPosition == 2) {
             boolean targetEnd = textPosition == 2;
             return cornerBox(LabelAnchor.endpointLabelBox(drawn, targetEnd, rect(targetEnd ? target : source),
-                    labelWidth, LabelBoxEstimate.HEIGHT));
+                    labelWidth, LabelBoxEstimate.RENDERED_HEIGHT));
         }
         double[] anchor = LabelAnchor.middlePoint(drawn);
-        return boxAt(anchor[0], anchor[1], labelWidth);
+        return boxAt(anchor[0], anchor[1], labelWidth, LabelBoxEstimate.RENDERED_HEIGHT);
     }
 
     /**
-     * The label box a label reserves: {@link LabelBoxEstimate#reservedWidth}, without the render
-     * factor. For a consumer that moves geometry to make room for the label.
+     * The edges of the {@link #computeRenderedLabelRect} box that do not depend on the label's size, as a
+     * {@link LabelInset} mask: {@link LabelAnchor#endpointAnchoredEdges} on the same drawn line for a Source or
+     * Target label, {@link LabelInset#NONE} for a Middle one, which is centred on its point.
+     *
+     * @param textPosition 0=source, 2=target, anything else middle
+     */
+    static int renderedLabelAnchoredEdges(List<AbsoluteBendpointDto> path, RoutingRect source, RoutingRect target,
+            int textPosition) {
+        if (textPosition != 0 && textPosition != 2) {
+            return LabelInset.NONE;
+        }
+        boolean targetEnd = textPosition == 2;
+        List<double[]> drawn = LabelAnchor.drawnPoints(
+                centrePath(path, new int[]{source.centerX(), source.centerY()},
+                        new int[]{target.centerX(), target.centerY()}), rect(source), rect(target));
+        return LabelAnchor.endpointAnchoredEdges(drawn, targetEnd, rect(targetEnd ? target : source));
+    }
+
+    /**
+     * The label box a label reserves: {@link LabelBoxEstimate#reservedWidth}, wider than the label is
+     * drawn. For a consumer that moves geometry to make room for the label.
      *
      * <p>Every text position is centred on the point its fraction names along the centre path (15%
      * Source, 85% Target, else 50%), not where Archi draws the label ({@link LabelAnchor}): Archi draws
@@ -148,12 +167,11 @@ class LabelClearance {
             accumulated += segLen;
         }
 
-        return boxAt(cx, cy, labelWidth);
+        return boxAt(cx, cy, labelWidth, LabelBoxEstimate.HEIGHT);
     }
 
-    /** A label box of the given width, one line high, centred on (cx, cy); each field rounded to a pixel. */
-    private static RoutingRect boxAt(double cx, double cy, double labelWidth) {
-        double labelHeight = LabelBoxEstimate.HEIGHT;
+    /** A label box of the given size, centred on (cx, cy); each field rounded to a pixel. */
+    private static RoutingRect boxAt(double cx, double cy, double labelWidth, double labelHeight) {
         int lx = (int) Math.round(cx - labelWidth / 2);
         int ly = (int) Math.round(cy - labelHeight / 2);
         int lw = (int) Math.round(labelWidth);

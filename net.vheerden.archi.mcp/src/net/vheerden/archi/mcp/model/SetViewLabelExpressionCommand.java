@@ -1,22 +1,28 @@
 package net.vheerden.archi.mcp.model;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.gef.commands.Command;
 
+import com.archimatetool.editor.model.commands.NonNotifyingCompoundCommand;
 import com.archimatetool.model.IArchimateDiagramModel;
 import com.archimatetool.model.IArchimateModel;
+import com.archimatetool.model.IBounds;
 import com.archimatetool.model.IDiagramModelArchimateObject;
+import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelGroup;
 import com.archimatetool.model.IDiagramModelNote;
 import com.archimatetool.model.IDiagramModelObject;
 
 import net.vheerden.archi.mcp.response.ErrorCode;
+import net.vheerden.archi.mcp.response.dto.RefittedNoteDto;
 import net.vheerden.archi.mcp.response.dto.SetViewLabelExpressionResultDto;
 
 /**
@@ -33,10 +39,11 @@ import net.vheerden.archi.mcp.response.dto.SetViewLabelExpressionResultDto;
  *
  * <p><b>Eligibility.</b> By default only ArchiMate element objects
  * ({@link IDiagramModelArchimateObject}) are stamped; an optional {@code objectTypes}
- * filter may widen this to notes and groups. Regardless of type, an object is skipped
- * unless it has a non-blank name — the template the agent supplies references the object
+ * filter may widen this to notes and groups. When setting, an element object or group is
+ * skipped unless it has a non-blank name — the template the agent supplies references the object
  * name, so a nameless object would render a half-empty glyph. Skipping it keeps the view
- * clean and is the documented no-ghost rule.</p>
+ * clean and is the documented no-ghost rule. Notes are exempt: a note draws its text, not its
+ * name, and Archi never names a note.</p>
  *
  * <p><b>Staged work.</b> {@code bulk-mutate} prepares every operation before it applies any, and a
  * nested call is queued behind the open batch's earlier work, so the live view is the view as it was
@@ -44,6 +51,10 @@ import net.vheerden.archi.mcp.response.dto.SetViewLabelExpressionResultDto;
  * earlier operations place on the view are stamped, the ones they remove are not, and a view they
  * create resolves. The value each target held is read when the command runs, not when it was built,
  * so undo restores what an earlier command in the same batch wrote.</p>
+ *
+ * <p><b>Notes.</b> A note stamped or cleared is fitted again to the text it then draws, as
+ * {@code update-view-object} fits one, and its group grows to hold it. Those bounds commands ride in one
+ * compound with the stamp, so a single undo restores the expression, the heights and the groups.</p>
  */
 public final class SetViewLabelExpressionCommand extends Command {
 
@@ -152,11 +163,64 @@ public final class SetViewLabelExpressionCommand extends Command {
         }
         int skipped = onView.size() - matched.size();
 
-        SetViewLabelExpressionCommand command = new SetViewLabelExpressionCommand(matched, value);
+        SetViewLabelExpressionCommand stamp = new SetViewLabelExpressionCommand(matched, value);
+        Map<String, Command> refits = new LinkedHashMap<>();
+        Map<String, Command> groupResizes = new LinkedHashMap<>();
+        refitNotes(staged, matched, value, refits, groupResizes);
+        Command command = stamp;
+        if (!refits.isEmpty()) {
+            NonNotifyingCompoundCommand compound = new NonNotifyingCompoundCommand(
+                    "Set label expression and fit notes");
+            compound.add(stamp);
+            refits.values().forEach(compound::add);
+            groupResizes.values().forEach(compound::add);
+            command = compound;
+        }
+        List<RefittedNoteDto> refitted = new ArrayList<>();
+        refits.forEach((id, cmd) -> refitted.add(
+                new RefittedNoteDto(id, ((UpdateViewObjectCommand) cmd).getNewHeight())));
         SetViewLabelExpressionResultDto result = new SetViewLabelExpressionResultDto(
                 view.getId(), view.getName(), template, matched.size(), skipped,
-                LabelExpressionPropertyCheck.forObjects(matched, value, arm));
+                LabelExpressionPropertyCheck.forObjects(matched, value, arm), refitted,
+                AnchorResolver.projectMoves(groupResizes, view));
         return new PreparedMutation<>(command, result, view.getId());
+    }
+
+    /**
+     * Fits each matched note, legends aside, to the text it will draw once the expression is stamped or
+     * cleared, as {@code update-view-object} does, and grows the group around it. Each note and group is
+     * read where the staged work leaves it, so a move or resize queued earlier is kept; the note's text and
+     * font are the stored ones. A note with Archi's default size, or that cannot be measured, keeps its
+     * height.
+     */
+    private static void refitNotes(StagedViewState staged, List<IDiagramModelObject> matched, String value,
+            Map<String, Command> refits, Map<String, Command> groupResizes) {
+        Map<String, int[]> groupBounds = new LinkedHashMap<>();
+        Map<String, IDiagramModelContainer> stagedParents = staged.stagedParents();
+        for (IDiagramModelObject obj : matched) {
+            if (!(obj instanceof IDiagramModelNote) || obj.getBounds() == null) {
+                continue;
+            }
+            int[] b = staged.boundsOf(obj);
+            if (b[2] <= 0 || b[3] <= 0) {
+                continue;
+            }
+            int height = TextUtils.refitNoteHeight(obj, null, null, null, null, value == null ? "" : value,
+                    b[2], b[3], ArchiModelAccessorImpl.DEFAULT_NOTE_HEIGHT);
+            if (height == b[3]) {
+                continue;
+            }
+            refits.put(obj.getId(), new UpdateViewObjectCommand(obj, b[0], b[1], b[2], height));
+            EObject container = obj.eContainer() != null ? obj.eContainer() : stagedParents.get(obj.getId());
+            // The cascade falls back to a group's stored bounds; seed it with where the staged work puts each.
+            for (EObject up = container; up instanceof IDiagramModelGroup group; up = group.eContainer() != null
+                    ? group.eContainer() : stagedParents.get(group.getId())) {
+                groupBounds.putIfAbsent(group.getId(), staged.boundsOf(group));
+            }
+            ParentFitCascade.fitAround(container, obj, b[0], b[1], b[2], height,
+                    ArchiModelAccessorImpl.DEFAULT_GROUP_PADDING, groupBounds, groupResizes, null,
+                    stagedParents, null);
+        }
     }
 
     // ---- preparation helpers ----
@@ -226,9 +290,9 @@ public final class SetViewLabelExpressionCommand extends Command {
 
     /**
      * Eligible when the object's kind is in the requested set. When {@code requireName} is true
-     * (a template is being set), the object must also have a non-blank name so {@code ${name}}
-     * resolves — the no-ghost rule — read as the staged work leaves it ({@link StagedViewState#nameOf}).
-     * When clearing, the name guard is skipped.
+     * (a template is being set), an element object or group must also have a non-blank name so
+     * {@code ${name}} resolves — the no-ghost rule — read as the staged work leaves it
+     * ({@link StagedViewState#nameOf}). A note is exempt, and when clearing, the name guard is skipped.
      */
     private static boolean matches(StagedViewState staged, IDiagramModelObject obj, Set<String> types,
             boolean requireName) {
@@ -239,7 +303,8 @@ public final class SetViewLabelExpressionCommand extends Command {
         if (!typeOk) {
             return false;
         }
-        if (!requireName) {
+        // A note draws its text, not its name, and Archi never names one, so the name rule does not fit it.
+        if (!requireName || obj instanceof IDiagramModelNote) {
             return true;
         }
         String name = staged.nameOf(obj);

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongPredicate;
 import java.util.function.LongSupplier;
@@ -29,7 +30,8 @@ import net.vheerden.archi.mcp.response.dto.OpenModelDto;
  * <ol>
  *   <li>The call names a model with {@code modelId}: that model ({@link #ADDRESSED}). An id that is not
  *       open, or that is open more than once (a copied file keeps its id), is refused.</li>
- *   <li>The session has a batch open: the model the batch is bound to ({@link #SESSION_DEFAULT}).</li>
+ *   <li>The session has a batch open: the model the batch is bound to ({@link #SESSION_DEFAULT}), or a
+ *       refusal naming it once it has closed, rather than an answer from another model.</li>
  *   <li>The session has chosen a default model: that model ({@link #SESSION_DEFAULT}), or a refusal
  *       naming it once it is closed. The choice is an id, so a reopened file answers it again.</li>
  *   <li>Exactly one model is open: that one ({@link #SOLE_MODEL}).</li>
@@ -57,8 +59,12 @@ public final class ModelSelection {
     private final Supplier<IArchimateModel> guiActive;
     private final ToLongFunction<IArchimateModel> epochOf;
     private final Function<String, IArchimateModel> batchInstance;
+    /** The refusal for a call naming no model whose session's batch model has closed, or null. */
+    private final Function<String, ModelAccessException> closedBatch;
     private volatile Supplier<List<IArchimateModel>> openModels;
     private volatile Predicate<IArchimateModel> dirty = model -> false;
+    /** Reads the human-owned approval mode; each call scope reads it once, on entry. Null: not read. */
+    private volatile BooleanSupplier approvalMode;
 
     /** Each session's chosen default model, by id. No tool sets it in this release. */
     private final Map<String, String> chosen = new ConcurrentHashMap<>();
@@ -91,6 +97,13 @@ public final class ModelSelection {
         ModelAccessException refusal;
         boolean used;
         boolean refusedAsAmbiguous;
+        /** The id and name of a model this call acted on that is no longer open, as {id, name}; else null. */
+        String[] closedModel;
+        /**
+         * Approval mode as it stood when the call began, kept for the whole call so every gate in it
+         * agrees; null for a scope not opened by a tool call, which reads the mode live.
+         */
+        Boolean approval;
 
         Call(String sessionId, String requestedId) {
             this.sessionId = sessionId;
@@ -114,6 +127,18 @@ public final class ModelSelection {
      */
     ModelSelection(Supplier<IArchimateModel> guiActive, ToLongFunction<IArchimateModel> epochOf,
             Function<String, IArchimateModel> batchInstance, LongPredicate isClosed) {
+        this(guiActive, epochOf, batchInstance, isClosed, session -> null);
+    }
+
+    /**
+     * @param closedBatch the refusal for a call that names no model while its session's open batch is
+     *                    bound to a model that has closed, or null when there is none; such a call is
+     *                    refused rather than answered from another model
+     */
+    ModelSelection(Supplier<IArchimateModel> guiActive, ToLongFunction<IArchimateModel> epochOf,
+            Function<String, IArchimateModel> batchInstance, LongPredicate isClosed,
+            Function<String, ModelAccessException> closedBatch) {
+        this.closedBatch = Objects.requireNonNull(closedBatch, "closedBatch must not be null");
         this.isClosed = Objects.requireNonNull(isClosed, "isClosed must not be null");
         this.guiActive = Objects.requireNonNull(guiActive, "guiActive must not be null");
         this.epochOf = Objects.requireNonNull(epochOf, "epochOf must not be null");
@@ -129,6 +154,11 @@ public final class ModelSelection {
         this.clock = Objects.requireNonNull(nanos, "nanos must not be null");
     }
 
+    /** Sets how the approval mode is read when a call scope opens. */
+    void setApprovalMode(BooleanSupplier approvalMode) {
+        this.approvalMode = Objects.requireNonNull(approvalMode, "approvalMode must not be null");
+    }
+
     /** Sets where the open models are listed and how a model's unsaved state is read. */
     void setOpenModels(Supplier<List<IArchimateModel>> openModels, Predicate<IArchimateModel> dirty) {
         this.openModels = Objects.requireNonNull(openModels, "openModels must not be null");
@@ -138,7 +168,8 @@ public final class ModelSelection {
     // ---- the call scope ---------------------------------------------------------------------------
 
     /**
-     * Opens the scope of a tool call on this thread, replacing anything a previous call left.
+     * Opens the scope of a tool call on this thread, replacing anything a previous call left. The
+     * approval mode is read here, once, and kept for the rest of the call.
      *
      * @param sessionId   the calling session
      * @param requestedId the {@code modelId} the call carries, or null
@@ -148,6 +179,8 @@ public final class ModelSelection {
      */
     public ModelAccessException enter(String sessionId, String requestedId) {
         Call call = new Call(sessionId, requestedId == null || requestedId.isBlank() ? null : requestedId);
+        BooleanSupplier mode = approvalMode;
+        call.approval = mode == null ? null : mode.getAsBoolean();
         current.set(call);
         if (call.requestedId == null) {
             return null;
@@ -156,9 +189,38 @@ public final class ModelSelection {
         return call.refusal;
     }
 
+    /**
+     * Refuses this call when it names no model while its session's open batch is bound to a model that
+     * has closed: it would otherwise be answered from another open model. For a tool that acts on a model;
+     * one that acts on the batch itself (ending it, reading its status) is never refused here.
+     *
+     * @return the refusal, which the call keeps; null when there is none or no call is in progress
+     */
+    public ModelAccessException refuseIfBatchModelClosed() {
+        Call call = current.get();
+        if (call == null || call.requestedId != null) {
+            return null;
+        }
+        ModelAccessException closed = closedBatch.apply(call.sessionId);
+        if (closed != null) {
+            call.resolved = true;
+            call.refusal = closed;
+        }
+        return closed;
+    }
+
     /** Ends the call on this thread. */
     public void exit() {
         current.remove();
+    }
+
+    /**
+     * The approval mode as it stood when this thread's call began, or null outside a call (and for work
+     * done for a stored request), where the caller reads the mode live.
+     */
+    Boolean approvalAtCallStart() {
+        Call call = current.get();
+        return call == null ? null : call.approval;
     }
 
     /** Whether a tool call is in progress on this thread. */
@@ -262,15 +324,48 @@ public final class ModelSelection {
     }
 
     /**
+     * Settles this call on the model of the batch it is ending, for a call that dispatches nothing (a
+     * rollback, or a commit with nothing queued): once the batch is gone nothing else links the call to
+     * that model. Outside a call this does nothing.
+     *
+     * @param instance the open instance the batch is bound to, or null when it has closed; the call then
+     *                 has no model to read, and its response names the closed one by {@code id} and
+     *                 {@code name}
+     */
+    void recordBatchModel(IArchimateModel instance, String id, String name) {
+        Call call = current.get();
+        if (call == null) {
+            return;
+        }
+        call.resolved = true;
+        call.model = instance;
+        call.resolution = SESSION_DEFAULT;
+        call.candidates = null;
+        call.refusal = null;
+        call.refusedAsAmbiguous = false;
+        call.closedModel = instance == null ? new String[] {id, name} : null;
+        use(call);
+    }
+
+    /**
      * The model the call acted on and how it was resolved, as {@code {id, name, resolution}}; null when
      * no call is in progress, the call never touched a model, or it was refused for its address.
      */
     public Map<String, Object> responseModel() {
         Call call = current.get();
-        if (call == null || !call.used || call.model == null || call.refusal != null || call.refusedAsAmbiguous) {
+        if (call == null) {
             return null;
         }
         Map<String, Object> model = new LinkedHashMap<>();
+        if (call.closedModel != null) {
+            model.put("id", call.closedModel[0]);
+            model.put("name", call.closedModel[1]);
+            model.put("resolution", call.resolution);
+            return model;
+        }
+        if (!call.used || call.model == null || call.refusal != null || call.refusedAsAmbiguous) {
+            return null;
+        }
         model.put("id", call.model.getId());
         model.put("name", call.model.getName());
         model.put("resolution", call.resolution);

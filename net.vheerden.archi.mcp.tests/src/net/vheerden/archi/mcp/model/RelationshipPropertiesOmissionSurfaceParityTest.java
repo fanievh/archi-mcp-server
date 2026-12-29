@@ -135,12 +135,12 @@ public class RelationshipPropertiesOmissionSurfaceParityTest {
     // ---- harness ------------------------------------------------------------------------------
 
     private String servedDescriptionOf(CommandRegistry registry, String toolName) {
-        return registry.getToolSpecifications().stream()
+        return net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> toolName.equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Tool not registered: " + toolName))
                 .tool()
-                .description();
+                );
     }
 
     /**

@@ -8,12 +8,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Build-fired parity guard for the published "what counts as a container" vocabulary.
@@ -462,21 +462,7 @@ public class ContainerDefinitionSurfaceParityTest {
      * stop pawling.</p>
      */
     private static String readRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.read(relative);
     }
 
     /**

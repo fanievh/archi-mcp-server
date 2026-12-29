@@ -43,8 +43,11 @@ public class LabelPositionOptimizer {
 
     private static final Logger logger = LoggerFactory.getLogger(LabelPositionOptimizer.class);
 
-    /** Inset margin applied to label bounds before overlap checks (synced with LayoutQualityAssessor). */
-    static final double LABEL_OVERLAP_INSET = 10.0;
+    /**
+     * Inset margin applied to a label box's edges that are not anchored before overlap checks
+     * ({@link LabelInset}, shared with LayoutQualityAssessor).
+     */
+    static final double LABEL_OVERLAP_INSET = LabelInset.INSET;
     /** Proximity threshold for near-miss scoring (synced with LayoutQualityAssessor). */
     static final double LABEL_PROXIMITY_THRESHOLD = 5.0;
 
@@ -302,6 +305,7 @@ public class LabelPositionOptimizer {
 
         MultiTrialResult bestResult = null;
         double bestTotalScore = Double.MAX_VALUE;
+        int bestCramped = Integer.MAX_VALUE;
         int bestChangeCount = Integer.MAX_VALUE;
         List<List<double[]>> lines = drawnLines(connections, paths);
 
@@ -319,14 +323,16 @@ public class LabelPositionOptimizer {
             double totalScore = computeTotalScore(
                     passResult.allPositions, passResult.offsets, connections, paths,
                     allObstacles, connectionExcludeSets, lines);
+            int cramped = countCramped(passResult.allPositions, passResult.offsets, connections, paths, lines);
             int changeCount = passResult.changedPositions.size() + passResult.offsets.size();
 
-            if (totalScore < bestTotalScore
-                    || (totalScore == bestTotalScore && changeCount < bestChangeCount)) {
+            if (totalScore < bestTotalScore || (totalScore == bestTotalScore && (cramped < bestCramped
+                    || (cramped == bestCramped && changeCount < bestChangeCount)))) {
                 bestResult = new MultiTrialResult(
                         passResult.allPositions, passResult.changedPositions,
                         passResult.offsets, totalScore, passResult.unresolvableLabels);
                 bestTotalScore = totalScore;
+                bestCramped = cramped;
                 bestChangeCount = changeCount;
             }
         }
@@ -382,24 +388,34 @@ public class LabelPositionOptimizer {
     }
 
     /**
-     * One candidate placement of a label: a text position and, at Middle, the "Label Offset" anchor, with the
-     * box Archi draws it in. At Source or Target the anchor is the one the connection holds, which Archi ignores
-     * there.
+     * A label's box where Archi draws it, and the edges of it that do not depend on the label's size, where the text
+     * starts ({@link LabelInset} mask): those of a Source or Target label, none for a Middle one at any anchor. Every
+     * inset test of a label takes one of these, so none can leave the anchored edges out.
      */
-    private record Placement(int position, int anchor, RoutingRect rect) {}
+    record DrawnLabel(RoutingRect rect, int anchoredEdges) {}
 
     /**
-     * The label box at a placement, where Archi draws it: {@link #scoredLabelRect} at the text position, moved
-     * by {@code anchor} ({@link LabelOffsetDirection#drawn(RoutingRect, int)}) when the position is a Middle
-     * one (any but 0 and 2, as the assessor reads it). Null when there is no box.
+     * One candidate placement of a label: a text position and, at Middle, the "Label Offset" anchor, with the
+     * label as Archi draws it there. At Source or Target the anchor is the one the connection holds, which Archi
+     * ignores there.
      */
-    private static RoutingRect placedLabelRect(List<AbsoluteBendpointDto> path, RoutingPipeline.ConnectionEndpoints conn,
+    private record Placement(int position, int anchor, DrawnLabel label) {}
+
+    /**
+     * The label at a placement, where Archi draws it: {@link #scoredLabelRect} at the text position, moved
+     * by {@code anchor} ({@link LabelOffsetDirection#drawn(RoutingRect, int)}) when the position is a Middle
+     * one (any but 0 and 2, as the assessor reads it), with the anchored edges of that box
+     * ({@link LabelClearance#renderedLabelAnchoredEdges}). Null when there is no box.
+     */
+    private static DrawnLabel placedLabel(List<AbsoluteBendpointDto> path, RoutingPipeline.ConnectionEndpoints conn,
             int position, int anchor) {
         RoutingRect rect = scoredLabelRect(path, conn.source(), conn.target(), conn.labelText(), position);
-        if (rect == null || position == 0 || position == 2) {
-            return rect;
+        if (rect == null) {
+            return null;
         }
-        return LabelOffsetDirection.drawn(rect, anchor);
+        boolean endpointLabel = position == 0 || position == 2;
+        return new DrawnLabel(endpointLabel ? rect : LabelOffsetDirection.drawn(rect, anchor),
+                LabelClearance.renderedLabelAnchoredEdges(path, conn.source(), conn.target(), position));
     }
 
     /**
@@ -423,9 +439,9 @@ public class LabelPositionOptimizer {
                 continue;
             }
             int anchor = pos == TEXT_POSITION_MIDDLE && offsetShips ? LabelOffsetDirection.CENTER : held;
-            RoutingRect rect = placedLabelRect(path, conn, pos, anchor);
-            if (rect != null) {
-                placements.add(new Placement(pos, anchor, rect));
+            DrawnLabel label = placedLabel(path, conn, pos, anchor);
+            if (label != null) {
+                placements.add(new Placement(pos, anchor, label));
             }
         }
         boolean middleOffered = onlyPosition < 0 || onlyPosition == TEXT_POSITION_MIDDLE;
@@ -435,7 +451,8 @@ public class LabelPositionOptimizer {
             if (middle != null) {
                 boolean horizontalHost = hostingSegmentHorizontal(path, conn.source(), conn.target());
                 for (LabelOffsetDirection dir : LabelOffsetDirection.candidateOrder(horizontalHost)) {
-                    placements.add(new Placement(TEXT_POSITION_MIDDLE, dir.mask, dir.drawn(middle)));
+                    placements.add(new Placement(TEXT_POSITION_MIDDLE, dir.mask,
+                            new DrawnLabel(dir.drawn(middle), LabelInset.NONE)));
                 }
             }
         }
@@ -454,16 +471,16 @@ public class LabelPositionOptimizer {
     }
 
     /**
-     * The score of a label box: {@link #scorePosition} (boxes and the labels it is scored against),
+     * The score of a drawn label: {@link #scorePosition} (boxes and the labels it is scored against),
      * {@link #ownEndpointPenalty} and {@link #foreignLinePenalty}. The one score every placement is ranked by,
      * along the path or offset.
      */
-    private double placementScore(RoutingRect rect, RoutingPipeline.ConnectionEndpoints conn, int ownIndex,
-            List<RoutingRect> allObstacles, Set<String> excludeIds, List<RoutingRect> otherLabels,
+    private double placementScore(DrawnLabel label, RoutingPipeline.ConnectionEndpoints conn, int ownIndex,
+            List<RoutingRect> allObstacles, Set<String> excludeIds, List<DrawnLabel> otherLabels,
             List<List<double[]>> lines) {
-        return scorePosition(rect, allObstacles, excludeIds, otherLabels)
-                + ownEndpointPenalty(rect, conn.source(), conn.target())
-                + foreignLinePenalty(rect, ownIndex, lines);
+        return scorePosition(label, allObstacles, excludeIds, otherLabels)
+                + ownEndpointPenalty(label.rect(), conn.source(), conn.target())
+                + foreignLinePenalty(label, ownIndex, lines);
     }
 
     /**
@@ -488,7 +505,8 @@ public class LabelPositionOptimizer {
         Map<String, Integer> allPositions = new LinkedHashMap<>();
         Map<String, Integer> offsets = new LinkedHashMap<>();
         Set<String> unresolvableLabels = new LinkedHashSet<>();
-        List<RoutingRect> lockedLabels = new ArrayList<>();
+        List<DrawnLabel> lockedLabels = new ArrayList<>();
+        Map<Integer, Placement> placed = new LinkedHashMap<>();
 
         for (int[] entry : labeledIndices) {
             int idx = entry[0];
@@ -499,8 +517,7 @@ public class LabelPositionOptimizer {
             boolean offsetShips = offsetWritableIds.contains(conn.connectionId());
 
             Placement best = null;
-            double bestScore = Double.MAX_VALUE;
-            int bestRank = Integer.MAX_VALUE;
+            PlacementRank bestRank = null;
             int alongPath = 0;
             int blocked = 0;
             List<Placement> placements = candidatePlacements(conn, path, offsetShips, -1);
@@ -508,14 +525,13 @@ public class LabelPositionOptimizer {
                 if (!isOffsetPlacement(placement, offsetShips)) {
                     alongPath++;
                 }
-                if (hasHardCollision(placement.rect(), conn, allObstacles, excludeIds, lockedLabels)) {
+                if (hasHardCollision(placement.label(), conn, allObstacles, excludeIds, lockedLabels)) {
                     blocked++;
                 }
-                double score = placementScore(placement.rect(), conn, idx, allObstacles, excludeIds, lockedLabels,
+                double score = placementScore(placement.label(), conn, idx, allObstacles, excludeIds, lockedLabels,
                         lines);
-                int rank = tieRank(placement, conn);
-                if (score < bestScore || (score == bestScore && rank < bestRank)) {
-                    bestScore = score;
+                PlacementRank rank = new PlacementRank(score, Double.POSITIVE_INFINITY, tieRank(placement, conn));
+                if (bestRank == null || rank.compareTo(bestRank) < 0) {
                     bestRank = rank;
                     best = placement;
                 }
@@ -528,11 +544,20 @@ public class LabelPositionOptimizer {
                 unresolvableLabels.add(conn.connectionId());
             }
 
-            int bestPosition = best != null ? best.position() : conn.textPosition();
             if (best != null) {
-                lockedLabels.add(best.rect());
+                lockedLabels.add(best.label());
+                placed.put(idx, best);
             }
+        }
 
+        giveCrampedLabelsRoom(placed, connections, paths, allObstacles, connectionExcludeSets, lines,
+                offsetWritableIds, -1);
+
+        for (int[] entry : labeledIndices) {
+            RoutingPipeline.ConnectionEndpoints conn = connections.get(entry[0]);
+            boolean offsetShips = offsetWritableIds.contains(conn.connectionId());
+            Placement best = placed.get(entry[0]);
+            int bestPosition = best != null ? best.position() : conn.textPosition();
             allPositions.put(conn.connectionId(), bestPosition);
             if (bestPosition != conn.textPosition()) {
                 changedPositions.put(conn.connectionId(), bestPosition);
@@ -553,6 +578,125 @@ public class LabelPositionOptimizer {
     }
 
     /**
+     * How a placement is ranked: the fewest collisions first ({@link #placementScore}); then one with enough room to
+     * every other connection's line ({@link LabelLineClearance#LEGIBLE_PX}) before one without, looked at
+     * only once every label is placed ({@link #giveCrampedLabelsRoom}); then
+     * {@link #tieRank}, which keeps the placement the label holds; then, between two without enough room and neither
+     * held, the roomier. So a held label moves for room only where it gets enough, never for a little more, and room
+     * never outweighs a collision. That order is a choice: published methods also add the two up with weights.
+     */
+    private record PlacementRank(double score, double room, int tieRank) implements Comparable<PlacementRank> {
+        @Override
+        public int compareTo(PlacementRank other) {
+            int c = Double.compare(score, other.score);
+            if (c == 0) {
+                c = Boolean.compare(cramped(room), cramped(other.room));
+            }
+            if (c == 0) {
+                c = Integer.compare(tieRank, other.tieRank);
+            }
+            return c != 0 || !cramped(room) ? c : Double.compare(other.room, room);
+        }
+    }
+
+    /**
+     * Re-places each cramped label once, with every other label fixed where it is, by the full {@link PlacementRank}.
+     * It runs after all labels are placed, not while they are: a label that picks by room before the rest are placed
+     * can take the spot one of them needs, which costs a collision. Here the label's present placement is among the
+     * candidates and each is charged what it adds to {@link #scoreAssignment}, so no move raises the score of the whole.
+     *
+     * @param onlyPosition the one text position to search, or -1 for all three
+     */
+    private void giveCrampedLabelsRoom(Map<Integer, Placement> placed,
+            List<RoutingPipeline.ConnectionEndpoints> connections, List<List<AbsoluteBendpointDto>> paths,
+            List<RoutingRect> allObstacles, Map<String, Set<String>> connectionExcludeSets,
+            List<List<double[]>> lines, Set<String> offsetWritableIds, int onlyPosition) {
+        for (Map.Entry<Integer, Placement> entry : placed.entrySet()) {
+            int idx = entry.getKey();
+            RoutingPipeline.ConnectionEndpoints conn = connections.get(idx);
+            boolean offsetShips = offsetWritableIds.contains(conn.connectionId());
+            if (!isCramped(entry.getValue().label(), idx, lines)
+                    || (onlyPosition >= 0 && (entry.getValue().position() != onlyPosition || !offsetShips))) {
+                continue;
+            }
+            List<DrawnLabel> others = new ArrayList<>();
+            placed.forEach((j, other) -> {
+                if (j != idx) {
+                    others.add(other.label());
+                }
+            });
+            Set<String> excludeIds = connectionExcludeSets.getOrDefault(conn.connectionId(), Set.of());
+            PlacementRank bestRank = null;
+            for (Placement placement : candidatePlacements(conn, paths.get(idx), offsetShips, onlyPosition)) {
+                // Other labels count twice, once for each label of the pair, as computeTotalScore counts them.
+                PlacementRank rank = new PlacementRank(
+                        placementScore(placement.label(), conn, idx, allObstacles, excludeIds, others, lines)
+                                + scorePosition(placement.label(), List.of(), Set.of(), others),
+                        roomToOtherLines(placement.label(), idx, lines),
+                        onlyPosition < 0 ? tieRank(placement, conn) : anchorRank(placement, conn));
+                if (bestRank == null || rank.compareTo(bestRank) < 0) {
+                    bestRank = rank;
+                    entry.setValue(placement);
+                }
+            }
+        }
+    }
+
+    private static boolean cramped(double room) {
+        return room < LabelLineClearance.LEGIBLE_PX;
+    }
+
+    /**
+     * Whether a label is close to another connection's line without lying on it. One that lies on a line is a
+     * collision, which the score already charges: trading it for a collision of another kind gains nothing.
+     */
+    private static boolean isCramped(DrawnLabel label, int ownIndex, List<List<double[]>> lines) {
+        return cramped(roomToOtherLines(label, ownIndex, lines)) && foreignLinePenalty(label, ownIndex, lines) == 0;
+    }
+
+    /** Distance from a drawn label to the nearest line other than its own ({@code ownIndex}); infinite with none. */
+    private static double roomToOtherLines(DrawnLabel label, int ownIndex, List<List<double[]>> lines) {
+        RoutingRect box = label.rect();
+        double room = Double.POSITIVE_INFINITY;
+        for (int j = 0; j < lines.size(); j++) {
+            if (j != ownIndex) {
+                room = Math.min(room, LabelLineClearance.distance(box.x(), box.y(), box.width(), box.height(),
+                        lines.get(j)));
+            }
+        }
+        return room;
+    }
+
+    /**
+     * How many labels of an assignment have less than {@link LabelLineClearance#LEGIBLE_PX} to another connection's
+     * line without lying on it, as the layout assessor counts them. It breaks ties between assignments of the same
+     * {@link #scoreAssignment score}, as room does between placements. A position or an anchor missing from the maps is the one the connection holds.
+     */
+    public int countCramped(List<RoutingPipeline.ConnectionEndpoints> connections,
+            List<List<AbsoluteBendpointDto>> paths, Map<String, Integer> positions, Map<String, Integer> offsets) {
+        return countCramped(positions, offsets, connections, paths, drawnLines(connections, paths));
+    }
+
+    private static int countCramped(Map<String, Integer> positions, Map<String, Integer> offsets,
+            List<RoutingPipeline.ConnectionEndpoints> connections, List<List<AbsoluteBendpointDto>> paths,
+            List<List<double[]>> lines) {
+        int count = 0;
+        for (int i = 0; i < connections.size(); i++) {
+            RoutingPipeline.ConnectionEndpoints conn = connections.get(i);
+            if (conn.labelText() == null || conn.labelText().isEmpty()) {
+                continue;
+            }
+            DrawnLabel label = placedLabel(paths.get(i), conn,
+                    positions.getOrDefault(conn.connectionId(), conn.textPosition()),
+                    offsets.getOrDefault(conn.connectionId(), conn.relativePosition()));
+            if (label != null && isCramped(label, i, lines)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
      * How strongly a tie keeps {@code placement}: 0 for the placement the label holds ({@link #isHeld}), 1 for
      * its held Middle position at Centre (the reset of a held anchor), 2 for every other placement. Among equal
      * scores the lowest rank wins, and among equal ranks the first in candidate order: so a held placement that
@@ -566,6 +710,11 @@ public class LabelPositionOptimizer {
         }
         return placement.position() == conn.textPosition() && placement.anchor() == LabelOffsetDirection.CENTER
                 ? 1 : 2;
+    }
+
+    /** {@link #tieRank} where the position is already chosen: only the held anchor counts. */
+    private static int anchorRank(Placement placement, RoutingPipeline.ConnectionEndpoints conn) {
+        return LabelOffsetDirection.drawsAlike(placement.anchor(), conn.relativePosition()) ? 0 : 2;
     }
 
     /** True for one of the eight anchored Middle placements, as opposed to a text position's own placement. */
@@ -595,14 +744,14 @@ public class LabelPositionOptimizer {
      * lifts clear is placeable and one every anchor lands on a box or a placed label is not. Where no offset
      * ships, only the three text positions are judged.</p>
      */
-    private static boolean hasHardCollision(RoutingRect labelRect, RoutingPipeline.ConnectionEndpoints conn,
-            List<RoutingRect> allObstacles, Set<String> excludeIds, List<RoutingRect> placedLabels) {
-        if (overlapsNonExcluded(labelRect, allObstacles, excludeIds)
-                || onOwnEndpointBox(labelRect, conn.source()) || onOwnEndpointBox(labelRect, conn.target())) {
+    private static boolean hasHardCollision(DrawnLabel label, RoutingPipeline.ConnectionEndpoints conn,
+            List<RoutingRect> allObstacles, Set<String> excludeIds, List<DrawnLabel> placedLabels) {
+        if (overlapsNonExcluded(label, allObstacles, excludeIds)
+                || onOwnEndpointBox(label.rect(), conn.source()) || onOwnEndpointBox(label.rect(), conn.target())) {
             return true;
         }
-        for (RoutingRect placed : placedLabels) {
-            if (insetRectOverlap(labelRect, placed)) {
+        for (DrawnLabel placed : placedLabels) {
+            if (labelsOverlap(label, placed)) {
                 return true;
             }
         }
@@ -668,22 +817,26 @@ public class LabelPositionOptimizer {
         }
         List<List<double[]>> lines = drawnLines(routed, paths);
         int[] positions = new int[routed.size()];
-        // each label's drawn box, built once and replaced only when its anchor changes below
-        RoutingRect[] drawn = new RoutingRect[routed.size()];
+        // each label as drawn, built once and replaced only when its anchor changes below
+        DrawnLabel[] drawn = new DrawnLabel[routed.size()];
+        Map<Integer, Placement> placed = new LinkedHashMap<>();
         for (int i = 0; i < routed.size(); i++) {
             RoutingPipeline.ConnectionEndpoints conn = routed.get(i);
             positions[i] = chosenPositions.getOrDefault(conn.connectionId(), conn.textPosition());
-            drawn[i] = placedLabelRect(paths.get(i), conn, positions[i], conn.relativePosition());
+            drawn[i] = placedLabel(paths.get(i), conn, positions[i], conn.relativePosition());
+            if (drawn[i] != null) {
+                placed.put(i, new Placement(positions[i], conn.relativePosition(), drawn[i]));
+            }
         }
 
-        Map<String, Integer> offsets = new LinkedHashMap<>();
-        for (int[] entry : buildLongestFirstOrder(routed, paths)) {
+        List<int[]> order = buildLongestFirstOrder(routed, paths);
+        for (int[] entry : order) {
             int idx = entry[0];
             RoutingPipeline.ConnectionEndpoints conn = routed.get(idx);
             if (positions[idx] != TEXT_POSITION_MIDDLE || !offsetWritableIds.contains(conn.connectionId())) {
                 continue; // an offset applies only at Middle, and only where it ships
             }
-            List<RoutingRect> others = new ArrayList<>();
+            List<DrawnLabel> others = new ArrayList<>();
             for (int j = 0; j < routed.size(); j++) {
                 if (j != idx && drawn[j] != null) {
                     others.add(drawn[j]);
@@ -691,17 +844,31 @@ public class LabelPositionOptimizer {
             }
             Set<String> excludeIds = connectionExcludeSets.getOrDefault(conn.connectionId(), Set.of());
             Placement best = null;
-            double bestScore = Double.MAX_VALUE;
+            PlacementRank bestRank = null;
             for (Placement placement : candidatePlacements(conn, paths.get(idx), true, TEXT_POSITION_MIDDLE)) {
-                double score = placementScore(placement.rect(), conn, idx, allObstacles, excludeIds, others, lines);
-                if (score < bestScore || (score == bestScore
-                        && LabelOffsetDirection.drawsAlike(placement.anchor(), conn.relativePosition()))) {
-                    bestScore = score;
+                double score = placementScore(placement.label(), conn, idx, allObstacles, excludeIds, others, lines);
+                PlacementRank rank = new PlacementRank(score, Double.POSITIVE_INFINITY,
+                        anchorRank(placement, conn));
+                if (bestRank == null || rank.compareTo(bestRank) < 0) {
+                    bestRank = rank;
                     best = placement;
                 }
             }
-            if (best != null && !LabelOffsetDirection.drawsAlike(best.anchor(), conn.relativePosition())) {
-                drawn[idx] = placedLabelRect(paths.get(idx), conn, TEXT_POSITION_MIDDLE, best.anchor());
+            if (best != null) {
+                drawn[idx] = best.label();
+                placed.put(idx, best);
+            }
+        }
+
+        giveCrampedLabelsRoom(placed, routed, paths, allObstacles, connectionExcludeSets, lines, offsetWritableIds,
+                TEXT_POSITION_MIDDLE);
+
+        Map<String, Integer> offsets = new LinkedHashMap<>();
+        for (int[] entry : order) {
+            RoutingPipeline.ConnectionEndpoints conn = routed.get(entry[0]);
+            Placement best = placed.get(entry[0]);
+            if (positions[entry[0]] == TEXT_POSITION_MIDDLE && offsetWritableIds.contains(conn.connectionId())
+                    && best != null && !LabelOffsetDirection.drawsAlike(best.anchor(), conn.relativePosition())) {
                 offsets.put(conn.connectionId(), best.anchor());
                 logger.debug("Label offset for connection {} (position-preserving): mask={}",
                         conn.connectionId(), best.anchor());
@@ -772,9 +939,9 @@ public class LabelPositionOptimizer {
             Map<String, Set<String>> connectionExcludeSets,
             List<List<double[]>> lines) {
 
-        // Build label rects for all assigned positions
+        // Draw each label at its assigned position
         List<Integer> allIndices = new ArrayList<>();
-        List<RoutingRect> allLabelRects = new ArrayList<>();
+        List<DrawnLabel> allLabels = new ArrayList<>();
         List<Set<String>> allExcludeIds = new ArrayList<>();
         for (int i = 0; i < connections.size(); i++) {
             RoutingPipeline.ConnectionEndpoints conn = connections.get(i);
@@ -782,11 +949,11 @@ public class LabelPositionOptimizer {
             if (assignedPos == null) {
                 continue;
             }
-            RoutingRect labelRect = placedLabelRect(paths.get(i), conn, assignedPos,
+            DrawnLabel label = placedLabel(paths.get(i), conn, assignedPos,
                     offsets.getOrDefault(conn.connectionId(), conn.relativePosition()));
-            if (labelRect != null) {
+            if (label != null) {
                 allIndices.add(i);
-                allLabelRects.add(labelRect);
+                allLabels.add(label);
                 allExcludeIds.add(connectionExcludeSets.getOrDefault(
                         conn.connectionId(), Set.of()));
             }
@@ -794,8 +961,9 @@ public class LabelPositionOptimizer {
 
         // Score each label against obstacles and all OTHER labels
         double totalScore = 0;
-        for (int i = 0; i < allLabelRects.size(); i++) {
-            RoutingRect labelRect = allLabelRects.get(i);
+        for (int i = 0; i < allLabels.size(); i++) {
+            DrawnLabel label = allLabels.get(i);
+            RoutingRect labelRect = label.rect();
             Set<String> excludeIds = allExcludeIds.get(i);
             RoutingPipeline.ConnectionEndpoints conn = connections.get(allIndices.get(i));
 
@@ -804,7 +972,7 @@ public class LabelPositionOptimizer {
                 if (obs.id() != null && excludeIds.contains(obs.id())) {
                     continue;
                 }
-                if (insetRectOverlap(labelRect, obs)) {
+                if (insetRectOverlap(label, obs)) {
                     totalScore += 1.0;
                 } else if (isWithinProximity(labelRect, obs)) {
                     totalScore += 0.5;
@@ -816,14 +984,14 @@ public class LabelPositionOptimizer {
             totalScore += ownEndpointPenalty(labelRect, conn.source(), conn.target());
 
             // Penalize lying on another connection's line — the same term the greedy pick adds.
-            totalScore += foreignLinePenalty(labelRect, allIndices.get(i), lines);
+            totalScore += foreignLinePenalty(label, allIndices.get(i), lines);
 
             // Score against other labels (each pair counted once per label)
-            for (int j = i + 1; j < allLabelRects.size(); j++) {
-                RoutingRect other = allLabelRects.get(j);
-                if (insetRectOverlap(labelRect, other)) {
+            for (int j = i + 1; j < allLabels.size(); j++) {
+                DrawnLabel other = allLabels.get(j);
+                if (labelsOverlap(label, other)) {
                     totalScore += 2.0; // both labels score 1.0 each
-                } else if (isWithinProximity(labelRect, other)) {
+                } else if (isWithinProximity(labelRect, other.rect())) {
                     totalScore += 1.0; // both labels score 0.5 each
                 }
             }
@@ -842,8 +1010,9 @@ public class LabelPositionOptimizer {
      * The same callers add {@link #FOREIGN_LINE_PENALTY} for each other connection's line the label lies on:
      * this method scores boxes only, and needs the index of the label's own entry to skip its own line.</p>
      */
-    double scorePosition(RoutingRect labelRect, List<RoutingRect> obstacles,
-                          Set<String> excludeIds, List<RoutingRect> lockedLabels) {
+    double scorePosition(DrawnLabel label, List<RoutingRect> obstacles,
+                          Set<String> excludeIds, List<DrawnLabel> lockedLabels) {
+        RoutingRect labelRect = label.rect();
         double score = 0;
 
         // Score against elements (with exclusions)
@@ -851,7 +1020,7 @@ public class LabelPositionOptimizer {
             if (obs.id() != null && excludeIds.contains(obs.id())) {
                 continue;
             }
-            if (insetRectOverlap(labelRect, obs)) {
+            if (insetRectOverlap(label, obs)) {
                 score += 1.0;
             } else if (isWithinProximity(labelRect, obs)) {
                 score += 0.5;
@@ -859,10 +1028,10 @@ public class LabelPositionOptimizer {
         }
 
         // Score against locked labels from previously-optimized connections
-        for (RoutingRect locked : lockedLabels) {
-            if (insetRectOverlap(labelRect, locked)) {
+        for (DrawnLabel locked : lockedLabels) {
+            if (labelsOverlap(label, locked)) {
                 score += 1.0;
-            } else if (isWithinProximity(labelRect, locked)) {
+            } else if (isWithinProximity(labelRect, locked.rect())) {
                 score += 0.5;
             }
         }
@@ -945,11 +1114,12 @@ public class LabelPositionOptimizer {
      * {@link #FOREIGN_LINE_PENALTY} for each other entry whose drawn line crosses the label
      * ({@link ForeignLineHits#crosses}); entry {@code ownIndex}'s own line is skipped.
      */
-    private static double foreignLinePenalty(RoutingRect label, int ownIndex, List<List<double[]>> lines) {
+    private static double foreignLinePenalty(DrawnLabel label, int ownIndex, List<List<double[]>> lines) {
+        RoutingRect rect = label.rect();
         double penalty = 0;
         for (int j = 0; j < lines.size(); j++) {
-            if (j != ownIndex
-                    && ForeignLineHits.crosses(label.x(), label.y(), label.width(), label.height(), lines.get(j))) {
+            if (j != ownIndex && ForeignLineHits.crosses(rect.x(), rect.y(), rect.width(), rect.height(),
+                    label.anchoredEdges(), lines.get(j))) {
                 penalty += FOREIGN_LINE_PENALTY;
             }
         }
@@ -957,7 +1127,7 @@ public class LabelPositionOptimizer {
     }
 
     /** True if the label inset-overlaps any non-excluded (third-party) obstacle. */
-    private static boolean overlapsNonExcluded(RoutingRect label, List<RoutingRect> obstacles,
+    private static boolean overlapsNonExcluded(DrawnLabel label, List<RoutingRect> obstacles,
             Set<String> excludeIds) {
         for (RoutingRect obs : obstacles) {
             if (obs.id() != null && excludeIds.contains(obs.id())) {
@@ -1031,19 +1201,25 @@ public class LabelPositionOptimizer {
     }
 
     /**
-     * Checks if a label's inset bounding box overlaps another rectangle.
-     * Same logic as LayoutQualityAssessor.insetRectOverlap().
+     * Checks if a label's box, shrunk on each edge that is not anchored ({@link LabelInset#overlaps}), overlaps an
+     * element's box. The rule LayoutQualityAssessor.insetRectOverlap() applies. For another label, use
+     * {@link #labelsOverlap}.
      */
-    static boolean insetRectOverlap(RoutingRect label, RoutingRect other) {
-        double xInset = Math.min(LABEL_OVERLAP_INSET, label.width() / 3.0);
-        double yInset = Math.min(LABEL_OVERLAP_INSET, label.height() / 3.0);
-        double lx = label.x() + xInset;
-        double ly = label.y() + yInset;
-        double lw = label.width() - 2 * xInset;
-        double lh = label.height() - 2 * yInset;
-        if (lw <= 0 || lh <= 0) return false;
-        return lx < other.x() + other.width() && lx + lw > other.x()
-                && ly < other.y() + other.height() && ly + lh > other.y();
+    static boolean insetRectOverlap(DrawnLabel label, RoutingRect box) {
+        RoutingRect rect = label.rect();
+        return LabelInset.overlaps(rect.x(), rect.y(), rect.width(), rect.height(), label.anchoredEdges(),
+                box.x(), box.y(), box.width(), box.height());
+    }
+
+    /**
+     * Checks if two labels overlap ({@link LabelInset#labelsOverlap}), the same whichever is given first: the order
+     * labels are placed in must not decide it. The rule LayoutQualityAssessor.labelsOverlap() applies.
+     */
+    static boolean labelsOverlap(DrawnLabel a, DrawnLabel b) {
+        RoutingRect ra = a.rect();
+        RoutingRect rb = b.rect();
+        return LabelInset.labelsOverlap(ra.x(), ra.y(), ra.width(), ra.height(), a.anchoredEdges(),
+                rb.x(), rb.y(), rb.width(), rb.height(), b.anchoredEdges());
     }
 
     /**

@@ -56,6 +56,7 @@ import com.archimatetool.model.IProfile;
 import com.archimatetool.model.IProperty;
 import com.archimatetool.model.util.IModelContentListener;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.handlers.ViewPlacementHandlerTest;
 import net.vheerden.archi.mcp.response.dto.AssessLayoutResultDto;
@@ -1637,10 +1638,10 @@ public class ArchiModelAccessorImplTest {
         }
         assertTrue(wrong.size() + " element classes answered wrongly:\n" + String.join("\n", wrong),
                 wrong.isEmpty());
-        String recount = " (Archi 5.10's count; a new Archi release that adds or drops element classes changes it:"
-                + " re-count, the per-class checks above still apply)";
-        assertEquals("abstract element classes" + recount, 15, abstractCount);
-        assertEquals("concrete element classes" + recount, 61, concreteCount);
+        // No version's class counts are pinned: Archi releases add and drop element classes. Zero of either
+        // kind would mean the walk above checked nothing.
+        assertTrue("no abstract element class was found, so none was checked", abstractCount > 0);
+        assertTrue("no concrete element class was found, so none was checked", concreteCount > 0);
     }
 
     @Test
@@ -7072,7 +7073,8 @@ public class ArchiModelAccessorImplTest {
         String longTitle =
                 "A — Business Architecture: customer journeys, services, products, "
               + "and the banking products offered by the retail bank organization "
-              + "across digital and branch channels.";
+              + "across digital and branch channels, with the servicing model that supports them "
+              + "and the roles that own each service.";
 
         MutationResult<ViewNoteDto> result = accessor.addNoteToView(
                 "default", "view-001", longTitle,
@@ -7087,15 +7089,9 @@ public class ArchiModelAccessorImplTest {
 
     @Test
     public void addNoteToView_shouldAutofitMultilineNoteLinearly_whenHeightOmitted() {
-        // Red-on-revert pin for the measureText single-line-height fix.
-        // A note whose content is several explicit '\n'-separated short lines, with height
-        // omitted, must auto-fit to a height that grows LINEARLY with the line count.
-        // Before the fix, measureText set lineHeight = textExtent(wholeBlock).y (≈ N×trueLineHeight)
-        // and fitTextBoxHeightToContent multiplied that by the line count again, so a 10-line note
-        // ballooned past 600 and clamped exactly to MAX_NOTE_HEIGHT. After the fix lineHeight is a
-        // single line, so the same note resolves to roughly N×trueLineHeight (well under 400).
-        // The pin runs in the PDE/real-EMF lane because measureText needs an SWT Display; the
-        // pure-geometry ElementSizerTest constructs FontMetrics directly and cannot exercise it.
+        // Ten explicit '\n'-separated short lines, height omitted: the fit has to grow with the line
+        // count, not with its square. A line height taken from the whole block and multiplied by the
+        // line count again once sized this note to the 600 px cap.
         IArchimateModel model = createTestModel();
         stubModelManager.setModels(List.of(model));
         accessor = createAccessorWithTestDispatcher(model);
@@ -7139,7 +7135,9 @@ public class ArchiModelAccessorImplTest {
     private static final String LONG_NOTE_BODY =
             "A — Business Architecture: customer journeys, services, products, "
           + "and the banking products offered by the retail bank organization "
-          + "across digital and branch channels, including the servicing model.";
+          + "across digital and branch channels, including the servicing model. "
+          + "The services are grouped by the customer journey they support, and each journey "
+          + "names the business role that owns it and the channel it starts in.";
 
     /**
      * The measured defect. A note created with `height` omitted auto-fits; replacing its text
@@ -7195,8 +7193,8 @@ public class ArchiModelAccessorImplTest {
      * thing rather than merely each to do something.</p>
      *
      * <p>Lives in this lane deliberately, and the headless lane cannot substitute: the fit ends in
-     * {@code ElementSizer.fitTextBoxHeightToContentOrElse}, which catches its own display failure
-     * and returns the unchanged height — so headless this assertion fails, and its inverse passes,
+     * {@code NoteTextFit.neededNoteHeightOrUnmeasured}, which catches its own display failure
+     * and leaves the height unchanged — so headless this assertion fails, and its inverse passes,
      * both for reasons that have nothing to do with the code under test.</p>
      */
     @Test
@@ -7553,7 +7551,7 @@ public class ArchiModelAccessorImplTest {
         accessor = createAccessorWithTestDispatcher(model);
 
         String noteId = accessor.addNoteToView(
-                "default", "view-001", LONG_NOTE_BODY, null, null, 10, 10, 220, 100,
+                "default", "view-001", LONG_NOTE_BODY, null, null, 10, 10, 220, 40,
                 null, null, null).entity().viewObjectId();
 
         AssessLayoutResultDto before = accessor.assessLayout("view-001");
@@ -7722,11 +7720,8 @@ public class ArchiModelAccessorImplTest {
 
     @Test
     public void addGroupToView_shouldKeepDefaultBounds_whenLabelIsEmpty() {
-        // The empty-label sizing path is currently safe only by accident of a guard nobody wrote
-        // for this case: ElementSizer.fitTextBoxHeightToContent returns minHeight on empty text
-        // BEFORE reaching SWT measureText, and prepareAddGroupToView passes DEFAULT_GROUP_HEIGHT as
-        // that minHeight. Pin it, so a future change to the helper cannot silently reintroduce a
-        // measureText call on an empty string.
+        // An empty label draws nothing, so it is never laid out and the group gets its default height,
+        // on a host without a display too.
         IArchimateModel model = createTestModel();
         stubModelManager.setModels(List.of(model));
         accessor = createAccessorWithTestDispatcher(model);
@@ -8061,7 +8056,7 @@ public class ArchiModelAccessorImplTest {
 
     @Test
     public void addNoteToView_shouldKeepDefaultBounds_whenContentIsEmpty() {
-        // The note path passes DEFAULT_NOTE_HEIGHT (80) as fitTextBoxHeightToContent's minHeight,
+        // The note path fits from a floor of DEFAULT_NOTE_HEIGHT (80),
         // NOT the group constant — measured, because assuming the two share a default is exactly
         // the kind of guess that ships wrong.
         IArchimateModel model = createTestModel();
@@ -9070,7 +9065,7 @@ public class ArchiModelAccessorImplTest {
         IDiagramModelObject child = group.getChildren().get(0);
 
         // "Customer" = 8 chars → (8 * 8) + 30 = 94px
-        int width = accessor.computeAutoWidth(child);
+        int width = accessor.computeAutoWidth(child, StagedViewState.live());
         assertEquals("Customer (8 chars) should be (8*8)+30=94", 94, width);
     }
 
@@ -9106,7 +9101,7 @@ public class ArchiModelAccessorImplTest {
         IDiagramModelObject child = group.getChildren().get(0);
 
         // "AB" = 2 chars → (2*7)+30 = 44px → floored to 60px
-        int width = accessor.computeAutoWidth(child);
+        int width = accessor.computeAutoWidth(child, StagedViewState.live());
         assertEquals("Short name should floor to MIN_AUTO_WIDTH",
                 ArchiModelAccessorImpl.MIN_AUTO_WIDTH, width);
     }
@@ -9142,7 +9137,7 @@ public class ArchiModelAccessorImplTest {
                 com.archimatetool.model.util.ArchimateModelUtils.getObjectByID(model, groupVoId);
         IDiagramModelObject child = group.getChildren().get(0);
 
-        int width = accessor.computeAutoWidth(child);
+        int width = accessor.computeAutoWidth(child, StagedViewState.live());
         assertEquals("Null name should return DEFAULT_ELEMENT_WIDTH",
                 ArchiModelAccessorImpl.DEFAULT_ELEMENT_WIDTH, width);
     }
@@ -9178,7 +9173,7 @@ public class ArchiModelAccessorImplTest {
                 com.archimatetool.model.util.ArchimateModelUtils.getObjectByID(model, groupVoId);
         IDiagramModelObject child = group.getChildren().get(0);
 
-        int width = accessor.computeAutoWidth(child);
+        int width = accessor.computeAutoWidth(child, StagedViewState.live());
         assertEquals("Empty name should return DEFAULT_ELEMENT_WIDTH",
                 ArchiModelAccessorImpl.DEFAULT_ELEMENT_WIDTH, width);
     }
@@ -12169,14 +12164,14 @@ public class ArchiModelAccessorImplTest {
 
     @Test
     public void getRemediation_shouldReturnSpecificTextForEachFactor() {
-        // Verify all 16 known factors produce non-null, distinct remediation texts
+        // Verify all 17 known factors produce non-null, distinct remediation texts
         // (existing 6; new 8 for the M6-tiers realignment;
         //  +2 cleanup: coincidentSegments + nonOrthogonalTerminals — code-review finding 2026-04-29)
         String[] factors = {"labelOverlaps", "overlaps", "edgeCrossings",
                 "passThroughs", "spacing", "alignment",
                 "boundaryViolations", "parentLabelObscured", "offCanvas", "labelTruncations",
                 "interiorTerminations", "zigzags", "connectionEdgeCoincidence", "hubPortQuality",
-                "coincidentSegments", "nonOrthogonalTerminals"};
+                "coincidentSegments", "nonOrthogonalTerminals", "connectionThroughTitle"};
         String defaultText = QualityTargetTermination.getRemediation("unknownMetric");
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (String factor : factors) {
@@ -12486,18 +12481,7 @@ public class ArchiModelAccessorImplTest {
 
     /** Walks up from the working directory to find a repo-relative file. */
     private static String readRepoSource(String relative) throws IOException {
-        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            java.nio.file.Path candidate = dir.resolve(relative);
-            if (java.nio.file.Files.exists(candidate)) {
-                return java.nio.file.Files.readString(
-                        candidate, java.nio.charset.StandardCharsets.UTF_8);
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + java.nio.file.Path.of("").toAbsolutePath() + ". Running this test from outside "
-                + "the repository checkout would silently disable the wiring pin.");
+        return RepoFiles.read(relative);
     }
 
     @Test

@@ -226,7 +226,7 @@ public class LayoutOverNotesWarningTest {
         IDiagramModelArchimateObject a = element("a", 600, 40);
         f.note(f.view, "note-1", 40, 200);
 
-        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withLayoutWarnings(dto(), List.of("self-1"), f.view,
+        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withLayoutWarnings(dto(), List.of("self-1"), null, f.view,
                 layout(a, 40, 200, 120, 60), DispatchArm.APPLIED, null, null);
 
         assertEquals(List.of(StructuredWarningCodes.SELF_CONNECTION_NOT_ROUTED,

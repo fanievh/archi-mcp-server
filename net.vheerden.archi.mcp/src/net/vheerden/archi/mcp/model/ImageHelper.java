@@ -3,6 +3,7 @@ package net.vheerden.archi.mcp.model;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.eclipse.swt.graphics.ImageData;
 import org.slf4j.Logger;
@@ -21,6 +22,7 @@ import com.archimatetool.model.IProfile;
 
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.DiagramImageDto;
+import net.vheerden.archi.mcp.response.dto.StructuredWarningCodes;
 import net.vheerden.archi.mcp.response.dto.StructuredWarningDto;
 
 /**
@@ -279,6 +281,27 @@ final class ImageHelper {
                     CallerText.logged(imagePath), CallerText.loggedMessage(e.getMessage()));
             return null;
         }
+    }
+
+    /**
+     * Adds to a specialization reply the warning that its image is larger than an icon. Archi draws a
+     * specialization's image at its natural size, so an image wider or taller than
+     * {@link StructuredWarningCodes#ICON_SIZE_PX} covers the figure; the warning names that size. Adds
+     * nothing when the size cannot be read.
+     */
+    static void putIconSizeWarning(Map<String, Object> reply, IArchimateModel model, String imagePath) {
+        int[] natural = readNaturalImageDimensions(model, imagePath);
+        if (natural == null || (natural[0] <= StructuredWarningCodes.ICON_SIZE_PX
+                && natural[1] <= StructuredWarningCodes.ICON_SIZE_PX)) {
+            return;
+        }
+        reply.put("structuredWarnings", List.of(new StructuredWarningDto(
+                StructuredWarningCodes.SPECIALIZATION_IMAGE_LARGER_THAN_ICON,
+                "The image is " + natural[0] + "×" + natural[1] + " px. Archi draws a specialization's image at "
+                        + "its natural size, so anything wider or taller than " + StructuredWarningCodes.ICON_SIZE_PX
+                        + " px covers the figure it decorates. Use an image of icon size, at most "
+                        + StructuredWarningCodes.ICON_SIZE_PX + "×" + StructuredWarningCodes.ICON_SIZE_PX + " px.",
+                "update-specialization", List.of())));
     }
 
     /**

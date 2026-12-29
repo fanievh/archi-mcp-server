@@ -150,7 +150,7 @@ public class ToolArgumentsGuardTest {
     @Test
     public void shouldRefuseAMisspelledFilter_onARead() {
         assertEquals(refusal("search-elements", "'lyer', 'tpye'",
-                "query, type, layer, specialization, fields, exclude, limit, cursor, dryRun, format, modelId"),
+                "query, type, layer, specialization, fields, exclude, limit, cursor, dryRun, format, propertyKeys, modelId"),
                 h.message("search-elements", "query", "el", "tpye", "BusinessActor", "lyer", "Business"));
     }
 
@@ -165,7 +165,7 @@ public class ToolArgumentsGuardTest {
 
     @Test
     public void shouldAnswerABadModelIdFirst() {
-        assertEquals("modelId must be the id of an open model, as a non-empty string; got a integer",
+        assertEquals("modelId must be the id of an open model, as a non-empty string; got a number",
                 h.message("search-elements", "query", "el", "modelId", 5, "tpye", "x"));
     }
 

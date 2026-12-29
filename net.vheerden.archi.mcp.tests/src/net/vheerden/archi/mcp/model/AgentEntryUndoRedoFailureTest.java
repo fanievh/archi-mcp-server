@@ -421,6 +421,103 @@ public class AgentEntryUndoRedoFailureTest {
         }
     }
 
+    // ---- a redo that declines, changing nothing --------------------------------------------------------
+
+    /** A command whose redo declines, vouching it changed nothing, as a guard that re-checks on redo does. */
+    private final class DecliningOnRedo extends Command implements CommitSkippableCommand {
+        private String skipReason;
+
+        DecliningOnRedo(String name) {
+            super(name);
+        }
+
+        @Override
+        public void execute() {
+            skipReason = null;
+            log.add("execute " + getLabel());
+        }
+
+        @Override
+        public void redo() {
+            log.add("redo " + getLabel());
+            skipReason = "its target was gone";
+        }
+
+        @Override
+        public String getSkipReason() {
+            return skipReason;
+        }
+
+        @Override
+        public boolean changedNothing() {
+            return skipReason != null;
+        }
+    }
+
+    @Test
+    public void shouldDropTheEntryAndSayItWasNotRedone_whenEveryCommandOfARedoDeclines() {
+        push(new DecliningOnRedo("e1"));
+        stack.undo();
+        int undoDepth = stack.getCommands().length;
+
+        try {
+            MutationDispatcher.scopedRedo(stack, 1);
+            fail("a redo that changed nothing must not be reported as redone");
+        } catch (AgentAuthoredCompoundCommand.StackStepFailed thrown) {
+            assertTrue(thrown.getMessage(), thrown.getMessage().contains("'e1' was not redone"));
+            assertTrue(thrown.getMessage(), thrown.getMessage().contains("its target was gone"));
+            assertFalse("nothing of it is in the model", thrown.getMessage().contains("may still be in the model"));
+        }
+        assertNull("the entry is not on Undo", stack.getUndoCommand());
+        assertNull("nor on Redo", stack.getRedoCommand());
+        assertEquals("the entry left the history and nothing took its place", undoDepth - 1,
+                stack.getCommands().length);
+    }
+
+    @Test
+    public void shouldLeaveTheVersionAsItWas_whenTheRedoToolRedoesNothing() {
+        ArchiModelAccessorImpl accessor = accessor();
+        try {
+            push(new DecliningOnRedo("e1"));
+            MutationDispatcher.scopedUndo(stack, 1);
+            String version = accessor.getModelVersion();
+
+            try {
+                accessor.redo(SESSION, 1);
+                fail("the redo tool must not report e1 as redone");
+            } catch (ModelAccessException refused) {
+                assertEquals(ErrorCode.MUTATION_FAILED, refused.getErrorCode());
+            }
+            assertEquals("nothing changed, so no new version", version, accessor.getModelVersion());
+        } finally {
+            accessor.dispose();
+        }
+    }
+
+    @Test
+    public void shouldAnswerThatNothingWasRedone_whenTheRedoToolMeetsAnEntryThatDeclines() {
+        ArchiModelAccessorImpl accessor = accessor();
+        try {
+            push(new Logged("e1"));
+            push(new DecliningOnRedo("e2"));
+            MutationDispatcher.scopedUndo(stack, 2);
+
+            try {
+                accessor.redo(SESSION, 2);
+                fail("the redo tool must not report e2 as redone");
+            } catch (ModelAccessException refused) {
+                assertEquals(ErrorCode.MUTATION_FAILED, refused.getErrorCode());
+                assertTrue(refused.getMessage(), refused.getMessage().startsWith("Redid 'e1'. 'e2' was not redone"));
+                assertFalse(refused.getSuggestedCorrection(),
+                        refused.getSuggestedCorrection().contains("may still be in the model"));
+            }
+            assertEquals("e1 stays redone", "e1", stack.getUndoCommand().getLabel());
+            assertNull("e2 is on neither stack", stack.getRedoCommand());
+        } finally {
+            accessor.dispose();
+        }
+    }
+
     @Test
     public void shouldAnswerAsBefore_whenTheUndoToolMeetsNoFailure() {
         ArchiModelAccessorImpl accessor = accessor();

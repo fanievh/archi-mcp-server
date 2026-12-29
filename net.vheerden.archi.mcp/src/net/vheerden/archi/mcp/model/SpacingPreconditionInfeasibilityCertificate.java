@@ -85,9 +85,9 @@ import java.util.Locale;
  * ideal resize is the most-generous feasibility assumption and the area
  * predicate already dominates it.
  *
- * <p>Pure / static — no OSGi, no EMF, no {@code LayoutQualityAssessor} metric.
- * The EMF read-sites in {@code ArchiModelAccessorImpl} are the thin
- * caller. {@link SpacingControlLoop}'s DECISION surface — its termination
+ * <p>Pure / static — no OSGi, no EMF, no {@code LayoutQualityAssessor} metric
+ * (only its rating order). {@link SpacingPreconditionReader} reads the view's
+ * geometry for it. {@link SpacingControlLoop}'s DECISION surface — its termination
  * classification, regime gates, escalate condition and trend window — is
  * untouched by this certificate and by the ordered-axis remedy, which reaches
  * the loop only as diagnosis wording. (The loop's diagnosis COPY is no longer
@@ -104,6 +104,17 @@ public final class SpacingPreconditionInfeasibilityCertificate {
      */
     public static final String REASON_DENSITY_PRECONDITION_REFLOW_REQUIRED =
             "density_precondition_infeasible_reflow_required";
+
+    /**
+     * The view fails the density precondition, but rates good or excellent with its connections
+     * routed, so nothing needs fixing: the view is left alone and no re-layout is offered. Kept apart
+     * from {@link #REASON_DENSITY_PRECONDITION_REFLOW_REQUIRED}, which asks the caller to act.
+     */
+    public static final String REASON_DENSITY_PRECONDITION_VIEW_ALREADY_GOOD =
+            "density_precondition_view_already_good";
+
+    /** The lowest rating at which a dense view needs no re-layout. */
+    private static final String GOOD_ENOUGH = "good";
 
     private SpacingPreconditionInfeasibilityCertificate() {
     }
@@ -208,6 +219,22 @@ public final class SpacingPreconditionInfeasibilityCertificate {
             double avgElementBoxDimPx, double measuredAvgSpacingPx,
             Integer hubWidthPx, Integer hubHeightPx,
             Integer hubConnectionCount, String viewpointType) {
+        return evaluate(elementCount, canvasAreaPx2, avgElementBoxDimPx,
+                measuredAvgSpacingPx, hubWidthPx, hubHeightPx,
+                hubConnectionCount, viewpointType, null);
+    }
+
+    /**
+     * As above, for a view whose quality with its connections routed is known. The geometric test is
+     * the same; the rating decides only what a view that fails it is told.
+     *
+     * @param routedRating the view's overall rating with its connections routed, or {@code null} when
+     *                     it could not be measured, which keeps the offer
+     */
+    public static Decision evaluate(int elementCount, double canvasAreaPx2,
+            double avgElementBoxDimPx, double measuredAvgSpacingPx,
+            Integer hubWidthPx, Integer hubHeightPx,
+            Integer hubConnectionCount, String viewpointType, String routedRating) {
         // A view with no viewpoint reads back as the EMPTY STRING from the
         // model, not as null — every other read-site in this package
         // normalizes that before use. Do it once here so "absent" has ONE
@@ -225,6 +252,11 @@ public final class SpacingPreconditionInfeasibilityCertificate {
             // ordered-axis rule, and this is where the viewpoint has already
             // been read. Inert with respect to the decision itself.
             return Decision.proceed(viewpoint);
+        }
+        if (routedRating != null
+                && LayoutQualityAssessor.meetsTarget(routedRating, GOOD_ENOUGH)) {
+            return new Decision(true,
+                    REASON_DENSITY_PRECONDITION_VIEW_ALREADY_GOOD, null, viewpoint);
         }
         String offer = buildReflowOffer(iua, measuredAvgSpacingPx,
                 hubWidthPx, hubHeightPx, hubConnectionCount, viewpoint);
@@ -318,7 +350,8 @@ public final class SpacingPreconditionInfeasibilityCertificate {
      * as today (transparent pass-through — the no-fire byte-identical
      * invariant). {@code shortCircuit=true} ⇒ the caller returns a
      * DTO carrying {@code terminationReason} +
-     * {@code reflowOffer} WITHOUT constructing the Request / entering the loop.
+     * {@code reflowOffer} WITHOUT constructing the Request / entering the loop;
+     * the offer is null when the view already rates good or excellent routed.
      *
      * <p>{@code viewpointType} is a PASS-THROUGH of the view's viewpoint id,
      * carried here purely so the caller can hand it to

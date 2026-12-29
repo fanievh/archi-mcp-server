@@ -84,7 +84,7 @@ public class RemainingCallerTextEchoTest {
                     ". Supported: " + BulkOperation.SUPPORTED_TOOLS_ORDERED, true,
                     (t, v) -> t.errorOf("bulk-mutate", Map.of("operations",
                             List.of(Map.of("tool", v, "params", Map.of())))).path("message").asText()),
-            new Site("bulk accessor tool", "Unsupported tool ", ". Supported: " + BulkOperation.SUPPORTED_TOOLS,
+            new Site("bulk accessor tool", "Unsupported tool ", ". Supported: " + BulkOperation.SUPPORTED_TOOLS_ORDERED,
                     false, (t, v) -> t.bulkRow(v, Map.of(), null).message()),
             new Site("auto-layout-and-route direction", "Invalid direction ", DIRECTION_TAIL, true,
                     (t, v) -> t.message("auto-layout-and-route", "viewId", t.f.view.getId(), "direction", v)),
@@ -180,10 +180,10 @@ public class RemainingCallerTextEchoTest {
                 List.of(Map.of("tool", "bogus-tool", "params", Map.of())))),
                 "INVALID_PARAMETER", "Operation at index 0: Unsupported tool 'bogus-tool'. Supported: "
                         + BulkOperation.SUPPORTED_TOOLS_ORDERED,
-                "", "Use a supported tool: " + BulkOperation.SUPPORTED_TOOLS);
+                "", "Use a supported tool: " + BulkOperation.SUPPORTED_TOOLS_ORDERED);
         BulkOperationFailure tool = h.bulkRow("bogus-tool", Map.of(), null);
         expect(wrong, "bulk accessor tool (2)", tool.errorCode(), tool.message(), "", tool.suggestedCorrection(),
-                "INVALID_PARAMETER", "Unsupported tool 'bogus-tool'. Supported: " + BulkOperation.SUPPORTED_TOOLS,
+                "INVALID_PARAMETER", "Unsupported tool 'bogus-tool'. Supported: " + BulkOperation.SUPPORTED_TOOLS_ORDERED,
                 "", null);
         expect(wrong, "direction (3)", h.servedError("auto-layout-and-route", "viewId", h.f.view.getId(),
                 "direction", "diagonal"), "INVALID_PARAMETER", "Invalid direction 'diagonal'" + DIRECTION_TAIL, "", "");

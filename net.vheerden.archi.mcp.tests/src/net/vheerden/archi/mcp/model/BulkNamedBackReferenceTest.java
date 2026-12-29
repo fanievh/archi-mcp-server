@@ -787,9 +787,9 @@ public class BulkNamedBackReferenceTest {
     @Test
     public void shouldPublishThatAnUnreadableOperationRefusesTheWholeCall() {
         CommandRegistry registry = registryOverLiveAccessor();
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> spec.tool().name().equals("bulk-mutate"))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("the unrecognised-key case must sit in the same enumeration as the other "
                 + "unreadable shapes, or the 'no flag' promise does not reach it: " + description,

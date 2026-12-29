@@ -13,9 +13,11 @@ import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.junit.Assume;
 import org.junit.Rule;
@@ -148,6 +150,307 @@ public class CertificateGeneratorTest {
         assertTrue(Files.exists(Path.of(keystorePath)));
     }
 
+    @Test(timeout = 60_000)
+    public void shouldReplaceTheKeystoreAndLeaveNothingBesideIt_whenGeneratingOverAnExistingOne() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("replace"));
+        Path keystore = dir.resolve("keystore.p12");
+        CertificateGenerator.generate(keystore.toString(), "first-password-01");
+        byte[] first = Files.readAllBytes(keystore);
+
+        CertificateGenerator.Result result = CertificateGenerator.generate(keystore.toString(), "second-password-2");
+
+        assertEquals(keystore.toString(), result.keystorePath());
+        assertFalse("The second keystore should replace the first", Arrays.equals(first, Files.readAllBytes(keystore)));
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        try (FileInputStream fis = new FileInputStream(keystore.toFile())) {
+            ks.load(fis, "second-password-2".toCharArray());
+        }
+        assertTrue("Keystore should contain 'archi-mcp' alias", ks.containsAlias("archi-mcp"));
+        assertEquals("Only the keystore may be left in its folder", List.of("keystore.p12"), listing(dir));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldKeepTheExistingKeystore_whenNoKeytoolCanBeStarted() throws Exception {
+        Path keystore = existingKeystore("no-keytool");
+        byte[] before = Files.readAllBytes(keystore);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd", javaHomeWith().toString(),
+                    pb -> pb.command().set(0, UNSTARTABLE_PROGRAM), CertificateGenerator.KEYTOOL_TIMEOUT_MS);
+            fail("Expected an IOException for a keytool that cannot be started");
+        } catch (IOException e) {
+            assertTrue("Expected the message to name what was tried, was " + e.getMessage(),
+                    e.getMessage().startsWith("Cannot run keytool: no executable keytool at "));
+        }
+
+        assertArrayEquals("A failed generation must leave the working keystore as it was", before,
+                Files.readAllBytes(keystore));
+        assertEquals(List.of(keystore.getFileName().toString()), listing(keystore.getParent()));
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldKeepTheExistingKeystore_whenKeytoolDoesNotFinish() throws Exception {
+        Path keystore = existingKeystore("time-out");
+        byte[] before = Files.readAllBytes(keystore);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd", pb -> {
+                pb.command(pausedJvm().command());
+                pb.directory(tempFolder.getRoot());
+            }, HANG_BOUND_MS);
+            fail("Expected an IOException for a keytool that did not finish");
+        } catch (IOException e) {
+            assertEquals("keytool did not finish within 2 s and was stopped", e.getMessage());
+        }
+
+        assertArrayEquals("A failed generation must leave the working keystore as it was", before,
+                Files.readAllBytes(keystore));
+        assertEquals(List.of(keystore.getFileName().toString()), listing(keystore.getParent()));
+        assertChildGone(pausedPid());
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldKeepTheExistingKeystore_whenKeytoolFails() throws Exception {
+        Path keystore = existingKeystore("non-zero");
+        byte[] before = Files.readAllBytes(keystore);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd",
+                    pb -> pb.command().add("-archi-mcp-test-no-such-option"), CertificateGenerator.KEYTOOL_TIMEOUT_MS);
+            fail("Expected an IOException for a keytool that exits non-zero");
+        } catch (IOException e) {
+            assertTrue("Expected the keytool failure, was " + e.getMessage(),
+                    e.getMessage().startsWith("keytool failed (exit code "));
+        }
+
+        assertArrayEquals("A failed generation must leave the working keystore as it was", before,
+                Files.readAllBytes(keystore));
+        assertEquals(List.of(keystore.getFileName().toString()), listing(keystore.getParent()));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldLeaveNoFile_whenKeytoolWritesAndThenFails() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("junk-written"));
+        Path keystore = dir.resolve("keystore.p12");
+        List<String> before = listing(dir);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd", pb -> {
+                try {
+                    // keytool cannot load these bytes as a keystore, so it exits non-zero having
+                    // found a file at its -keystore path.
+                    Files.write(keystoreArgument(pb), new byte[] {1, 2, 3});
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }, CertificateGenerator.KEYTOOL_TIMEOUT_MS);
+            fail("Expected an IOException for a keytool that exits non-zero");
+        } catch (IOException e) {
+            assertTrue("Expected the keytool failure, was " + e.getMessage(),
+                    e.getMessage().startsWith("keytool failed (exit code "));
+        }
+
+        assertEquals("Nothing keytool wrote may be left at the path or beside it", before, listing(dir));
+    }
+
+    @Test(timeout = 30_000)
+    public void shouldGenerateAtTheAbsolutePath_whenGivenARelativeOne() throws Exception {
+        String name = "keystore-" + UUID.randomUUID() + ".p12";
+        Path absolute = Path.of(name).toAbsolutePath();
+        assertFalse("Fixture clash at " + absolute, Files.exists(absolute));
+        try {
+            CertificateGenerator.Result result = CertificateGenerator.generate(name);
+
+            assertEquals(absolute.toString(), result.keystorePath());
+            assertTrue("Keystore file should exist at " + absolute, Files.isRegularFile(absolute));
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            try (FileInputStream fis = new FileInputStream(absolute.toFile())) {
+                ks.load(fis, result.password().toCharArray());
+            }
+            assertTrue("Keystore should contain 'archi-mcp' alias", ks.containsAlias("archi-mcp"));
+            try (Stream<Path> entries = Files.list(absolute.getParent())) {
+                assertEquals("No temporary folder may be left in the working directory", List.of(),
+                        entries.map(e -> e.getFileName().toString())
+                                .filter(n -> n.startsWith("." + name + "-")).toList());
+            }
+        } finally {
+            Files.deleteIfExists(absolute);
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldKeepTheExistingKeystore_whenKeytoolExitsCleanlyLeavingAnEmptyFile() throws Exception {
+        Path keystore = existingKeystore("empty");
+        byte[] before = Files.readAllBytes(keystore);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd", pb -> {
+                try {
+                    Files.createFile(keystoreArgument(pb));
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                // A child that exits with 0 and writes nothing.
+                pb.command(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-version");
+                pb.environment().keySet().removeAll(List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"));
+            }, CertificateGenerator.KEYTOOL_TIMEOUT_MS);
+            fail("Expected an IOException for an empty keystore file");
+        } catch (IOException e) {
+            assertEquals("Keystore file was not created at: " + keystore, e.getMessage());
+        }
+
+        assertArrayEquals(before, Files.readAllBytes(keystore));
+        assertEquals(List.of("keystore.p12"), listing(keystore.getParent()));
+    }
+
+    // ---- the keystore and its password belong together ----
+
+    @Test(timeout = 60_000)
+    public void shouldPutTheKeystoreBack_whenItsPasswordCannotBeStored() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("not-stored"));
+        Path keystore = dir.resolve("keystore.p12");
+        CertificateGenerator.generate(keystore.toString(), "first-password-01");
+        byte[] before = Files.readAllBytes(keystore);
+        IllegalStateException refused = new IllegalStateException("refused");
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), result -> {
+                assertFalse("the keeper sees the new keystore in place",
+                        Arrays.equals(before, Files.readAllBytes(keystore)));
+                throw refused;
+            });
+            fail("Expected the keeper's failure");
+        } catch (IllegalStateException e) {
+            assertSame(refused, e);
+        }
+
+        assertArrayEquals(before, Files.readAllBytes(keystore));
+        assertEquals(List.of("keystore.p12"), listing(dir));
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldPutASymbolicLinkBack_whenThePasswordCannotBeStored() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("linked"));
+        Path real = Files.createDirectory(dir.resolve("real")).resolve("actual.p12");
+        CertificateGenerator.generate(real.toString(), "first-password-01");
+        byte[] before = Files.readAllBytes(real);
+        Path keystore = dir.resolve("keystore.p12");
+        Path linkTarget = Path.of("real", "actual.p12"); // relative, so it resolves only from its own folder
+        try {
+            Files.createSymbolicLink(keystore, linkTarget);
+        } catch (IOException | UnsupportedOperationException e) {
+            Assume.assumeNoException("Links cannot be created here", e);
+        }
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), result -> {
+                throw new IOException("refused");
+            });
+            fail("Expected the keeper's failure");
+        } catch (IOException e) {
+            assertEquals("refused", e.getMessage());
+        }
+
+        assertTrue("the path is still a link", Files.isSymbolicLink(keystore));
+        assertEquals(linkTarget, Files.readSymbolicLink(keystore));
+        assertArrayEquals("to the same unchanged file", before, Files.readAllBytes(keystore));
+        assertEquals(List.of("keystore.p12", "real"), listing(dir));
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldLeaveNoKeystore_whenThereWasNoneAndThePasswordCannotBeStored() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("none-before"));
+
+        try {
+            CertificateGenerator.generate(dir.resolve("keystore.p12").toString(), result -> {
+                throw new IOException("refused");
+            });
+            fail("Expected the keeper's failure");
+        } catch (IOException e) {
+            assertEquals("refused", e.getMessage());
+        }
+
+        assertEquals(List.of(), listing(dir));
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldKeepThePreviousKeystoreAndSayWhere_whenItCannotBePutBack() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("stuck"));
+        Path keystore = dir.resolve("keystore.p12");
+        CertificateGenerator.generate(keystore.toString(), "first-password-01");
+        byte[] before = Files.readAllBytes(keystore);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), result -> {
+                Files.delete(keystore);
+                Files.createDirectory(keystore);
+                Files.createFile(keystore.resolve("in-the-way"));
+                throw new IOException("refused");
+            });
+            fail("Expected a failure");
+        } catch (IOException e) {
+            assertEquals("refused", e.getCause().getMessage());
+            Path kept = Path.of(e.getMessage().substring(e.getMessage().indexOf("it is kept at ") + 14));
+            assertArrayEquals(before, Files.readAllBytes(kept));
+        }
+    }
+
+    @Test
+    public void shouldNotShowThePassword_whenAResultIsPrinted() {
+        String printed = new CertificateGenerator.Result("/k.p12", "hidden-pw").toString();
+        assertTrue(printed.contains("/k.p12"));
+        assertFalse(printed.contains("hidden-pw"));
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldLeaveTheTargetAsItWas_whenTheFinalMoveFails() throws Exception {
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("move-fails"));
+        Path keystore = Files.createDirectory(dir.resolve("keystore.p12"));
+        Path marker = Files.createFile(keystore.resolve("marker"));
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd");
+            fail("Expected an IOException for a move over a non-empty directory");
+        } catch (IOException expected) {
+            // The move's own failure.
+        }
+
+        assertTrue("The target must be left as it was", Files.exists(marker));
+        assertEquals(List.of("keystore.p12"), listing(dir));
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldKeepTheExistingKeystore_whenGenerationIsInterrupted() throws Exception {
+        Path keystore = existingKeystore("interrupted");
+        byte[] before = Files.readAllBytes(keystore);
+
+        try {
+            CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd", pb -> {
+                try {
+                    Files.write(keystoreArgument(pb), new byte[] {1, 2, 3});
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                pb.command(pausedJvm().command());
+                pb.directory(tempFolder.getRoot());
+                Thread.currentThread().interrupt();
+            }, 60_000L);
+            fail("Expected an InterruptedException");
+        } catch (InterruptedException expected) {
+            // The child is stopped before this is thrown.
+        } finally {
+            Thread.interrupted();
+        }
+
+        assertArrayEquals(before, Files.readAllBytes(keystore));
+        assertEquals(List.of("keystore.p12"), listing(keystore.getParent()));
+        // The child may be stopped before it writes its pause file.
+        String[] pauseFiles = tempFolder.getRoot().list((d, n) -> n.startsWith(PAUSE_FILE_PREFIX));
+        if (pauseFiles != null && pauseFiles.length > 0) {
+            assertChildGone(pausedPid());
+        }
+    }
+
     @Test
     public void shouldGenerateKeystore_whenPasswordStartsWithLauncherOption() throws Exception {
         // The JDK launcher pre-scans argv and swallows any argument beginning with "-J" as a JVM
@@ -179,7 +482,7 @@ public class CertificateGeneratorTest {
         String keystorePath = nested.resolve("keystore.p12").toString();
 
         try {
-            CertificateGenerator.generate(keystorePath, null);
+            CertificateGenerator.generate(keystorePath, (String) null);
             fail("Expected NullPointerException for a null password");
         } catch (NullPointerException expected) {
             assertEquals("password", expected.getMessage());
@@ -245,7 +548,9 @@ public class CertificateGeneratorTest {
 
     @Test(timeout = 20_000)
     public void shouldEndAtOnceWithoutAKeystore_whenKeytoolPrompts() throws Exception {
-        String keystorePath = tempFolder.getRoot().toPath().resolve("prompt-keystore.p12").toString();
+        Path dir = Files.createDirectory(tempFolder.getRoot().toPath().resolve("prompt"));
+        List<String> before = listing(dir);
+        String keystorePath = dir.resolve("prompt-keystore.p12").toString();
 
         long start = System.nanoTime();
         try {
@@ -263,17 +568,20 @@ public class CertificateGeneratorTest {
 
         assertTrue("A prompt should meet a closed stdin and end well inside the bound, took " + elapsedMs + " ms",
                 elapsedMs < 5_000);
+        assertEquals("Nothing may be left at the path or beside it", before, listing(dir));
     }
 
     @Test(timeout = 30_000)
     public void shouldDeleteThePartialKeystore_whenKeytoolDoesNotFinish() throws Exception {
         Path keystore = tempFolder.getRoot().toPath().resolve("partial-keystore.p12");
+        Path[] written = new Path[1];
 
         try {
             CertificateGenerator.generate(keystore.toString(), "pw0123456789abcd", pb -> {
                 try {
-                    // Stands in for a keystore the child had begun to write.
-                    Files.write(keystore, new byte[] {1, 2, 3});
+                    // Stands in for a keystore the child had begun to write where it was told to.
+                    written[0] = keystoreArgument(pb);
+                    Files.write(written[0], new byte[] {1, 2, 3});
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
@@ -285,7 +593,9 @@ public class CertificateGeneratorTest {
             assertEquals("keytool did not finish within 2 s and was stopped", e.getMessage());
         }
 
-        assertFalse("A half-written keystore must not be left behind", Files.exists(keystore));
+        assertFalse("A half-written keystore must not be left behind", Files.exists(written[0]));
+        assertFalse("Its temporary folder must not be left behind", Files.exists(written[0].getParent()));
+        assertFalse("No keystore file may appear at the path", Files.exists(keystore));
         assertChildGone(pausedPid());
     }
 
@@ -417,12 +727,15 @@ public class CertificateGeneratorTest {
         Path javaHome = javaHomeWith();
         Path keystore = tempFolder.getRoot().toPath().resolve("fallback-keystore.p12");
         String password = "pw0123456789abcd";
+        Path[] written = new Path[1];
 
         try {
             CertificateGenerator.generate(keystore.toString(), password, javaHome.toString(), pb -> {
                 try {
-                    // Stands in for a file left at the path; the failure must not leave it there.
-                    Files.write(keystore, new byte[] {1, 2, 3});
+                    // Stands in for a file left where keytool was told to write; the failure must
+                    // not leave it there.
+                    written[0] = keystoreArgument(pb);
+                    Files.write(written[0], new byte[] {1, 2, 3});
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
@@ -442,6 +755,8 @@ public class CertificateGeneratorTest {
             assertFalse("The message must not carry the password", e.getMessage().contains(password));
         }
 
+        assertFalse("No file may be left where keytool was told to write", Files.exists(written[0]));
+        assertFalse("Its temporary folder must not be left behind", Files.exists(written[0].getParent()));
         assertFalse("No keystore file may be left at the path", Files.exists(keystore));
     }
 
@@ -550,6 +865,28 @@ public class CertificateGeneratorTest {
     }
 
     private static final String PAUSE_FILE_PREFIX = "vm.paused.";
+
+    /** The path the built command tells keytool to write. */
+    private static Path keystoreArgument(ProcessBuilder pb) {
+        int option = pb.command().indexOf("-keystore");
+        assertTrue("The built command no longer passes -keystore", option >= 0);
+        return Path.of(pb.command().get(option + 1));
+    }
+
+    /** A working keystore, generated in a folder of its own named {@code name}. */
+    private Path existingKeystore(String name) throws IOException, InterruptedException {
+        Path keystore = Files.createDirectory(tempFolder.getRoot().toPath().resolve(name)).resolve("keystore.p12");
+        CertificateGenerator.generate(keystore.toString(), "existing-password");
+        assertTrue("Expected the fixture keystore to exist", Files.size(keystore) > 0);
+        return keystore;
+    }
+
+    /** The sorted names in {@code dir}, hidden ones included. */
+    private static List<String> listing(Path dir) throws IOException {
+        try (Stream<Path> entries = Files.list(dir)) {
+            return entries.map(p -> p.getFileName().toString()).sorted().toList();
+        }
+    }
 
     private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
 

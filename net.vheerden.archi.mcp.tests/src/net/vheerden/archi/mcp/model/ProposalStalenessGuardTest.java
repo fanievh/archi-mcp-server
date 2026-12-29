@@ -443,10 +443,8 @@ public class ProposalStalenessGuardTest {
                 guard.vet(cap, null).reason());
     }
 
-    /** A connection whose target is another connection: that end is recorded by id, with no position. */
-    @Test
-    public void shouldRecordAConnectionEndById_andStillCheckTheObjectEnd() {
-        ConnectionFixture f = modelWithConnection();
+    /** A connection drawn from {@code f.source} to the connection {@code f.connection}. */
+    private static IDiagramModelArchimateConnection connectionOnConnection(ConnectionFixture f) {
         com.archimatetool.model.IArchimateRelationship onRel =
                 IArchimateFactory.eINSTANCE.createAssociationRelationship();
         onRel.setSource(f.source.getArchimateElement());
@@ -456,6 +454,18 @@ public class ProposalStalenessGuardTest {
         onConn.setId("conn-on-conn");
         onConn.setArchimateRelationship(onRel);
         onConn.connect(f.source, f.connection);
+        return onConn;
+    }
+
+    /**
+     * A connection whose target is another connection: that end is where the other connection is drawn,
+     * its route and the positions of its own ends, so a route frozen against it is refused once those
+     * move, as it is for an object end.
+     */
+    @Test
+    public void shouldRecordAConnectionEndByItsRouteAndEnds_andStillCheckTheObjectEnd() {
+        ConnectionFixture f = modelWithConnection();
+        connectionOnConnection(f);
 
         CommandStack stack = new CommandStack();
         ProposalStalenessGuard guard = newGuardOn(stack, f.model);
@@ -463,13 +473,49 @@ public class ProposalStalenessGuardTest {
         Map<String, String> ends = cap.connections().get("conn-on-conn").endBounds();
         assertEquals("the view-object end is positioned", "vo-ledger@0,0,100,50",
                 ends.get(StalenessCapture.Connection.SOURCE));
-        assertEquals("the connection end by id alone", "conn-1", ends.get(StalenessCapture.Connection.TARGET));
+        assertTrue("the connection end is positioned by what it is drawn between: "
+                + ends.get(StalenessCapture.Connection.TARGET),
+                ends.get(StalenessCapture.Connection.TARGET).startsWith("conn-1@"));
 
         stack.execute(human("Unrelated"));
         assertFalse("nothing moved", guard.vet(cap, null).stale());
         f.source.setBounds(0, 300, 100, 50);
         // the unnamed connection end is named by its id, as displayName names any unnamed object
         assertEquals(ProposalStalenessGuard.endMovedMessage("Ledger", "'Ledger' \u2192 'conn-1'"),
+                guard.vet(cap, null).reason());
+    }
+
+    @Test
+    public void shouldVetStaleEndMoved_whenAnEndOfAConnectionEndMoved() {
+        ConnectionFixture f = modelWithConnection();
+        connectionOnConnection(f);
+        CommandStack stack = new CommandStack();
+        ProposalStalenessGuard guard = newGuardOn(stack, f.model);
+        StalenessCapture cap = guard.capture(java.util.Set.of("conn-on-conn"), null);
+
+        stack.execute(human("Human drag"));
+        f.target.setBounds(300, 400, 100, 50);
+
+        assertEquals("the connection the route ends on moved, because its own end did",
+                ProposalStalenessGuard.endMovedMessage("conn-1", "'Ledger' \u2192 'conn-1'"),
+                guard.vet(cap, null).reason());
+    }
+
+    @Test
+    public void shouldVetStaleEndMoved_whenTheRouteOfAConnectionEndChanged() {
+        ConnectionFixture f = modelWithConnection();
+        connectionOnConnection(f);
+        CommandStack stack = new CommandStack();
+        ProposalStalenessGuard guard = newGuardOn(stack, f.model);
+        StalenessCapture cap = guard.capture(java.util.Set.of("conn-on-conn"), null);
+
+        stack.execute(human("Human reroute"));
+        IDiagramModelBendpoint bend = IArchimateFactory.eINSTANCE.createDiagramModelBendpoint();
+        bend.setStartX(10);
+        bend.setEndX(-10);
+        f.connection.getBendpoints().add(bend);
+
+        assertEquals(ProposalStalenessGuard.endMovedMessage("conn-1", "'Ledger' \u2192 'conn-1'"),
                 guard.vet(cap, null).reason());
     }
 

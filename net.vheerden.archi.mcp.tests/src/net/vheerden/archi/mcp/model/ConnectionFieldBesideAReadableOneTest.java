@@ -149,9 +149,9 @@ public class ConnectionFieldBesideAReadableOneTest {
     public void shouldPublishTheRule_inTheToolsDescription() throws Exception {
         EchoToolHarness h = new EchoToolHarness("model-unreadable-argument-description");
         try {
-            String description = h.registry().getToolSpecifications().stream()
+            String description = net.vheerden.archi.mcp.registry.PublishedText.of(h.registry().getToolSpecifications().stream()
                     .filter(s -> s.tool().name().equals("update-view-connection")).findFirst().orElseThrow()
-                    .tool().description();
+                    .tool());
             assertTrue(description, description.contains("Every argument you send must read, or the call is "
                     + "refused: a listed argument holding a value it cannot read (a wrong type, a blank fontStyle, "
                     + "null) is refused even beside one it can, and nothing is changed. "));

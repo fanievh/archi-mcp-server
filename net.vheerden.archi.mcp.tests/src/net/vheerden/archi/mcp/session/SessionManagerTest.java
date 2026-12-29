@@ -567,6 +567,48 @@ public class SessionManagerTest {
         // No exception = pass
     }
 
+    // ---- a session its client ends ----
+
+    @Test
+    public void shouldForgetASessionAndAnnounceIt_whenItsClientEndsIt() {
+        List<String> told = new java.util.ArrayList<>();
+        sessionManager.setSessionEvictionListener(told::add);
+        sessionManager.setSessionFilter("session-1", "ApplicationComponent", null);
+        sessionManager.putCacheEntry("session-1", "key-1", "data-1");
+        sessionManager.setSessionFilter("session-2", "ApplicationComponent", null);
+
+        sessionManager.sessionEnded("session-1");
+
+        assertEquals(List.of("session-1"), told);
+        assertFalse(sessionManager.getSessionFilter("session-1").isPresent());
+        assertNull(sessionManager.getCacheEntry("session-1", "key-1"));
+        assertTrue("another session keeps its state", sessionManager.getSessionFilter("session-2").isPresent());
+        assertEquals(1, sessionManager.trackedSessionCount());
+    }
+
+    @Test
+    public void shouldAnnounceAnEndedSession_thatHeldNoStateHere() {
+        List<String> told = new java.util.ArrayList<>();
+        sessionManager.setSessionEvictionListener(told::add);
+
+        sessionManager.sessionEnded("session-without-state");
+
+        assertEquals("what it holds may be kept elsewhere", List.of("session-without-state"), told);
+    }
+
+    @Test
+    public void shouldNeverEndTheDefaultSession() {
+        List<String> told = new java.util.ArrayList<>();
+        sessionManager.setSessionEvictionListener(told::add);
+        sessionManager.setSessionFilter(SessionManager.DEFAULT_SESSION_ID, "ApplicationComponent", null);
+
+        sessionManager.sessionEnded(SessionManager.DEFAULT_SESSION_ID);
+        sessionManager.sessionEnded(null);
+
+        assertEquals(List.of(), told);
+        assertTrue(sessionManager.getSessionFilter(SessionManager.DEFAULT_SESSION_ID).isPresent());
+    }
+
     // ---- idle-TTL eviction ----
 
     @Test

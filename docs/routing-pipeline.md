@@ -20,7 +20,7 @@ This document describes the obstacle-aware orthogonal connection routing system.
 - [Post-Processing Stages](#post-processing-stages)
 - [Label Position Optimization](#label-position-optimization)
 - [Endpoint Pass-Through Correction](#endpoint-pass-through-correction)
-- [Hub-Perimeter Routing Stage](#hub-perimeter-routing-stage)
+- [Hub-Perimeter Routing Stage](#hub-perimeter-routing-stage-stage-47o1)
 - [Terminal-Segment Corridor Migration](#terminal-segment-corridor-migration)
 - [Corridor Re-Route](#corridor-re-route)
 - [Corridor Diversity](#corridor-diversity)
@@ -62,7 +62,8 @@ flowchart TD
     L9p --> L9q["Stage 4.7q: Terminal-Anchored\nCoincident Reconciliation"]
     L9q --> L9r["Stage 4.7r: Final Interior-\nBendpoint Safety Net"]
     L9r --> L9s["Stage 4.7s: Terminal\nEgress Clearance"]
-    L9s --> M["Label Position Optimization"]
+    L9s --> L9t["Stage 4.7t: Free\nStraight Lines"]
+    L9t --> M["Label Position Optimization"]
     M --> N["Final Validation"]
     N --> O{"All routes\nvalid?"}
     O -->|Yes| P5["Stage 5.0b: Coincident\nFace Port Dissolution"]
@@ -196,7 +197,7 @@ against the V4 manual-routing oracle.
 
 `auto-route-connections` wraps the routing pipeline in a **never-worse-by-construction** best-of-K outer loop (`BestOfKRoutingStrategy`, K = 12). The pipeline is run several times from different starting seeds; the candidate with the best aggregate quality is kept.
 
-The "never worse by construction" property holds because the default single-shot seed is always one of the K candidates. The wrapper can only ever return a result at least as good as the un-wrapped pipeline — it never trades a known-good route for a worse exploratory one. Selection uses the same aggregate quality scalar the assessor produces, and judges each candidate with the label state each connection will hold after apply: the text position that candidate's label optimizer chose, and the Label Offset the pass will write for it (else the one the connection already holds). A label hidden with `showLabel: false` is judged as no label, as `assess-layout` judges it. So the chosen candidate is the one an `assess-layout` call would rate highest, with three deliberate exceptions: the `auto-hide-on-collision` label policy is applied to the winner after selection (scoring the hide per candidate would reward a candidate for hiding more labels), so the winner's post-apply label count can be lower than its score, and a label the policy hides keeps its text position and offset; connections outside the routed batch (a `connectionIds` filter, plain non-ArchiMate connections) are not part of the selection; and outside `force` mode a connection whose route violates a constraint is judged on that route, with the offset computed for it, though it keeps its old route, and its label keeps its text position and offset.
+The "never worse by construction" property holds because the default single-shot seed is always one of the K candidates. The wrapper can only ever return a result at least as good as the un-wrapped pipeline — it never trades a known-good route for a worse exploratory one. Selection uses the same aggregate quality scalar the assessor produces, and judges each candidate with the label state each connection will hold after apply: the text position that candidate's label optimizer chose, and the Label Offset the pass will write for it (else the one the connection already holds). A label hidden with `showLabel: false` is judged as no label, as `assess-layout` judges it. So the chosen candidate is the one an `assess-layout` call would rate highest, with four deliberate exceptions: the passes that run on the routes to be written (`OwnEndClearancePass`, then `OverhangClearancePass`) can move a route of the winner after scoring, and its labels are then placed again; the `auto-hide-on-collision` label policy is applied to the winner after selection (scoring the hide per candidate would reward a candidate for hiding more labels), so the winner's post-apply label count can be lower than its score, and a label the policy hides keeps its text position and offset; connections outside the routed batch (a `connectionIds` filter, plain non-ArchiMate connections) are not part of the selection; and outside `force` mode a connection whose route violates a constraint is judged on that route, with the offset computed for it, though it keeps its old route, and its label keeps its text position and offset.
 
 The wrapper is scoped at the structural level: it is pinned by structural regression tests against the V4 manual oracle and is not, on its own, credited with moving the agent-in-loop visual gate. It is a safety-and-upgrade wrapper, not a new routing algorithm — the per-seed work is the same pipeline documented in the rest of this file.
 
@@ -453,7 +454,7 @@ gapHigh  = nearest obstacle boundary on the perpendicular-high side
 **Algorithm.**
 
 1. Group segment runs by `ChannelKey`.
-2. For each channel, sort runs by perpendicular endpoint (crossing-consistent order).
+2. For each channel, order the runs by where each turns at its two ends, and by its length or position (`TrackOrder`), so that runs cross as little as possible. Runs that compare equal keep connection order; an id never decides.
 3. Compute per-channel midpoint `(gapLow + gapHigh) / 2` and available width `gapHigh − gapLow − 2·MIN_CLEARANCE_PX`.
 4. Distribute runs across the available width, preserving `MIN_CLEARANCE_PX` on each side.
 5. Two runs with the same `ChannelKey` but non-overlapping parallel ranges do **not** receive the same track — they are nudged independently.
@@ -472,10 +473,8 @@ A label hidden with `showLabel: false` reaches the pipeline empty: Archi draws n
 
 ### Label Rectangle Estimation
 
-- Character width: 8px, height: 14px
-- Padding: 10px horizontal, 6px vertical
-- Label width: `text.length() * 8 + 10` where space is reserved (the label-clearance path shift), `text.length() * 8 * 1.35 + 10` where a label is scored (the label optimizer); see [Label Sizing](#label-sizing)
-- Label height: `14 + 6 = 20px`
+- Where space is reserved (the label-clearance path shift): `text.length() * 8 + 10` wide, 20px high
+- Where a label is scored (the label optimizer): the size Archi draws, a width per character class by one 15px line; see [Label Sizing](#label-sizing)
 
 ### Position Along Path
 
@@ -525,7 +524,7 @@ When multiple connections attach to the same face of an element:
 
 1. Build unified face groups (combining inbound and outbound connections per element face)
 2. Sort by perpendicular approach coordinate
-3. Distribute attachment points evenly across the face with 15px corner margin
+3. Distribute attachment points evenly across the face with 5px corner margin
 4. If face is too narrow: center with 8px minimum spacing
 
 ### Capacity-Aware Port Distribution
@@ -643,7 +642,7 @@ This stage runs twice: once after edge attachment (primary fix), and once as def
 
 1. Check each bendpoint against source and target element bounding boxes
 2. **Terminal BPs** (first/last) inside an element: reposition to the appropriate edge face midpoint, on the face line (`EdgeAttachmentCalculator.TERMINAL_FACE_MARGIN` px outside the element boundary)
-3. **Intermediate BPs** inside an element: remove — except inside an end that contains the other, which the route has to cross to reach the child. A removed point is usually a corner, so its neighbours can now differ in both x and y; every such gap the removal opened is closed with a replacement corner — horizontal-first, else vertical-first — taken only when the corner and both of its segments stay clear of the connection's own ends (as Stage 4.7g tests them) and its obstacles. The removed corner fails exactly that test, which is why the blind horizontal-first choice of Stage 4.7n is not used here: on a route leaving one face and entering another, it reinstates the corner inside the element. When no corner is clear, the removal is undone byte-identically — an orthogonal route through its own element is left as it was rather than turned into a slanted one.
+3. **Intermediate BPs** inside an element: remove — except inside an end that contains the other, which the route has to cross to reach the child. A removed point is usually a corner, so its neighbours can now differ in both x and y; every such gap the removal opened is closed with a replacement corner — horizontal-first, else vertical-first — taken only when the corner and both of its segments stay clear of the connection's own ends (as Stage 4.7g tests them) and its obstacles. The removed corner fails exactly that test, which is why the blind horizontal-first choice of Stage 4.7n is not used here: on a route leaving one face and entering another, it reinstates the corner inside the element. Each run of consecutive points is decided on its own: a run whose gap has no clear corner stays exactly as it was, and the other runs are still removed. An orthogonal route is never turned into a slanted one.
 4. After repositioning a terminal, check if the modification broke orthogonality (created diagonal segments) and insert L-bend points where needed
 
 This stage includes a defense-in-depth second pass after cleanup to catch regressions.
@@ -700,6 +699,12 @@ This pass drives the assessor's `offFaceParallelTerminalCount` signal (see [layo
 
 **Source:** `model/routing/TerminalEgressClearancePass.java`, `model/routing/HubPerimeterRoutingStage.java`
 
+### Stage 4.7t: Free Straight Lines
+
+Where two boxes lie opposite each other but their centres are apart, the search aims at the centres, and its route can leave one box, turn at once and run along that box's edge. `FreeStraightLinePass` replaces such a route by one straight line. The line goes through the centre of the smaller box, moved into the range the two boxes share.
+
+It looks only at a route that hugs its own source or target after Stage 4.7s, and it replaces the route only where the line passes no element, crosses no more of the other routes than the old route did, and runs beside none of them (`CoincidentSegmentDetector.MIN_SEPARATION`, 8 px). Otherwise the route stays and the hug is reported. It runs before labels are placed, so labels are placed on the final line. Changing the aim of the search instead would move every other route as well.
+
 ### Terminals-Only Egress Clearance
 
 `auto-route-connections` `mode: "terminals-only"` rectifies only the first/last bendpoint of each connection, so it never enters `routeAllConnections` and cannot reuse `TerminalEgressClearancePass` — that pass requires the hug to be the *terminal-incident* segment, whereas terminals-only renders `elementCenter → L-bend → trunk`, so the hug is the **trunk after the L-bend**. The same healthy floor is therefore mirrored as pure geometry in `RoutingPipeline` (`terminalsOnlyEnforceEgressClearance` + `terminalsOnlyRectifyAndClearEgress` + `tryLiftTerminalHug`), reusing `HEALTHY_PARALLEL_GAP_PX` (15 px) and `OFF_FACE_MIN_STUB_PX` (8 px). Detection fires at the assessor's 8 px oracle threshold, so an already-clearing terminal is byte-identical; the push targets 15 px. A per-side **orthogonality backstop** validates the egress segment and the segment beyond the moved trunk (falling back to the opposite element centre on a two-bendpoint path) and declines any lift that would introduce a diagonal. The composition runs egress clearance even when rectification is a no-op, so an already-orthogonal-but-hugging terminal is still fixed. The lifted path still flows through the existing interior / zigzag / obstacle / crossing vetoes.
@@ -718,6 +723,24 @@ Every move is gated so the pass is a **byte-identical no-op except on an actual 
 
 **Source:** `model/routing/RoutingPipeline.java` (coincident same-face port spread pass)
 
+### Protruding Children
+
+A connection may cross its own source's or target's children, so they are no obstacles to the search. A child that reaches past its parent's edge can then have the parent's line running along it. `OverhangClearancePass` moves the attachment point along its face, clear of the child: 12 px where there is room, else 4 px.
+
+It looks only at a route that runs along such a child, and it refuses a move that adds a crossing, meets an element, runs beside another line, makes a zigzag, or runs along another edge. Where no point on the face is free, the route stays and `connectionEdgeCoincidenceCount` reports it. It runs once, on the routes that will be written: those of the attempt the best-of-K wrapper chose, and with `force` also the ones that failed validation. Where it moves a line, the labels are placed again, on the final routes. Inside each attempt it would change which attempt wins, and with it routes that have nothing to do with the child. Modes `terminals-only` and `labels-only`, and ELK's own routes, do not go through it.
+
+### Routes Through Their Own Box
+
+The search keeps a route outside both of its boxes, and attaching the line to a face can undo that: the face is chosen from the distance between the two centres, so on a wide box it can be the far end, and the elbow then lands inside the box. The later stages test a route against the other elements only. `OwnEndClearancePass` looks for a finished route that runs through its own source or target (more than 5 px inside, on any segment as Archi draws it, from where the line leaves the one box to where it enters the other) and replaces it.
+
+The candidates are the straight line between the two boxes and a route searched from each face of the one to each face of the other, with both boxes as obstacles. A candidate has to meet no element and stay out of both boxes. Of those, one that runs beside no other route is taken first, then the one with the fewest crossings, the fewest bends and the shortest length. Where there is no candidate the route stays, and `ownEndpointPassThroughCount` reports it. A connection between a box and one inside it is left alone.
+
+It runs once, on the routes that will be written, just before `OverhangClearancePass` and with the same consequence for the labels, so it does not change which attempt wins or any other route. Modes `terminals-only` and `labels-only`, and ELK's own routes, do not go through it.
+
+### Equal Views Get Equal Routes
+
+No stage lets an object's id decide between equal choices. Connections of the same length are routed by position, bottom-right first; nodes of the visibility graph are visited by coordinate; parallel runs share a channel in the order of their geometry (`TrackOrder`); and a hub is chosen by its place in the view. The same geometry in the same order gives the same routes, whatever the ids and in every Archi session.
+
 ## Label Position Optimization
 
 After routing completes, the `LabelPositionOptimizer` selects the best label position for each connection.
@@ -727,7 +750,7 @@ After routing completes, the `LabelPositionOptimizer` selects the best label pos
 1. Collect connections with non-empty labels. A hidden label arrives empty (see [Label Clearance](#label-clearance)), so it gets no position, is not counted in `labelsOptimized`, and is no obstacle to another label. Its *line* still is: every connection the optimizer is handed, labelled or not, is a line the other labels are scored off (step 3)
 2. Sort by path length descending (longest paths first — most flexibility)
 3. For each connection, evaluate all 3 positions (source=0, middle=1, target=2):
-   - Score = element overlaps (1.0 each) + proximity near-misses (0.5 each) + other connections' lines the label lies on (1.0 each), since a reader takes a label sitting on a line for that line's label. A line counts when it enters the label box shrunk by 10 px on each axis (a third of the side on a short box), once per line however many of its segments cross, and never the label's own line. The test is `ForeignLineHits.crosses`, the one `assess-layout`'s `labelOnForeignLineCount` counts with. The multi-trial total score adds the same term, so trials rank the way the greedy pick scores
+   - Score = element overlaps (1.0 each) + proximity near-misses (0.5 each) + other connections' lines the label lies on (1.0 each), since a reader takes a label sitting on a line for that line's label. A line counts when it enters the label box shrunk by 1 px on each edge the estimated size places, and not on a Source or Target label's anchored edges, where the text starts (`LabelInset`, [Label Overlaps](layout-engine.md#label-overlaps)); once per line however many of its segments cross, and never the label's own line, which is excluded by which connection it is, not by where it lies. Element overlaps use the same shrunk box, and so do overlaps with a label already placed, where either label's shrunk box reaching the other's whole box counts, so the placing order does not decide it. The test is `ForeignLineHits.crosses`, the one `assess-layout`'s `labelOnForeignLineCount` counts with. The multi-trial total score adds the same term, so trials rank the way the greedy pick scores
    - Exclude source, target, ancestors, and descendants from scoring. Both families are
      **transitive**: a node nested at any depth inside an endpoint is that endpoint's own
      content, never a third-party obstacle to its label. The router's per-connection obstacle
@@ -740,6 +763,9 @@ After routing completes, the `LabelPositionOptimizer` selects the best label pos
      between that parent and the connection's terminus.
 4. Select position with minimum score
 5. Lock the label rectangle (affects future scoring)
+6. Once every label is placed, look again at each **cramped** one: a label less than 6 px from another connection's line without lying on it (`LabelLineClearance`). With every other label fixed, it moves to a placement that adds no more to the total score and has 6 px or more; a label that can get no such room stays where it was held, or, if it was not held there, takes the roomier of its equal placements. A label that already has 6 px never moves for more.
+
+Room comes last on purpose. Looked at while labels are still being placed, it let one label take the spot another needed, which cost collisions on two reference views. As a separate step it never raises the total score ([Room Beside a Label](layout-engine.md#room-beside-a-label) has the 6 px and its basis). Among trials of the same total score, the one with fewer cramped labels wins, then the one with fewer changes.
 
 ### Which lines the optimizer sees
 
@@ -747,7 +773,7 @@ The optimizer tests a label only against the lines it is handed, and its three c
 
 - **The label fallback** (`LabelOptimizationPass`, run by `auto-layout-and-route` and the quality loops) hands it every ArchiMate connection between two objects on the view. An unlabelled connection, or one whose label is hidden (in the model, or by a queued command in the batch), goes in as a line only: it gets no command and is not counted in `labelsOptimized`. Two kinds of line stay out: a connection with a connection at one end (it has no endpoint box to draw its line from), and a plain diagram connection, such as one to a Note.
 - **The routing pass** (stage 4.8 of `auto-route-connections`) hands it the connections it routed. On a full route that is every connection on the view; on a route scoped with `connectionIds` it is only those, so a label can be placed on the line of a connection outside the subset. `assess-layout` still reports it (`labelOnForeignLineCount`).
-- **The labels-only mode** (`auto-route-connections` with `mode: "labels-only"`, `LabelsOnlyRoute`) builds the same input as the label fallback, over the routes as they are stored, and runs the same 10-trial search. It is the only caller that runs because a caller asked for labels alone, with no rating gate. It scores three assignments by the multi-trial total (`LabelPositionOptimizer.scoreAssignment`), each with the anchors it draws its labels at: the labels as they stand, the best trial, and the current positions with the best Label Offset for each Middle label (`computeOffsetsForPositions`). It applies the best trial when that scores strictly lower than the labels as they stand and no higher than the anchors in place, else the anchors in place when they score strictly lower than the labels as they stand, else nothing. A second run over its own result is a no-op on the fixtures, but is not guaranteed one: from the new starting point the search can find a further anchor (seen on one reference view). It writes text positions and Label Offsets only: no bendpoint, self-connection loop, router type, bounds or label visibility. It refuses a view in Archi's manhattan router (the stored bendpoints it scores against are not what Archi draws), a `connectionIds` subset, and, inside a batch, a view the batch has already changed in a way it reads: a move, an addition or removal, a bendpoint edit to any connection on the view (including the routes and self-connection loops a queued route stores), a label position or Label Offset edit, a rename of a relationship drawn on it, or a change of its router type. The batch check runs before the manhattan check, so a batch that has queued a full route on a manhattan view is told to commit first. Styling and label visibility do not refuse it. A call with nothing to change stores no proposal and dispatches nothing.
+- **The labels-only mode** (`auto-route-connections` with `mode: "labels-only"`, `LabelsOnlyRoute`) builds the same input as the label fallback, over the routes as they are stored, and runs the same 10-trial search. It is the only caller that runs because a caller asked for labels alone, with no rating gate. It scores three assignments by the multi-trial total (`LabelPositionOptimizer.scoreAssignment`), each with the anchors it draws its labels at: the labels as they stand, the best trial, and the current positions with the best Label Offset for each Middle label (`computeOffsetsForPositions`). It applies the best trial when that is better than the labels as they stand and no worse than the anchors in place, else the anchors in place when they are better than the labels as they stand, else nothing. Better means a lower score, or the same score with fewer cramped labels. A second run over its own result is a no-op on the fixtures, but is not guaranteed one: from the new starting point the search can find a further anchor (seen on one reference view). It writes text positions and Label Offsets only: no bendpoint, self-connection loop, router type, bounds or label visibility. It refuses a view in Archi's manhattan router (the stored bendpoints it scores against are not what Archi draws), a `connectionIds` subset, and, inside a batch, a view the batch has already changed in a way it reads: a move, an addition or removal, a bendpoint edit to any connection on the view (including the routes and self-connection loops a queued route stores), a label position or Label Offset edit, a rename of a relationship drawn on it, or a change of its router type. The batch check runs before the manhattan check, so a batch that has queued a full route on a manhattan view is told to commit first. Styling and label visibility do not refuse it. A call with nothing to change stores no proposal and dispatches nothing.
 
 A Label Offset (next section) is scored against lines like a position is.
 
@@ -774,13 +800,13 @@ For a connection whose offset ships (`LabelOffsetSupport.offsetWritableIds`: the
 
 Key properties:
 
-- **Scored where it is drawn.** Every label detector in the assessor (label-on-element, label-on-label, own-endpoint, `labelOnNote`, `labelOnGroup`, `labelOnForeignLine`, and the "no clear label position" hint) scores a Middle label at its offset position, using the same half-size-plus-5 px rule as the optimizer, applied to the same render-calibrated label width. Both move the label by the same whole pixels; the optimizer rounds the box itself to whole pixels and the assessor does not, so the two can still differ by under a pixel for a label right at a threshold. Source and Target labels ignore an offset, as Archi does (it draws them with `ConnectionEndpointLocator`). An applied offset can therefore raise or lower `labelOverlapCount`.
+- **Scored where it is drawn.** Every label detector in the assessor (label-on-element, label-on-label, own-endpoint, `labelOnNote`, `labelOnGroup`, `labelOnForeignLine`, and the "no clear label position" hint) scores a Middle label at its offset position, using the same half-size-plus-5 px rule as the optimizer, applied to the same drawn label size. Both move the label by the same whole pixels; the optimizer rounds the box itself to whole pixels and the assessor does not, so the two can still differ by under a pixel for a label right at a threshold. Source and Target labels ignore an offset, as Archi does (it draws them with `ConnectionEndpointLocator`). An applied offset can therefore raise or lower `labelOverlapCount`.
 - **Where it fires.** On `auto-route-connections` the routing pass is handed the offset set (`emitLabelOffsets = true` on the primary and auto-nudge re-route paths); stage 4.8 picks the anchors with the positions, they come back on `RoutingResult.labelOffsets`, the best-of-K scorer judges each candidate with them, and the apply path writes the winner's. Nothing is recomputed after the pick. On `auto-layout-and-route` the routing paths pass `emitLabelOffsets = false` (an empty set: three placements), and the label fallback in `executeLabelFallback` offers the anchors; its offsets are kept only with its positions, when the re-assessment improves.
 - **A held offset is the placement the label holds.** A connection may already hold an offset, set by hand or by an earlier run before the elements moved. It is scored where it draws the label, and a tie keeps it, so a re-run never moves a label that already reads. When another placement scores lower it is replaced, and an offset that no longer helps is reset to Centre. A Source or Target label's offset is left alone: Archi ignores it.
 - **Runtime-guarded.** All EMF writes go through a reflective `RelativePositionFeature` / `SetTextRelativePositionCommand`; there is no compile-time reference to the 5.10 accessors, so before Archi 5.10 the step is a silent no-op and the feature adds nothing to the plugin's declared Archi floor (5.8).
 - **Read-back.** `get-view-contents` surfaces the applied anchor as `ViewConnectionDto.relativePosition`, and `export-view` draws it: PNG and SVG export build the same diagram figures as the editor, so the exported label sits where the editor shows it (measured on Archi 5.10).
 
-**Source:** `model/routing/LabelPositionOptimizer.java` (placements and scoring), `model/LabelOffsetSupport.java` (write-back), `model/commands/SetTextRelativePositionCommand.java` (reflective EMF write)
+**Source:** `model/routing/LabelPositionOptimizer.java` (placements and scoring), `model/LabelOffsetSupport.java` (write-back), `model/SetTextRelativePositionCommand.java` (reflective EMF write)
 
 ## Endpoint Pass-Through Correction
 
@@ -909,6 +935,7 @@ When `autoNudge: true` and routing failures exist with move recommendations:
 
 - `force: true` takes precedence over `autoNudge` (no point nudging when force-applying all routes)
 - `clear` strategy ignores autoNudge (straight lines have no pass-throughs)
+- It is a full re-route. After an ELK layout (`auto-layout-and-route` in `auto` mode), which places elements and routes together, it can raise crossings; `mode: "terminals-only"` or `"labels-only"` is the lighter repair there
 - Overlapping sibling elements detected via `OverlapResolver.hasOverlappingElements()` — if sibling overlaps exist, autoNudge is skipped, a `structuredWarnings[]` entry is emitted (see "Structured Warnings" below), and standard failure reporting is used (overlapping geometry creates degenerate routing conditions). Containment overlaps (parent-child nesting, e.g., ApplicationFunction inside ApplicationComponent) are excluded from this check.
 
 ### Recommendations are screened against the clamp
@@ -940,7 +967,7 @@ The response carries a `structuredWarnings: List<StructuredWarningDto>` field in
 |------|---------|-------------------|--------------------------|
 | `AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP` | `autoNudge: true` but `OverlapResolver.hasOverlappingElements()` returned true | `layout-within-group` | The offending sibling-pair element IDs (call the remediation tool on their shared parent) |
 | `EGRESS_LIFT_LAYOUT_BOUND` | The router generated one or more off-face terminal egress lifts but rolled them back, because applying them would narrow a parallel-connection gap below `HEALTHY_PARALLEL_GAP_PX` (15 px) — the residual off-face hug is layout-bound, not a routing bug | (layout — spread the elements) | — |
-| `EGRESS_LIFT_PRE_GATED` | The router skipped its whole off-face lift pass for the view because the vertical connection runs **this call routed** sit closer together than `PRE_GATE_VP10_PX` (8 px) at the 10th percentile, and at least one connection still hugs the face it leaves. The message carries the measured gap and the floor. Never on the same call as `EGRESS_LIFT_LAYOUT_BOUND` (a skipped pass rolls nothing back) | `apply-spacing-recommendations` | Every connection with a terminal still hugging its face, once each, in routing order, among the routes the first routing pass applies without `force` (see below) |
+| `EGRESS_LIFT_PRE_GATED` | The router skipped its whole off-face lift pass for the view because the vertical connection runs **this call routed** sit closer together than `PRE_GATE_VP10_PX` (8 px) at the 10th percentile, and at least one connection still hugs the face it leaves. The message carries the measured gap and the floor. A skipped pass rolls nothing back, so one pass never yields both codes; an `autoNudge` call can carry both when one pass rolled a lift back and another skipped | `apply-spacing-recommendations` | Every connection with a terminal still hugging its face, once each, in routing order, among every route the call writes (see below) |
 | `AUTO_ROUTE_CROSSINGS_REGRESSED` | A **full** re-route left `crossingsAfter > crossingsBefore` on a view whose input was already routed | `undo` once applied; `end-batch` while queued; none while awaiting approval | — |
 | `CONNECTION_NOT_FOUND` | One or more ids in `connectionIds` did not resolve on the view | `get-view-contents` | Every missing connection id |
 | `CONNECTION_ROUTED_THROUGH_NOTE` | A route this call applied penetrates a note — notes are excluded from the A* obstacle set on purpose, so this is a **disclosure, not a violation** (see *The third category: a note is neither, and the two lists disagree about it on purpose*) | `update-view-object` | The crossed **note** ids — the note is what moves, not the route |
@@ -953,7 +980,7 @@ The response carries a `structuredWarnings: List<StructuredWarningDto>` field in
 
 The autoNudge skip is a **hard gate** that the pipeline cannot resolve on its own — re-running `auto-route-connections` without first separating the siblings will reproduce the same skip. LLM agents should call the named `remediationTool` on the parent of `remediationViolatorIds` before re-routing.
 
-`AUTO_ROUTE_CROSSINGS_REGRESSED` closes a gap the pre-existing crossings warning could not cover. That older signal compares `crossingsAfter` against a **straight-line topology estimate**, never against the view's own `crossingsBefore` — it is a "this layout is too dense" signal whose advice is to increase spacing, not a non-monotonicity check. On a view with no straight-line crossings it short-circuits and is **structurally incapable of firing**, so a genuine 2 → 8 regression was completely silent; on a denser view it fired with the wrong diagnosis. Both counts were already measured on an identical basis (centre + bendpoints + centre) and already present in `AutoRouteResultDto`, so only the comparison was missing — no DTO change was needed. Both are counted on the routes as the view stores them: Archi keeps each bendpoint relative to the integer centre of each end and every read blends them back against the untruncated centres, which can move a route by a fraction of a pixel and turn a touch at a shared track into a counted crossing. `crossingsAfter` is therefore counted on the written routes as that read reconstructs them, against the elements where an `autoNudge` move leaves them, and not on the router's whole-pixel points; on a view nothing touched in between, the next call's `crossingsBefore` is the same number.
+`AUTO_ROUTE_CROSSINGS_REGRESSED` closes a gap the pre-existing crossings warning could not cover. That older signal compares `crossingsAfter` against a **straight-line topology estimate**, never against the view's own `crossingsBefore` — it is a "this layout is too dense" signal whose advice is to increase spacing, not a non-monotonicity check. On a view with no straight-line crossings it short-circuits and is **structurally incapable of firing**, so a genuine 2 → 8 regression was completely silent; on a denser view it fired with the wrong diagnosis. Both counts were already measured on an identical basis (each line from box edge to box edge, as Archi draws it; centre to centre through v1.10) and already present in `AutoRouteResultDto`, so only the comparison was missing — no DTO change was needed. Both are counted on the routes as the view stores them: Archi keeps each bendpoint relative to the integer centre of each end and every read blends them back against the untruncated centres, which can move a route by a fraction of a pixel and turn a touch at a shared track into a counted crossing. `crossingsAfter` is therefore counted on the written routes as that read reconstructs them, against the elements where an `autoNudge` move leaves them, and not on the router's whole-pixel points; on a view nothing touched in between, the next call's `crossingsBefore` is the same number.
 
 The asymmetry that identified the defect: `terminals-only` **already** refuses crossing-adding rectifications (`vetoedByCrossing`), while full mode did exactly what its sibling refused, unguarded. That is why the remedy is a mode switch rather than auto-selecting `terminals-only` on the caller's behalf.
 
@@ -973,7 +1000,7 @@ Two deliberate constraints on the warning:
 
 `EGRESS_LIFT_PRE_GATED` closes the silent case beside it. The lift pass has a view-level pre-gate: when the 10th-percentile gap between the view's vertical connection runs is under 8 px it skips the whole pass, lifting nothing. The gate reads the routes the router has just produced (as they stand when the pass runs — the coincident-port spread after it can still move terminals, so the hugging connections are counted on that pass's routes after the spread, and `assess-layout` can read a different gap on them), not the routes the view held before the call, so a re-route can crowd its own runs below the gate where the stored routes cleared it — measured on a 44-connection view, every best-of-K candidate's routes gapped 0–6 px, so every candidate skipped the pass, and the assessed hug count rose from 4 to 26 with no warning. `assess-layout`, which can only measure the routes as drawn, now says so in its deferred off-face remedy and names this code. The skip outcome (the gap the gate compared, and the hugging connections by the shared `OffFaceHug` rule, per terminal, collapsed to connection ids) rides on `RoutingResult.egress` as an `EgressOutcome`, so best-of-K reports the winning candidate's skip, and is emitted only when at least one hug remains — a skip on a view with no hug is not news. Routing behaviour is unchanged.
 
-**Which routes both egress codes describe.** Both codes come from the call's **first** routing pass, and the hugging connections are counted over the routes that pass applies on its own: the connections it routed clear (`RoutingResult.routed`). Three things the call can also write are outside that count. Under `force: true` the call also writes the violated routes, which the recount does not see (the pipeline does not know `force`). With `autoNudge`, the call moves elements and re-routes the connections that failed; the re-route's own outcome (a skip, a rollback, or the hugs on its routes) is not reported, and the first pass's routes are not re-judged against the faces the nudge moved. `EGRESS_LIFT_LAYOUT_BOUND`'s count is likewise the first pass's rollbacks. None of the three was observed on the 19 reference views, routed with and without `force` and `autoNudge`, or on four views of real models: the re-routes there returned no egress outcome, and the only violated route sat on a view the gate did not skip.
+**Which routes both egress codes describe.** Both codes describe every routing pass whose routes the call writes, emitted once after the last of them. Hugs are judged on the routes each pass writes: the connections it routed clear and, under `force: true`, the violated routes it writes too (`EgressOutcome.judgedOn`). With `autoNudge`, each re-route routes only the connections the passes before it failed, so the passes judge disjoint routes and their outcomes are added up (`AutoRouteWarnings.emitEgressOutcomes`): `EGRESS_LIFT_LAYOUT_BOUND` counts the rollbacks of every pass, and `EGRESS_LIFT_PRE_GATED` names the hugging connections of every pass the gate skipped, with the gap of the last one. A route the first pass wrote is not re-judged against faces a later nudge moved. `auto-layout-and-route` emits the same two codes for the routing pass whose routes its layout writes (grouped mode, and a quality-loop attempt that re-routed, both routing with `force`), and reports `egressCoverage`: `"checked"` when that pass ran, `"not-checked"` when the routes are ELK's own or no connection was routed, with no egress code then.
 
 ### Response
 
@@ -1092,16 +1119,16 @@ Returned in the `AutoRouteResultDto.nudgedElements` list when `autoNudge` is ena
 | `DEFAULT_SNAP_THRESHOLD` | 20px | Snap-to-straight threshold for near-aligned segments |
 | `MIN_CLEARANCE` | 8px | Minimum bendpoint clearance from obstacles |
 | `CROSSING_INFLATION_THRESHOLD` | 1.5 | Crossing count inflation detection multiplier |
-| `HEALTHY_PARALLEL_GAP_PX` | 15px | Per-axis parallel-gap p10 healthy floor for terminal egress clearance (Stage 4.7r and terminals-only). A lift is declined if it pushes either axis below this. |
+| `HEALTHY_PARALLEL_GAP_PX` | 15px | Per-axis parallel-gap p10 healthy floor for terminal egress clearance (Stage 4.7s and terminals-only). A lift is declined if it pushes either axis below this. |
 | `OFF_FACE_MIN_STUB_PX` | 8px | Off-face hug clearance threshold, `OffFaceHug.MIN_STUB_PX` (the one rule the router and the assessor share). Detection fires at this gap; the egress push targets `HEALTHY_PARALLEL_GAP_PX`. |
 
 ### Edge Attachment (EdgeAttachmentCalculator)
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| `DEFAULT_CORNER_MARGIN` | 15px | Minimum gap from element corners for attachment |
+| `DEFAULT_CORNER_MARGIN` | 5px | Minimum gap from element corners for attachment |
 | `DEFAULT_MIN_SPACING` | 8px | Minimum spacing between attachment points on narrow faces |
-| `DEFAULT_HUB_THRESHOLD` | 6 | Connection count threshold for hub treatment |
+| `HUB_FACE_REDISTRIBUTION_THRESHOLD` | 6 | Connection count threshold for hub treatment |
 | `MAX_FACE_LOAD_RATIO` | 0.60 | Maximum connection ratio per face before redistribution |
 | `SELF_ELEMENT_INSET` | 5px | Inset for self-element pass-through detection in Phase 1.3 |
 | `REDIRECT_MARGIN` | 12px | Margin for terminal segment re-routing after face swap |
@@ -1131,21 +1158,25 @@ One shared estimate sizes every connection label (`LabelBoxEstimate`).
 
 | Constant | Value | Purpose |
 |----------|-------|---------|
-| Label char width | 8px | Estimated character width for label sizing |
-| Label char height | 14px | Estimated character height |
-| Label padding | 10px x 6px | Horizontal and vertical label padding |
-| Render width factor | 1.35 | Widens the glyph run (not the padding) toward the width Archi draws |
+| Reserved char width | 8px | Character width where space is reserved |
+| Reserved char height | 14px | Character height where space is reserved |
+| Reserved padding | 10px x 6px | Horizontal and vertical padding where space is reserved |
+| Drawn char width | 4, 5, 7, 8, 10 or 12px | By class: narrow (`i l j I J`, space, punctuation), `f r t`, other, capital or digit, `m w M W`, full width (CJK, emoji, em dash) |
+| Drawn line height | 15px | One line of Archi's default connection font |
+| Inset | 1px | Shrinks the scored box on each edge its estimated size places |
 
 Two widths come from it:
 
 | Width | Formula | Used by | Why |
 |-------|---------|---------|-----|
-| Rendered | `len × 8 × 1.35 + 10` | The label optimizer (stage 4.8 and the standalone label pass) and `assess-layout`'s label detectors | Scoring: the optimizer picks a slot by the same box the assessor counts, so a label it places as clear is not reported as overlapping |
+| Rendered | Sum of the drawn char widths | The label optimizer (stage 4.8 and the standalone label pass) and `assess-layout`'s label detectors | Scoring: the optimizer picks a slot by the same box the assessor counts, so a label it places as clear is not reported as overlapping |
 | Reserved | `len × 8 + 10` | The label-clearance path shift (stage 3.6), ELK edge-label spacing, `detect-hub-elements` `maxLabelWidth` | Reserving: these move routes, nodes or sizes, and widening them would move geometry on every labelled view |
 
 The rendered width can still affect a route indirectly: best-of-K ranks each candidate route with the labels the optimizer places on it, so a different placement can change which candidate wins.
 
-Both are 20px high (14 + 6).
+The rendered box is 15px high and the reserved one 20px (14 + 6).
+
+The drawn widths come from single characters measured in Archi 5.12's render (macOS, default font), and were checked on 61 label texts, 28 of them not used to choose them: the typical error is about 5%, and none is more than 5% too narrow. A width per character count alone was up to 17% too narrow on texts it was not fitted to, because at one length a label of capitals is drawn about 1.7 times as wide as one of `i`, `l` and `t`. The estimate is deliberately not padded to be safe: a box that is too wide reports overlaps with empty canvas and makes the optimizer pass over a clear position.
 
 ---
 

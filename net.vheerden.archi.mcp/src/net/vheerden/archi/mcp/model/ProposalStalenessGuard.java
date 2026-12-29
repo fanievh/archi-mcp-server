@@ -149,6 +149,11 @@ final class ProposalStalenessGuard {
         if (event == null || !event.isPostChangeEvent()) {
             return;
         }
+        // Archi marks a save on the stack without a command. It changes no object, so it is nobody's edit:
+        // counted as a person's, an agent's own save would make every other waiting card stale.
+        if (event.getDetail() == CommandStack.POST_MARK_SAVE) {
+            return;
+        }
         long s = track.sequence.incrementAndGet();
         Command cmd = event.getCommand();
         // Human GUI edits reach Archi's CommandStack directly and are NOT AgentAuthoredCommand; agent
@@ -536,10 +541,11 @@ final class ProposalStalenessGuard {
      * canvas. Keyed by role rather than by id, so a reconnection that leaves the set of ids the same —
      * a self-connection moved off one object, or a source and target swapped — still changes the
      * entry, since Archi measures a bendpoint's start offsets from the source and its end offsets from
-     * the target. An end that is a connection is recorded by id only (it has no bounds), so
-     * reconnecting it onto an object counts; where that connection is drawn is not compared. A role
-     * with no end — a connection a batch has queued is not connected until the batch commits — is not
-     * recorded, so there is nothing to compare once it is.
+     * the target. An end that is a connection has no bounds: it is recorded by where it is drawn, its
+     * route and the ends it joins, each recorded the same way, so a route frozen against it is refused
+     * once that connection is rerouted, reconnected or one of its own ends moves. A role with no end — a
+     * connection a batch has queued is not connected until the batch commits — is not recorded, so
+     * there is nothing to compare once it is.
      */
     private static void putEnd(Map<String, String> endBounds, Map<String, String> endNames, String role,
             Object end) {
@@ -547,9 +553,28 @@ final class ProposalStalenessGuard {
             return;
         }
         String endId = String.valueOf(component.getId());
-        String position = absoluteBoundsFingerprint(end);
-        endBounds.put(role, position == null ? endId : endId + "@" + position);
+        endBounds.put(role, endFingerprint(end, java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>())));
         endNames.put(role, String.valueOf(displayName(component, endId)));
+    }
+
+    /**
+     * An end's id and where it is: an object's absolute bounds, or a connection's route and both of its
+     * own ends, recursively. {@code walked} stops a cycle of connections drawn on each other.
+     */
+    private static String endFingerprint(Object end, java.util.Set<Object> walked) {
+        if (!(end instanceof com.archimatetool.model.IDiagramModelComponent component)) {
+            return "-";
+        }
+        String endId = String.valueOf(component.getId());
+        if (end instanceof IDiagramModelConnection conn) {
+            if (!walked.add(conn)) {
+                return endId;
+            }
+            return endId + "@[" + routeFingerprint(conn) + "](" + endFingerprint(conn.getSource(), walked) + ";"
+                    + endFingerprint(conn.getTarget(), walked) + ")";
+        }
+        String position = absoluteBoundsFingerprint(end);
+        return position == null ? endId : endId + "@" + position;
     }
 
     /**

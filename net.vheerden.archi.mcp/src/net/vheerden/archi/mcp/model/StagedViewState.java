@@ -73,6 +73,11 @@ final class StagedViewState {
         return new StagedViewState(dispatcher, sessionId, leaves);
     }
 
+    /** No staged work: every answer is the live one. */
+    static StagedViewState live() {
+        return of(null, null, null);
+    }
+
     /**
      * The deletes that will remove nothing when they run, by identity: each folder delete that will
      * decline (see {@link #declines}), at the top of the staged work or nested in a cascade, and each
@@ -256,6 +261,15 @@ final class StagedViewState {
     }
 
     /**
+     * The name {@code object} is laid out for: {@link #nameOf}, or null for an element's object without one.
+     * What a layout that sizes a box to its name reads, at every depth, so that no two of them can disagree.
+     */
+    String layoutNameOf(IDiagramModelObject object) {
+        return object instanceof IDiagramModelArchimateObject archimate && archimate.getArchimateElement() == null
+                ? null : nameOf(object);
+    }
+
+    /**
      * The name {@code object} will show when the asking operation runs: for an element's object, the
      * name the last staged {@code update-element} rename gives its element; for a group, the text the
      * last staged {@code update-view-object} gives it; else the live name. A staged update that leaves
@@ -275,6 +289,35 @@ final class StagedViewState {
             }
         }
         return name;
+    }
+
+    /**
+     * The name each relationship a staged {@code update-relationship} renames will have when the asking
+     * operation runs, by relationship id. A staged update that leaves the name alone does not count.
+     */
+    Map<String, String> relationshipNames() {
+        Map<String, String> names = new HashMap<>();
+        for (Command leaf : leaves) {
+            if (leaf instanceof UpdateRelationshipCommand update && update.getNewName() != null) {
+                names.put(update.getRelationship().getId(), update.getNewName());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * The font {@code object} will hold when the asking operation runs: the live one with the typography
+     * of each staged {@code update-view-object} merged in, in order. An update names only the parts it
+     * changes, so the last one alone is not the answer.
+     */
+    String fontOf(IDiagramModelArchimateObject object) {
+        String font = object.getFont();
+        for (Command leaf : leaves) {
+            if (leaf instanceof UpdateViewObjectCommand update && update.getDiagramObject() == object) {
+                font = update.fontAfter(font);
+            }
+        }
+        return font;
     }
 
     /** The staged commands, in the order they will run. */
@@ -398,16 +441,7 @@ final class StagedViewState {
      */
     List<int[]> noteBoundsOn(IDiagramModel view) {
         Replayed replayed = replayed(view);
-        Map<IDiagramModelObject, int[]> moved = new HashMap<>();
-        for (Command leaf : leaves) {
-            if (leaf instanceof UpdateViewObjectCommand update && !NamedAxes.NONE.equals(update.getAxes())
-                    && update.getDiagramObject() != null) {
-                // The prepare seeds the axes an update does not name from the queued bounds, so
-                // the last update's rectangle is the whole box the object will have.
-                moved.put(update.getDiagramObject(), new int[] { update.getNewX(), update.getNewY(),
-                        update.getNewWidth(), update.getNewHeight() });
-            }
-        }
+        Map<IDiagramModelObject, int[]> moved = movedBounds();
         List<int[]> boxes = new ArrayList<>();
         for (IDiagramModelObject object : replayed.present()) {
             int[] own = boundsOf(object, moved);
@@ -426,6 +460,29 @@ final class StagedViewState {
             boxes.add(new int[] { x, y, own[2], own[3] });
         }
         return boxes;
+    }
+
+    /**
+     * The rectangle, relative to its container, that {@code object} will have when the asking operation
+     * runs: where the last staged {@code update-view-object} that sets bounds puts it, else where it is now.
+     */
+    int[] boundsOf(IDiagramModelObject object) {
+        return boundsOf(object, movedBounds());
+    }
+
+    /** The last staged bounds-setting update of each object, by object. */
+    private Map<IDiagramModelObject, int[]> movedBounds() {
+        Map<IDiagramModelObject, int[]> moved = new HashMap<>();
+        for (Command leaf : leaves) {
+            if (leaf instanceof UpdateViewObjectCommand update && !NamedAxes.NONE.equals(update.getAxes())
+                    && update.getDiagramObject() != null) {
+                // The prepare seeds the axes an update does not name from the queued bounds, so
+                // the last update's rectangle is the whole box the object will have.
+                moved.put(update.getDiagramObject(), new int[] { update.getNewX(), update.getNewY(),
+                        update.getNewWidth(), update.getNewHeight() });
+            }
+        }
+        return moved;
     }
 
     private static int[] boundsOf(IDiagramModelObject object, Map<IDiagramModelObject, int[]> moved) {
@@ -505,6 +562,29 @@ final class StagedViewState {
                     created.parent()));
         }
         return parents;
+    }
+
+    /**
+     * The view objects {@code leaves} add, by id, each with the container its add names, less those a
+     * later command takes off their view again.
+     */
+    static Map<String, QueuedViewObject> addedBy(List<Command> leaves) {
+        Map<String, QueuedViewObject> added = new LinkedHashMap<>();
+        for (Command leaf : leaves) {
+            MutationContext.forEachCreated(leaf, created -> added.putIfAbsent(created.object().getId(), created));
+        }
+        if (added.isEmpty()) {
+            return added;
+        }
+        StagedViewState staged = new StagedViewState(null, null, leaves);
+        Map<String, IDiagramModelContainer> parents = staged.stagedParents();
+        Map<IDiagramModel, Set<IDiagramModelObject>> present = new IdentityHashMap<>();
+        added.values().removeIf(each -> {
+            IDiagramModel view = AnchorResolver.destinedDiagramOf(each.object(), parents, null);
+            return view != null && !present.computeIfAbsent(view, on -> staged.replayed(on).present())
+                    .contains(each.object());
+        });
+        return added;
     }
 
     private Replayed replayed(IDiagramModel view) {
@@ -599,11 +679,11 @@ final class StagedViewState {
             return List.of();
         }
         if (leaf instanceof RemoveFromViewCommand remove) {
-            return List.of(remove.getDiagramObject());
+            return withCascade(remove.getDiagramObject());
         } else if (leaf instanceof RemoveViewObjectCommand remove) {
-            return List.of(remove.getDiagramObject());
+            return withCascade(remove.getDiagramObject());
         } else if (leaf instanceof RemoveConnectionFromViewCommand remove) {
-            return List.of(remove.getConnection());
+            return withCascade(remove.getConnection());
         } else if (leaf instanceof DeleteElementCommand delete) {
             List<IDiagramModelComponent> removed = new ArrayList<>(delete.getViewObjectsRemoved());
             removed.addAll(delete.getViewConnectionsToDisconnect());
@@ -624,6 +704,16 @@ final class StagedViewState {
             return removed;
         }
         return List.of();
+    }
+
+    /** A removed object or connection with every connection its removal takes ({@link ViewRemoval#cascade}). */
+    private static List<IDiagramModelComponent> withCascade(IDiagramModelComponent removed) {
+        List<IDiagramModelComponent> all = new ArrayList<>();
+        all.add(removed);
+        if (removed instanceof com.archimatetool.model.IConnectable connectable) {
+            all.addAll(ViewRemoval.cascade(connectable));
+        }
+        return all;
     }
 
     /**

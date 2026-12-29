@@ -70,6 +70,33 @@ public class TransportConfig {
     private static final Logger logger = LoggerFactory.getLogger(TransportConfig.class);
 
     private static final String SERVER_NAME = "ArchiMate MCP Server";
+    /**
+     * What a server that is not read-only tells a client in its {@code initialize} reply. A client that loads
+     * tools on demand shows this before any tool, so it says when to look for them and which to look for.
+     */
+    public static final String INSTRUCTIONS =
+            "This server reads, builds and changes the ArchiMate models open in Archi: enterprise "
+            + "architecture models and their diagrams, which Archi calls views. Search its tools whenever a "
+            + "task is about an architecture model, ArchiMate, Archi, or a view or diagram in one.\n"
+            + "\n"
+            + "Main tasks, and the tools to look for:\n"
+            + "- Explore a model: `get-model-info`, `search-elements`, `get-relationships`, `get-views`, "
+            + "`get-view-contents`.\n"
+            + "- Create or change elements and relationships: `search-and-create`, `create-element`, "
+            + "`create-relationship`, `update-element`, and `bulk-mutate` for many changes in one call.\n"
+            + "- Build a view: `create-view`, `add-to-view`, `auto-connect-view`.\n"
+            + "- Lay out and route a view: `auto-layout-and-route`, `layout-within-group`, `arrange-groups`, "
+            + "`apply-positions`, `auto-route-connections`.\n"
+            + "- Check a view: `assess-layout` finds overlaps, badly routed connections and unreadable labels; "
+            + "`export-view` returns the picture. Do both before calling a view finished.\n"
+            + "- Start a model or write it to disk: `create-model`, `save-model`. Save only when the user asks.\n"
+            + "- Group changes or take them back: `begin-batch`, `end-batch`, `undo`.\n"
+            + "- Read guidance: `get-guidance` returns the ArchiMate reference, view recipes and each long "
+            + "tool's full text.\n"
+            + "\n"
+            + "With several models open, `get-models` lists them and a change must name one with modelId. The "
+            + "user may have to approve changes in Archi; a reply says when a change is waiting and was not "
+            + "applied.";
     /** What a read-only server tells a client in its {@code initialize} reply. */
     public static final String READ_ONLY_INSTRUCTIONS = "This server is read-only. It offers only tools that read "
             + "the model; it cannot change the model or write files on the server. Suggestions in tool "
@@ -266,6 +293,8 @@ public class TransportConfig {
     private FutureTask<Void> stopInFlight;
     /** Told, on the stop's own thread, each time a stop has ended; see {@link #addStopEndedListener}. */
     private final List<Runnable> stopEndedListeners = new CopyOnWriteArrayList<>();
+    /** Told the id of each streamable session its client ends; null for none. */
+    private volatile java.util.function.Consumer<String> sessionEndedListener;
     private List<McpServerFeatures.SyncToolSpecification> toolSpecifications = Collections.emptyList();
 
     /** The {@code initialize} reply's instructions on both transports; null for none. */
@@ -304,6 +333,23 @@ public class TransportConfig {
     public void setResourceTemplateSpecifications(
             List<McpServerFeatures.SyncResourceTemplateSpecification> templateSpecs) {
         this.resourceTemplateSpecifications = templateSpecs != null ? templateSpecs : Collections.emptyList();
+    }
+
+    /**
+     * Sets what is told the id of each streamable session whose client ends it with a successful HTTP
+     * {@code DELETE}; null for none. Read on each such request, so it may be set before or after start.
+     *
+     * @param listener the listener, or null
+     */
+    public void setSessionEndedListener(java.util.function.Consumer<String> listener) {
+        this.sessionEndedListener = listener;
+    }
+
+    private void tellSessionEnded(String sessionId) {
+        java.util.function.Consumer<String> listener = sessionEndedListener;
+        if (listener != null) {
+            listener.accept(sessionId);
+        }
     }
 
     /**
@@ -591,7 +637,8 @@ public class TransportConfig {
             // servlet. Order (outer -> inner):
             //   SizeLimitHandler (413, size guardrail) -> Origin/Host (403, default-on)
             //     -> bearer-token (401, opt-in) -> request-charset header (415, default-on)
-            //     -> request-body UTF-8 (415, default-on) -> servlet context.
+            //     -> request-body UTF-8 (415, default-on) -> session end (observes a 2xx DELETE
+            //     of a streamable session; never answers itself) -> servlet context.
             // The size limit is OUTERMOST so an oversized body is bounded for the entire downstream
             // chain: SizeLimitHandler wraps the request's content source, so however far down the
             // body is eventually read (only the servlet reads it), the byte count is capped and a
@@ -617,7 +664,9 @@ public class TransportConfig {
             sizeLimitHandler.setHandler(new OriginHostValidationHandler(
                     new BearerTokenAuthHandler(
                             new RequestCharsetValidationHandler(
-                                    new RequestBodyUtf8ValidationHandler(context)), authToken), bindAddress, exposure));
+                                    new RequestBodyUtf8ValidationHandler(
+                                            new SessionEndHandler(context, this::tellSessionEnded))),
+                            authToken), bindAddress, exposure));
             jettyServer.setHandler(sizeLimitHandler);
 
             // Register custom JSON error handler (replaces Jetty's default HTML error pages).

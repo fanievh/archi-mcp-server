@@ -44,7 +44,7 @@ public class LayoutOverQueuedNotesTest {
         f.dispatcher.beginBatch(SESSION, "a note, then a layout");
         f.accessor.addNoteToView(SESSION, f.view.getId(), "queued", null, null, x, y, width, height, null, null, null);
         AutoLayoutAndRouteResultDto dto = f.accessor.autoLayoutAndRoute(SESSION, f.view.getId(), "auto", "DOWN", 50,
-                null, null).entity();
+                null, null, null).entity();
         f.dispatcher.endBatch(SESSION, true);
         return dto.structuredWarnings().stream()
                 .filter(w -> StructuredWarningCodes.LAYOUT_OVERLAPS_NOTE.equals(w.code())).toList();

@@ -2,7 +2,6 @@ package net.vheerden.archi.mcp;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -197,15 +196,6 @@ public class ArchiPlatformFloorTest {
 
     /** The checkout root: the nearest ancestor of the working directory holding the plugin manifest. */
     private static Path repoRoot() {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.exists(dir.resolve(MANIFEST))) {
-                return dir;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + MANIFEST + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.root();
     }
 }

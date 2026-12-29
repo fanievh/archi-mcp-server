@@ -11,7 +11,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -22,8 +21,11 @@ import java.util.TreeSet;
 
 import org.junit.Test;
 
+import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.ViewPlacementHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
+import net.vheerden.archi.mcp.registry.ToolTexts;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
 import net.vheerden.archi.mcp.response.dto.StructuredWarningCodes;
 
@@ -158,6 +160,8 @@ public class StructuredWarningCodeSurfaceParityTest {
             new Surface(AUTO_ROUTE, SurfaceKind.CLASSPATH_RESOURCE,
                     "resources/reference/archimate-view-patterns.md",
                     Extent.LINE, "- **Ignoring `structuredWarnings[]` from `auto-route-connections`:**"),
+            new Surface(AUTO_ROUTE, SurfaceKind.CLASSPATH_RESOURCE,
+                    "resources/tools/auto-route-connections.md", Extent.ALL, null),
             new Surface(AUTO_ROUTE, SurfaceKind.SERVED_DESCRIPTION, AUTO_ROUTE,
                     Extent.ALL, null));
 
@@ -390,21 +394,7 @@ public class StructuredWarningCodeSurfaceParityTest {
      * pawling.</p>
      */
     private String readRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.read(relative);
     }
 
     /**
@@ -436,14 +426,17 @@ public class StructuredWarningCodeSurfaceParityTest {
      * {@code + "…"} concatenation into a single constant-pool entry, so grepping
      * {@code ViewPlacementHandler.java} tests the source text and not the served string — and the
      * two can differ, because a description can be assembled from more than the literal you read.</p>
+     *
+     * <p>The description and the parameter texts, which every client shows. The guidance topic is left out on
+     * purpose: an agent that never opens it must still see every code named.</p>
      */
     private String servedDescriptionOf(String toolName) {
-        return buildRegistry().getToolSpecifications().stream()
+        McpSchema.Tool tool = buildRegistry().getToolSpecifications().stream()
                 .filter(spec -> toolName.equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Tool not registered: " + toolName))
-                .tool()
-                .description();
+                .tool();
+        return tool.description() + "\n" + String.join("\n", ToolTexts.parameterTexts(tool).values());
     }
 
     private Set<String> registeredToolNames() {
@@ -457,6 +450,9 @@ public class StructuredWarningCodeSurfaceParityTest {
         CommandRegistry registry = new CommandRegistry();
         new ViewPlacementHandler(new BaseTestAccessor(), new ResponseFormatter(), registry, null)
                 .registerTools();
+        // The specialization tools emit a code of their own (an image larger than an icon).
+        new net.vheerden.archi.mcp.handlers.SpecializationHandler(new BaseTestAccessor(), new ResponseFormatter(),
+                registry, null).registerTools();
         return registry;
     }
 

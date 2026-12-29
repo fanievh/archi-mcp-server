@@ -3,6 +3,7 @@ package net.vheerden.archi.mcp.response.dto;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 
 /**
  * Result of a single operation within a bulk-mutate response.
@@ -140,7 +141,21 @@ public record BulkOperationResult(
      */
     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<AddToViewResultDto.SkippedConnection> skippedDueToNesting,
     /** As {@code skippedDueToNesting}, for the pairs the fifty-connection cap dropped. */
-    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<AddToViewResultDto.SkippedConnection> skippedByCap
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<AddToViewResultDto.SkippedConnection> skippedByCap,
+    /**
+     * The notes a {@code set-view-label-expression} fitted again to the text they draw once stamped or
+     * cleared, each with its new height, read from the commands the operation built. Empty and
+     * omitted otherwise. A group grown to hold one is in {@code resizedAncestors}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RefittedNoteDto> refittedNotes,
+    /**
+     * What the operation took off the model with it, or what a placed group holds, spread over the row
+     * under the names the standalone tool uses; null for every other operation, and for one that
+     * declined. On a call that was applied it is what the operation did when it ran, not what it was
+     * prepared to do: an operation ahead of it can have taken part of it. Where nothing has been
+     * written, it is the projection, as {@code deletion} is.
+     */
+    @JsonUnwrapped OperationFactsDto facts
 ) {
 
     /**
@@ -154,6 +169,47 @@ public record BulkOperationResult(
         structuredWarnings = structuredWarnings != null ? structuredWarnings : List.of();
         skippedDueToNesting = skippedDueToNesting != null ? skippedDueToNesting : List.of();
         skippedByCap = skippedByCap != null ? skippedByCap : List.of();
+        refittedNotes = refittedNotes != null ? refittedNotes : List.of();
+    }
+
+    /** The shape before the report of what an operation took: delegates with none. */
+    public BulkOperationResult(int index, String tool, String action, String entityId, String entityType,
+            String entityName, Integer appliedCount, Integer skippedCount, EffectiveBounds effectiveBounds,
+            DeleteResultDto deletion, List<MovedViewObjectDto> resizedAncestors,
+            List<MovedViewObjectDto> movedObjects, ViewConnectionDto effectiveConnection,
+            RelationshipDto effectiveRelationship, ElementDto effectiveElement, String parentViewObjectId,
+            List<StructuredWarningDto> structuredWarnings, String textAlignment, RecededParentDto recededParent,
+            List<ViewConnectionDto> autoConnections,
+            List<AddToViewResultDto.SkippedConnection> skippedDueToNesting,
+            List<AddToViewResultDto.SkippedConnection> skippedByCap, List<RefittedNoteDto> refittedNotes) {
+        this(index, tool, action, entityId, entityType, entityName, appliedCount, skippedCount,
+                effectiveBounds, deletion, resizedAncestors, movedObjects, effectiveConnection,
+                effectiveRelationship, effectiveElement, parentViewObjectId, structuredWarnings,
+                textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, null);
+    }
+
+    /** Returns a copy of this result carrying what the operation took, or none. */
+    public BulkOperationResult withFacts(OperationFactsDto taken) {
+        return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
+                appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors, movedObjects,
+                effectiveConnection, effectiveRelationship, effectiveElement, parentViewObjectId,
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, taken);
+    }
+
+    /** The shape before the note re-fit report: delegates with none. */
+    public BulkOperationResult(int index, String tool, String action, String entityId, String entityType,
+            String entityName, Integer appliedCount, Integer skippedCount, EffectiveBounds effectiveBounds,
+            DeleteResultDto deletion, List<MovedViewObjectDto> resizedAncestors,
+            List<MovedViewObjectDto> movedObjects, ViewConnectionDto effectiveConnection,
+            RelationshipDto effectiveRelationship, ElementDto effectiveElement, String parentViewObjectId,
+            List<StructuredWarningDto> structuredWarnings, String textAlignment, RecededParentDto recededParent,
+            List<ViewConnectionDto> autoConnections,
+            List<AddToViewResultDto.SkippedConnection> skippedDueToNesting,
+            List<AddToViewResultDto.SkippedConnection> skippedByCap) {
+        this(index, tool, action, entityId, entityType, entityName, appliedCount, skippedCount,
+                effectiveBounds, deletion, resizedAncestors, movedObjects, effectiveConnection,
+                effectiveRelationship, effectiveElement, parentViewObjectId, structuredWarnings,
+                textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, List.of());
     }
 
     /** The shape before the auto-connect report: delegates with none. */
@@ -178,7 +234,7 @@ public record BulkOperationResult(
         return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors, movedObjects,
                 effectiveConnection, effectiveRelationship, effectiveElement, parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, connections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, connections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /** The shape before the recede report: delegates with none. */
@@ -203,7 +259,7 @@ public record BulkOperationResult(
         return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors, movedObjects,
                 effectiveConnection, effectiveRelationship, effectiveElement, parentViewObjectId,
-                structuredWarnings, textAlignment, receded, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, receded, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /** Back-compatible constructor for callers built before per-operation disclosures. */
@@ -309,7 +365,7 @@ public record BulkOperationResult(
         return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
                 appliedCount, skippedCount, bounds, deletion, resizedAncestors, movedObjects,
                 effectiveConnection, effectiveRelationship, effectiveElement, parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /** Returns a copy of this result carrying the given re-sized ancestors. */
@@ -317,7 +373,7 @@ public record BulkOperationResult(
         return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
                 appliedCount, skippedCount, effectiveBounds, deletion, ancestors, movedObjects,
                 effectiveConnection, effectiveRelationship, effectiveElement, parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /** As {@link #withResizedAncestors}, for the objects an operation displaced rather than grew. */
@@ -325,7 +381,7 @@ public record BulkOperationResult(
         return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors, moved,
                 effectiveConnection, effectiveRelationship, effectiveElement, parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -340,7 +396,7 @@ public record BulkOperationResult(
         return new BulkOperationResult(index, tool, action, entityId, entityType, entityName,
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors,
                 movedObjects, connection, effectiveRelationship, effectiveElement, parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -356,7 +412,7 @@ public record BulkOperationResult(
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors,
                 movedObjects, effectiveConnection, effectiveRelationship, effectiveElement,
                 parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -377,7 +433,7 @@ public record BulkOperationResult(
                 appliedCount, skippedCount, effectiveBounds, replacement, resizedAncestors,
                 movedObjects, effectiveConnection, effectiveRelationship, effectiveElement,
                 parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -393,7 +449,7 @@ public record BulkOperationResult(
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors,
                 movedObjects, effectiveConnection, relationship, effectiveElement,
                 parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -410,7 +466,7 @@ public record BulkOperationResult(
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors,
                 movedObjects, effectiveConnection, effectiveRelationship, effectiveElement,
                 parent,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -427,7 +483,7 @@ public record BulkOperationResult(
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors,
                 movedObjects, effectiveConnection, effectiveRelationship, effectiveElement,
                 parentViewObjectId,
-                structuredWarnings, alignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, alignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /** As {@link #withEffectiveRelationship}, for an operation whose entity is an element. */
@@ -436,7 +492,7 @@ public record BulkOperationResult(
                 appliedCount, skippedCount, effectiveBounds, deletion, resizedAncestors,
                 movedObjects, effectiveConnection, effectiveRelationship, element,
                 parentViewObjectId,
-                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                structuredWarnings, textAlignment, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**

@@ -1,5 +1,7 @@
 package net.vheerden.archi.mcp.response.dto;
 
+import java.util.List;
+
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
@@ -12,6 +14,11 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * without force, where the folder had to be empty for the delete to be prepared
  * at all. The other three counts are primitive and therefore always present,
  * reading 0 when nothing of that kind was removed.</p>
+ *
+ * <p>{@code relationshipsLeftBehind} names, by id, each attached relationship the delete found but could not
+ * remove because no folder holds it: such a relationship exists only as a cross-reference and is left in the
+ * model as it is. It is not counted in {@code relationshipsRemoved}. Null, and so omitted, when none was
+ * left behind.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record DeleteResultDto(
@@ -23,8 +30,17 @@ public record DeleteResultDto(
     int viewConnectionsRemoved,
     Integer elementsRemoved,
     Integer viewsRemoved,
-    Integer foldersRemoved
+    Integer foldersRemoved,
+    List<String> relationshipsLeftBehind
 ) {
+
+    /** A report with nothing left behind. */
+    public DeleteResultDto(String id, String name, String type, int relationshipsRemoved,
+            int viewReferencesRemoved, int viewConnectionsRemoved, Integer elementsRemoved,
+            Integer viewsRemoved, Integer foldersRemoved) {
+        this(id, name, type, relationshipsRemoved, viewReferencesRemoved, viewConnectionsRemoved,
+                elementsRemoved, viewsRemoved, foldersRemoved, null);
+    }
 
     /**
      * Returns a copy naming the entity as it was called when the deletion actually ran.
@@ -41,6 +57,6 @@ public record DeleteResultDto(
      */
     public DeleteResultDto withName(String name) {
         return new DeleteResultDto(id, name, type, relationshipsRemoved, viewReferencesRemoved,
-                viewConnectionsRemoved, elementsRemoved, viewsRemoved, foldersRemoved);
+                viewConnectionsRemoved, elementsRemoved, viewsRemoved, foldersRemoved, relationshipsLeftBehind);
     }
 }

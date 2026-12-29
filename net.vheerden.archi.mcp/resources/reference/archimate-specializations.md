@@ -53,6 +53,8 @@ A specialization can carry an icon that Archi renders on every concept of that s
 2. Set the icon on the specialization by passing `imagePath` to `create-specialization` (icon at definition) or `update-specialization` (set/change icon on an existing specialization).
 3. Clear the icon explicitly on an existing specialization with `update-specialization clearImagePath: true` (mutually exclusive with `imagePath`).
 
+An image wider or taller than 48 px draws a `SPECIALIZATION_IMAGE_LARGER_THAN_ICON` warning on `create-specialization` and `update-specialization`, naming its natural size: Archi draws a specialization's image at that size, not scaled to an icon.
+
 A typo'd `imagePath` is rejected with `IMAGE_NOT_FOUND` rather than silently rendering as a broken-image placeholder.
 
 ## Common Element Specializations by Layer

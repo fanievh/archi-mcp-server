@@ -329,9 +329,8 @@ public class SpacingQualityDisclosureTest {
         // sibling's disclosure silently. Both now take the same code.
         Map<String, Object> card = new LinkedHashMap<>();
 
-        QualityTargetTermination.putRatingDisclosure(card, "good",
-                QualityTargetTermination.ratingRegressionWarnings(
-                        assessment("good", 0, 0), assessment("poor", 4, 4)));
+        QualityTargetTermination.putProposedRatingDisclosure(card, "good",
+                assessment("good", 0, 0), assessment("poor", 4, 4));
 
         assertTrue("the card must still carry the regression, not just the rating",
                 card.containsKey("ratingRegression"));

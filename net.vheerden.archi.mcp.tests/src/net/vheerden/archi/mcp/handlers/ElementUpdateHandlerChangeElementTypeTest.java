@@ -65,7 +65,7 @@ public class ElementUpdateHandlerChangeElementTypeTest {
 
     @Test
     public void shouldDescribeWhatIsKeptDroppedResetAndRefused() {
-        String d = tool("change-element-type").description();
+        String d = net.vheerden.archi.mcp.registry.PublishedText.of(tool("change-element-type"));
         assertTrue(d.startsWith("[Mutation] "));
         for (String part : List.of("keeps its id", "specializationDropped", "figureTypesReset",
                 "a relationship the new types would make invalid", "Junction", "Refused inside a batch",
@@ -80,7 +80,7 @@ public class ElementUpdateHandlerChangeElementTypeTest {
         Map<String, Object> choice = property(tool("change-element-type"), "invalidRelationships");
         assertEquals("string", choice.get("type"));
         assertEquals(List.of("refuse", "to-association"), choice.get("enum"));
-        String d = String.valueOf(choice.get("description"));
+        String d = net.vheerden.archi.mcp.registry.PublishedText.withTopic("change-element-type", choice.get("description"));
         for (String part : List.of("'refuse' (default)", "'to-association'", "keeps its id", "attributesDropped",
                 "specializationDropped", "documentation note")) {
             assertTrue("the property must say: " + part, d.contains(part));
@@ -89,7 +89,7 @@ public class ElementUpdateHandlerChangeElementTypeTest {
 
     @Test
     public void shouldDescribeTheConversion_andWhatItDoesNotCheck() {
-        String d = tool("change-element-type").description();
+        String d = net.vheerden.archi.mcp.registry.PublishedText.of(tool("change-element-type"));
         for (String part : List.of("invalidRelationships", "to-association", "relationshipsConverted",
                 "junction")) {
             assertTrue("the description must say: " + part, d.contains(part));
@@ -132,7 +132,7 @@ public class ElementUpdateHandlerChangeElementTypeTest {
 
     @Test
     public void shouldNameThisTool_inTheMergeDescriptionsCrossTypeRefusal() {
-        assertTrue(tool("merge-elements").description().contains("change its type first with change-element-type"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool("merge-elements")).contains("change its type first with change-element-type"));
     }
 
     @Test

@@ -138,6 +138,22 @@ public class McpPreferenceInitializerTest {
     }
 
     @Test
+    public void shouldSetDefaultRepliesCompact_whenInitialized() {
+        initializer.initializeDefaultPreferences();
+
+        assertEquals("Replies should be compact by default", false,
+                defaults.getBoolean(McpPlugin.PREF_FULL_REPLIES, true));
+    }
+
+    @Test
+    public void shouldAskBeforeSavesAndSetNoModelsFolder_byDefault() {
+        initializer.initializeDefaultPreferences();
+
+        assertEquals(true, defaults.getBoolean(McpPlugin.PREF_ASK_BEFORE_SAVING, false));
+        assertEquals("", defaults.get(McpPlugin.PREF_MODELS_FOLDER, "unset"));
+    }
+
+    @Test
     public void shouldSetDefaultKeystorePathEmpty_whenInitialized() {
         initializer.initializeDefaultPreferences();
 

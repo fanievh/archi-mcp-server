@@ -2,9 +2,22 @@ package net.vheerden.archi.mcp.ui;
 
 import static org.junit.Assert.*;
 
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.security.KeyStore;
+import java.util.function.Consumer;
+
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
+import org.eclipse.jface.preference.PreferenceStore;
 import org.eclipse.ui.IWorkbenchPreferencePage;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import net.vheerden.archi.mcp.McpPlugin;
+import net.vheerden.archi.mcp.RepoFiles;
+import net.vheerden.archi.mcp.server.CertificateGenerator;
+import net.vheerden.archi.mcp.server.KeystorePasswordStore;
 
 /**
  * Unit tests for {@link McpPreferencePage}.
@@ -14,6 +27,160 @@ import org.junit.Test;
  * fields display, persistence works) is covered by Task 7 manual validation.</p>
  */
 public class McpPreferencePageTest {
+
+    @Test
+    public void shouldOfferTheFullRepliesSetting_asACheckboxThatAppliesAtTheNextStart() throws Exception {
+        assertTrue(McpPreferencePage.FULL_REPLIES_LABEL.contains("applies when the server next starts"));
+        String page = pageSource();
+        assertTrue(page.contains("new BooleanFieldEditor(McpPlugin.PREF_FULL_REPLIES, FULL_REPLIES_LABEL, parent)"));
+    }
+
+    @Test
+    public void shouldShowThePortTheServerUses_whenTheStoredPortIsNotOne() throws Exception {
+        // The server falls back to its default for a port it cannot use; a field showing the stored
+        // text would tell the owner the server listens somewhere it does not.
+        assertEquals("18090", McpPreferencePage.portShown("abc", 18090));
+        assertEquals("18090", McpPreferencePage.portShown("70000", 18090));
+        assertEquals("18090", McpPreferencePage.portShown("", 18090));
+        assertEquals("a usable stored port is shown as stored", "8443", McpPreferencePage.portShown("8443", 8443));
+        assertTrue(pageSource().contains("portShown(portEditor.getStringValue(), McpPlugin.getDefault().getServerPort())"));
+    }
+
+    @Test
+    public void shouldRestoreTheInterruptAndFail_whenCertificateGenerationIsInterrupted() {
+        InterruptedException interrupt = new InterruptedException("stopped");
+        Thread.interrupted();
+        IOException thrown = null;
+        try {
+            McpPreferencePage.generateCertificate(keeper -> {
+                throw interrupt;
+            }, result -> { });
+        } catch (IOException e) {
+            thrown = e;
+        }
+        // Thread.interrupted() also clears the status, so no later test inherits it.
+        assertTrue("The interrupt status should be set again after the call", Thread.interrupted());
+        assertNotNull("An interrupted generation should surface as a failure", thrown);
+        assertSame(interrupt, thrown.getCause());
+    }
+
+    @Test
+    public void shouldReturnTheGeneratedCertificate_whenGenerationSucceeds() throws IOException {
+        CertificateGenerator.Result result = new CertificateGenerator.Result("/k.p12", "pw");
+
+        assertSame(result, McpPreferencePage.generateCertificate(keeper -> result, kept -> { }));
+        assertFalse(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void shouldGenerateTheCertificateThroughTheInterruptSeam() throws IOException {
+        String page = pageSource();
+        assertTrue(page.contains("generateCertificate(CertificateGenerator::generate,"));
+        assertFalse("The page must not call the generator around the seam",
+                page.contains("CertificateGenerator.generate("));
+    }
+
+    // ---- a new keystore, its path and its password are saved together, or not at all ----
+
+    /** Cancel closes the page without saving it, so what is on disk is what the generation itself saved. */
+    @Test(timeout = 60_000)
+    public void shouldSaveThePathWithThePassword_beforeThePagesOk() throws Exception {
+        PreferenceStore store = preferences("/custom/previous.p12");
+        String[] stored = {"previous-password"};
+
+        CertificateGenerator.Result result = generateInto(store, password -> stored[0] = password);
+
+        assertEquals("the saved path is the new keystore's", result.keystorePath(), savedPath());
+        assertEquals("and so is the stored password", result.password(), stored[0]);
+        assertOpens(result.keystorePath(), stored[0]);
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldKeepTheKeystoreItsPathAndItsPassword_whenThePasswordCannotBeStored() throws Exception {
+        String keystore = temp.getRoot().toPath().resolve("keystore.p12").toString();
+        String password = CertificateGenerator.generate(keystore).password();
+        PreferenceStore store = preferences("/custom/previous.p12");
+        RuntimeException refused = new KeystorePasswordStore.KeystorePasswordStoreException("refused");
+
+        try {
+            generateInto(store, ignored -> {
+                assertEquals("fixture: the new path was saved first", keystore, savedPath());
+                throw refused;
+            });
+            fail("The storage failure must reach the page, which then shows no success");
+        } catch (KeystorePasswordStore.KeystorePasswordStoreException e) {
+            assertSame(refused, e);
+        }
+
+        assertOpens(keystore, password);
+        assertEquals("/custom/previous.p12", store.getString(McpPlugin.PREF_KEYSTORE_PATH));
+        assertEquals("/custom/previous.p12", savedPath());
+    }
+
+    @Test(timeout = 60_000)
+    public void shouldStoreNoPassword_whenThePathCannotBeSaved() throws Exception {
+        PreferenceStore store = new PreferenceStore(temp.getRoot().toPath().resolve("no-such-folder/x").toString());
+        String[] stored = {"previous-password"};
+
+        try {
+            generateInto(store, password -> stored[0] = password);
+            fail("A path that cannot be saved must fail the generation");
+        } catch (IOException expected) {
+            // the preference file cannot be written
+        }
+
+        assertEquals("previous-password", stored[0]);
+        assertFalse("no keystore is left without its password",
+                java.nio.file.Files.exists(temp.getRoot().toPath().resolve("keystore.p12")));
+    }
+
+    /** The fields and the success message come after everything that can fail. */
+    @Test
+    public void shouldTouchTheFieldsAndReportSuccess_onlyAfterEverythingWasSaved() throws Exception {
+        String page = pageSource();
+        int saved = page.indexOf("saveKeystore(generated, getPreferenceStore(), pathBefore,");
+        assertTrue(saved > 0);
+        assertTrue(page.indexOf("keystorePathEditor.setStringValue(") > saved);
+        assertTrue(page.indexOf("setKeystorePasswordField(result.password())") > saved);
+        assertTrue(page.indexOf("\"Certificate Generated\"") > saved);
+    }
+
+    @Rule
+    public TemporaryFolder temp = new TemporaryFolder();
+
+    private CertificateGenerator.Result generateInto(PreferenceStore store, Consumer<String> passwords)
+            throws IOException {
+        String keystore = temp.getRoot().toPath().resolve("keystore.p12").toString();
+        return McpPreferencePage.generateCertificate(keeper -> CertificateGenerator.generate(keystore, keeper),
+                result -> McpPreferencePage.saveKeystore(result, store,
+                        store.getString(McpPlugin.PREF_KEYSTORE_PATH), passwords));
+    }
+
+    private PreferenceStore preferences(String keystorePath) throws IOException {
+        PreferenceStore store = new PreferenceStore(temp.getRoot().toPath().resolve("prefs").toString());
+        store.setValue(McpPlugin.PREF_KEYSTORE_PATH, keystorePath);
+        store.save();
+        return store;
+    }
+
+    /** The path a fresh start would read. */
+    private String savedPath() {
+        try {
+            PreferenceStore onDisk = new PreferenceStore(temp.getRoot().toPath().resolve("prefs").toString());
+            onDisk.load();
+            return onDisk.getString(McpPlugin.PREF_KEYSTORE_PATH);
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void assertOpens(String keystore, String password) throws Exception {
+        KeyStore opened = KeyStore.getInstance("PKCS12");
+        try (FileInputStream in = new FileInputStream(keystore)) {
+            opened.load(in, password.toCharArray());
+        }
+        assertTrue(opened.containsAlias("archi-mcp"));
+    }
 
     @Test
     public void shouldBeInstantiable_whenCreated() {
@@ -168,14 +335,51 @@ public class McpPreferencePageTest {
     }
 
     private static String pageSource() throws java.io.IOException {
-        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
-        String rel = "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/ui/McpPreferencePage.java";
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (java.nio.file.Files.exists(dir.resolve(rel))) {
-                return java.nio.file.Files.readString(dir.resolve(rel), java.nio.charset.StandardCharsets.UTF_8);
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + rel);
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/ui/McpPreferencePage.java");
+    }
+
+    // ---- saving a model to disk ----
+
+    @Test
+    public void shouldAskOnlyBeforeTheSaveQuestionIsTurnedOff_andKeepItOnWhenCancelled() {
+        int[] asked = new int[1];
+        java.util.function.BooleanSupplier cancel = () -> {
+            asked[0]++;
+            return false;
+        };
+        assertTrue("stays on", McpPreferencePage.mayStore(true, true, cancel));
+        assertTrue("goes on", McpPreferencePage.mayStore(false, true, cancel));
+        assertTrue("stays off", McpPreferencePage.mayStore(false, false, cancel));
+        assertEquals("only turning it off asks", 0, asked[0]);
+
+        assertFalse("cancelled", McpPreferencePage.mayStore(true, false, cancel));
+        assertEquals(1, asked[0]);
+        assertTrue("confirmed", McpPreferencePage.mayStore(true, false, () -> true));
+    }
+
+    /** The question comes before anything on the page is stored, whichever control unticked the box. */
+    @Test
+    public void shouldAskBeforeStoringAnything_andTickTheBoxAgainWhenCancelled() throws java.io.IOException {
+        String ok = pageSource();
+        ok = ok.substring(ok.indexOf("public boolean performOk() {"));
+        ok = ok.substring(0, ok.indexOf("\n    }\n"));
+        int question = ok.indexOf("mayStore(asksBeforeSaving(), askBeforeSavingEditor.getBooleanValue(),");
+        assertTrue(ok, question > 0 && question < ok.indexOf("super.performOk()"));
+        assertTrue(ok, ok.indexOf("askBeforeSavingEditor.tick();") < ok.indexOf("return false;"));
+        assertTrue(McpPreferencePage.STOP_ASKING_TEXT.contains("yours too"));
+        assertTrue(McpPreferencePage.STOP_ASKING_TEXT.contains("cannot be undone"));
+    }
+
+    /** A refusal names the setting, so the person must find that name on the page. */
+    @Test
+    public void shouldNameTheModelsFolderFieldAsTheRefusalsDo() throws java.io.IOException {
+        assertTrue(McpPreferencePage.MODELS_FOLDER_LABEL.replace("&", "").startsWith("Models folder"));
+        assertTrue(java.nio.file.Files.readString(RepoFiles.path(
+                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/ModelFilePath.java"))
+                .contains("FOLDER_SETTING = \"Models folder\""));
+        assertTrue(pageSource().contains(
+                "new DirectoryFieldEditor(McpPlugin.PREF_MODELS_FOLDER, MODELS_FOLDER_LABEL, parent)"));
+        assertEquals("mcp.server.modelsFolder", McpPlugin.PREF_MODELS_FOLDER);
+        assertEquals("mcp.server.askBeforeSaving", McpPlugin.PREF_ASK_BEFORE_SAVING);
     }
 }

@@ -3,8 +3,8 @@
 # WHY THIS FILE EXISTS
 #   This repo is curated to a public OSS repo. A reader outside the project cannot resolve an
 #   internal tracking code: "B44 center-termination detected" in a log, or "per review M1" in a
-#   comment, names something they have no way to look up. The rule (project-context.md, Critical
-#   Anti-Patterns) bans such codes from code, comments, log strings and tool descriptions.
+#   comment, names something they have no way to look up. The rule (AGENTS.md, Policy) bans such
+#   codes from code, comments, log strings and tool descriptions.
 #
 #   One cleanup pass does not keep a repo clean — the next comment reintroduces the habit. So the
 #   rule is enforced by a contract test (InternalCodeContractTest) that scans both source trees,

@@ -1,6 +1,7 @@
 package net.vheerden.archi.mcp.model;
 
 import org.eclipse.gef.commands.Command;
+import org.eclipse.gef.commands.CompoundCommand;
 
 import com.archimatetool.model.IBounds;
 import com.archimatetool.model.IDiagramModelArchimateObject;
@@ -193,6 +194,9 @@ public class UpdateViewObjectCommand extends Command {
 
     /** Whether execute has taken the snapshot that undo restores; undo clears it (re-arms). */
     private boolean snapshotTaken;
+    /** The size the caller gave, as opposed to one worked out for it; null for a side not given. */
+    private Integer askedWidth;
+    private Integer askedHeight;
     private int oldX;
     private int oldY;
     private int oldWidth;
@@ -506,7 +510,7 @@ public class UpdateViewObjectCommand extends Command {
         }
         if (hasStylingChange) {
             if (hasFontChange) {
-                newFont = StylingHelper.assembleFontString(oldFont, fontName, fontSize, fontStyle);
+                newFont = fontAfter(oldFont);
             }
             applyStyling(newFillColor, newLineColor, newFontColor, newAlpha, newLineWidth,
                     newFigureType, newTextAlignment, newVerticalTextAlignment,
@@ -556,6 +560,11 @@ public class UpdateViewObjectCommand extends Command {
             applyAnchor(oldAnchorTarget, oldAnchorEdge, oldAnchorDx, oldAnchorDy);
         }
         snapshotTaken = false;
+    }
+
+    /** The font an object holding {@code existing} carries once this update has run. */
+    String fontAfter(String existing) {
+        return hasFontChange ? StylingHelper.assembleFontString(existing, fontName, fontSize, fontStyle) : existing;
     }
 
     /** Reads the old value of every field this update writes, from the object as it is now. */
@@ -764,6 +773,26 @@ public class UpdateViewObjectCommand extends Command {
 
     /** The text this update gives the object (a group's name, a note's content), or null when it leaves it alone. */
     String getNewText() { return hasTextChange ? newText : null; }
+
+    /** Records which sides of the size came from the caller; the size itself does not change. */
+    UpdateViewObjectCommand askedFor(Integer width, Integer height) {
+        askedWidth = width;
+        askedHeight = height;
+        return this;
+    }
+    Integer getAskedWidth() { return askedWidth; }
+    Integer getAskedHeight() { return askedHeight; }
+
+    /** Marks the sizes in a prepared command as worked out by a layout, so that a later fit may go below them. */
+    static void sizedByLayout(Command prepared) {
+        if (prepared instanceof UpdateViewObjectCommand update) {
+            update.askedFor(null, null);
+        } else if (prepared instanceof CompoundCommand compound) {
+            for (Object child : compound.getCommands()) {
+                sizedByLayout((Command) child);
+            }
+        }
+    }
 
     /** The value the last run's snapshot read; package-visible for testing. */
     int getOldX() { return oldX; }

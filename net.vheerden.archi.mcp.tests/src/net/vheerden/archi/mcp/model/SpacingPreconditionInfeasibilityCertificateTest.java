@@ -129,6 +129,42 @@ public class SpacingPreconditionInfeasibilityCertificateTest {
                 offer.toLowerCase().contains("reflow will succeed"));
     }
 
+    // ---- what a view that fails the test is told depends on how it rates once routed ----
+
+    private static Decision stRated(String routedRating) {
+        return SpacingPreconditionInfeasibilityCertificate.evaluate(
+                23, ST_AREA, ST_AVG_BOX, 60.0, 214, 68, 7, "implementation_migration", routedRating);
+    }
+
+    @Test
+    public void evaluate_shouldLeaveAGoodViewAloneWithoutAnOffer() {
+        for (String rating : new String[] {"good", "excellent"}) {
+            Decision d = stRated(rating);
+            assertTrue(rating, d.shortCircuit());
+            assertEquals(rating, "density_precondition_view_already_good", d.terminationReason());
+            assertNull(rating, d.reflowOffer());
+            assertEquals(rating, "implementation_migration", d.viewpointType());
+        }
+    }
+
+    @Test
+    public void evaluate_shouldKeepTheReasonAndOffer_whenTheRoutedViewIsWeakerOrUnmeasured() {
+        Decision unrated = SpacingPreconditionInfeasibilityCertificate.evaluate(
+                23, ST_AREA, ST_AVG_BOX, 60.0, 214, 68, 7, "implementation_migration");
+        for (String rating : new String[] {"fair", "poor", "not-applicable", null}) {
+            assertEquals(rating, unrated, stRated(rating));
+        }
+        assertNotNull(unrated.reflowOffer());
+    }
+
+    @Test
+    public void evaluate_shouldNotStopAFeasibleView_whateverItRates() {
+        for (String rating : new String[] {"excellent", "good", "fair", "poor", null}) {
+            assertEquals(rating, Decision.proceed(), SpacingPreconditionInfeasibilityCertificate
+                    .evaluate(23, HH_AREA, HH_AVG_BOX, 161.5, 300, 250, 7, null, rating));
+        }
+    }
+
     // =================================================================
     // 2.2 — HH-FALSE calibration pin + soundness-property parametric pins
     // =================================================================

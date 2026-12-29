@@ -5,12 +5,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +22,7 @@ import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelGroup;
 import com.archimatetool.model.IDiagramModelObject;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.NudgeRecommendationScreen.Floor;
 import net.vheerden.archi.mcp.model.NudgeRecommendationScreen.Withheld;
 import net.vheerden.archi.mcp.model.routing.MoveRecommendation;
@@ -486,18 +481,6 @@ public class NudgeRecommendationScreenTest {
 
     /** Reads a production source file, failing rather than silently covering nothing. */
     static String readProductionSource(String relativePath) {
-        for (String candidate : new String[]{
-                "net.vheerden.archi.mcp/src", "../net.vheerden.archi.mcp/src"}) {
-            Path path = Paths.get(candidate, "net/vheerden/archi/mcp", relativePath);
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("could not resolve " + relativePath + " from "
-                + Paths.get("").toAbsolutePath() + " — this pin cannot silently cover nothing");
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/" + relativePath);
     }
 }

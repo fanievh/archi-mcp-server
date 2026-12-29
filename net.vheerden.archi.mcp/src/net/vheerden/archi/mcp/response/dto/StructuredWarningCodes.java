@@ -363,6 +363,23 @@ public final class StructuredWarningCodes {
             "LABEL_EXPRESSION_PROPERTY_MISSING";
 
     /**
+     * {@code add-to-view} placed an element whose type the view's viewpoint does not allow, so Archi
+     * draws it ghosted. A warning and never a refusal: the element is placed, and the caller may mean
+     * to change the viewpoint. Names the element type and the viewpoint id, carries the new view-object
+     * id, and names {@code update-view} as the remediation. Not emitted for a view with no viewpoint, a
+     * Junction or a Grouping (always allowed), or when the viewpoint definitions cannot be read.
+     */
+    public static final String VIEWPOINT_DISALLOWS_ELEMENT = "VIEWPOINT_DISALLOWS_ELEMENT";
+
+    /**
+     * {@code add-to-view} was given {@code autoSize} and a {@code labelExpression}: the size fits the
+     * element's name, which is all autoSize measures, while Archi draws the expression, which may need
+     * more room. A warning and never a refusal; carries the new view-object id and names
+     * {@code update-view-object} for setting the size.
+     */
+    public static final String AUTO_SIZE_MEASURED_NAME = "AUTO_SIZE_MEASURED_NAME";
+
+    /**
      * A container this call grew to fit what it holds (the parent-fit cascade, a layout's
      * auto-resize, a spacing inflation) now overlaps a sibling it did not overlap before. Nothing is
      * moved to make room; the response that names the resize ({@code resizedAncestors} or
@@ -395,4 +412,72 @@ public final class StructuredWarningCodes {
      * the time of the call, and the message says so and names the recovery for that arm.</p>
      */
     public static final String LAYOUT_OVERLAPS_NOTE = "LAYOUT_OVERLAPS_NOTE";
+
+    /**
+     * A layout carried an anchored object along, and it ends partly or wholly past the edge of the
+     * container it stands in. The object keeps its offset from what it is anchored to, so nothing moves it
+     * back inside. {@code layout-within-group} fits the containers it re-sizes around such an object to the
+     * right and below, so in one of those only an object past the left or top edge is named. Emitted by
+     * {@code layout-within-group}, {@code arrange-groups}, {@code layout-flat-view},
+     * {@code optimize-group-order} and grouped {@code auto-layout-and-route}.
+     *
+     * <p><strong>Cardinality: at most one entry per call</strong>, naming up to ten objects, each with its
+     * container, and giving the total. Only an object this call moved is judged.
+     * {@code remediationViolatorIds} holds the ids of the anchored objects; {@code remediationTool} is
+     * {@code update-view-object}, which changes the anchor's edge and offset.</p>
+     *
+     * <p>In a batch or awaiting approval the positions are read from the planned layout at the time of the
+     * call, and the message says so. This holds for the two codes below as well.</p>
+     */
+    public static final String ANCHORED_OBJECT_OUTSIDE_CONTAINER = "ANCHORED_OBJECT_OUTSIDE_CONTAINER";
+
+    /**
+     * A layout carried an anchored object along, and it ends overlapping another object. Emitted by the
+     * same five tools as {@link #ANCHORED_OBJECT_OUTSIDE_CONTAINER}. The containers the object stands in
+     * and what it holds itself are not counted; the object it is anchored to is.
+     *
+     * <p><strong>Cardinality: at most one entry per call</strong>, naming up to ten pairs and giving the
+     * total. A pair is named once, also when the call moved both of its objects.
+     * {@code remediationViolatorIds} holds the ids of the anchored objects, each once. Grouped
+     * {@code auto-layout-and-route} reports a note over an object that is not a note in
+     * {@link #LAYOUT_OVERLAPS_NOTE}, and such a pair is not repeated here.</p>
+     */
+    public static final String ANCHORED_OBJECT_OVERLAPS = "ANCHORED_OBJECT_OVERLAPS";
+
+    /**
+     * A layout carried an anchored object along, and it ends at a negative canvas x or y. Emitted by the
+     * same five tools as {@link #ANCHORED_OBJECT_OUTSIDE_CONTAINER}. Read in canvas coordinates: a nested
+     * object left of its container is off the canvas only when the container stands that close to its edge.
+     *
+     * <p><strong>Cardinality: at most one entry per call</strong>, naming up to ten objects, each with its
+     * canvas position, and giving the total.</p>
+     */
+    public static final String ANCHORED_OBJECT_OFF_CANVAS = "ANCHORED_OBJECT_OFF_CANVAS";
+
+    /**
+     * The height a caller gave a note is less than Archi needs to draw all of its text, so the last lines
+     * are cut. The height is kept as given. Emitted by {@code add-note-to-view},
+     * {@code update-view-object} and {@code apply-positions}, and on each {@code bulk-mutate} operation row;
+     * never for a note whose height the server fits, for a legend or for a note without text.
+     *
+     * <p><strong>Cardinality:</strong> one entry per note. {@code requiredHeight} is the height the text
+     * needs, not capped at the height the server fits to, and the message gives the same figure. The
+     * measure and the 1 px tolerance are those of {@code assess-layout}'s {@code noteClipCount}.
+     * {@code remediationViolatorIds} holds the note's view-object id; {@code remediationTool} is
+     * {@code update-view-object}.</p>
+     */
+    public static final String NOTE_HEIGHT_TOO_SMALL = "NOTE_HEIGHT_TOO_SMALL";
+
+    /**
+     * A specialization's image is wider or taller than {@value #ICON_SIZE_PX} px. Archi draws a
+     * specialization's image at its natural size rather than scaling it to an icon, so a larger image
+     * covers the figure it decorates. Emitted by {@code create-specialization} and
+     * {@code update-specialization} when the image is set and its size can be read; the message names
+     * the natural width and height. Nothing is emitted when the size cannot be read: an unchecked size
+     * is not reported as too large. {@code remediationTool} is {@code update-specialization}.
+     */
+    public static final String SPECIALIZATION_IMAGE_LARGER_THAN_ICON = "SPECIALIZATION_IMAGE_LARGER_THAN_ICON";
+
+    /** The largest width or height, in pixels, a specialization image can have and still read as an icon. */
+    public static final int ICON_SIZE_PX = 48;
 }

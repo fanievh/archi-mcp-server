@@ -9,8 +9,6 @@ import static org.junit.Assert.fail;
 import java.beans.PropertyChangeListener;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,6 +35,7 @@ import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
 import com.archimatetool.model.IFolder;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.BulkMutationResult;
 import net.vheerden.archi.mcp.response.dto.BulkOperation;
@@ -469,22 +468,7 @@ public class ConnectionLineStyleRejectionTest {
     }
 
     private static String readRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new AssertionError("Could not read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the repository checkout; running it from elsewhere would silently "
-                + "disable the negative control.");
+        return RepoFiles.read(relative);
     }
 
     private static StylingParams dashed() {

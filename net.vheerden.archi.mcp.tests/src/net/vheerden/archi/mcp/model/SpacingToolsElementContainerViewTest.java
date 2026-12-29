@@ -167,7 +167,7 @@ public class SpacingToolsElementContainerViewTest {
         assertRefusal(lanes, () -> accessor.optimizeGroupOrder(SESSION, view.getId(), null, null,
                 null, null, null, false, null, null));
         assertRefusal(lanes, () -> accessor.autoLayoutAndRoute(SESSION, view.getId(), "grouped",
-                null, 0, null, null));
+                null, 0, null, null, null));
         assertUnchanged(before);
     }
 

@@ -22,7 +22,7 @@ final class ElementTypes {
         if (classifier == null || !(classifier instanceof EClass eClass)) {
             throw new ModelAccessException(
                     "Invalid ArchiMate element type: " + CallerText.bare(type),
-                    ErrorCode.INVALID_ELEMENT_TYPE);
+                    ErrorCode.INVALID_ELEMENT_TYPE, null, TypeNameSuggestion.forElement(type), null);
         }
         if (!IArchimatePackage.eINSTANCE.getArchimateElement().isSuperTypeOf(eClass)) {
             throw new ModelAccessException(

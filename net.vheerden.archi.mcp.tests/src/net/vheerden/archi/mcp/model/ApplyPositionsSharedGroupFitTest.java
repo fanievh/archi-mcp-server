@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.gef.commands.Command;
 import org.eclipse.gef.commands.CommandStack;
@@ -31,6 +32,7 @@ import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.IFolder;
 
 import net.vheerden.archi.mcp.response.dto.ApplyViewLayoutResultDto;
+import net.vheerden.archi.mcp.response.dto.BulkOperation;
 import net.vheerden.archi.mcp.response.dto.ViewPositionSpec;
 
 /**
@@ -365,12 +367,9 @@ public class ApplyPositionsSharedGroupFitTest {
     /**
      * Two entries in one call each push the same group past its TOP-LEFT edge, on different axes.
      *
-     * <p>The grow-left/grow-up branch of the cascade is additive where the right/bottom branch is a
-     * {@code Math.max}, so a shared map is the difference between each axis shifting once and the
-     * shifts stacking. On different axes each entry owns its own axis, so the correct outcome is one
-     * shift per axis: x by A's overflow, y by B's. This is the negative-coordinate counterpart of
-     * the pair above, and it is here because a shared working map is exactly what makes an additive
-     * branch reachable across entries that no anchor relates.</p>
+     * <p>On different axes each entry owns its own axis, so the correct outcome is one shift per
+     * axis: x by A's overflow, y by B's. This is the negative-coordinate counterpart of the pair
+     * above.</p>
      */
     @Test
     public void shouldShiftEachAxisOnce_whenTwoPositionsOverflowTheTopLeftOnDifferentAxes() {
@@ -384,6 +383,165 @@ public class ApplyPositionsSharedGroupFitTest {
         // x: 700 + (-50 - 10) = 640, width 300 + 60 = 360.  y: 250 + (-40 - 10) = 200, height 200 + 50 = 250.
         assertBounds("each axis shifts once, by the overflow that axis's own entry demanded",
                 find(view, g), 640, 200, 360, 250);
+    }
+
+    /**
+     * Two entries push the same group past the SAME edge. The group shifts once, by the larger
+     * overflow, whichever entry comes first: the second one finds the first one's shift already there
+     * and adds only what is still missing.
+     */
+    @Test
+    public void shouldShiftTheGroupOnceByTheLargestOverflow_inEitherEntryOrder() {
+        for (boolean largestFirst : new boolean[] {true, false}) {
+            String[] ids = oneGroupTwoChildren();
+            String g = ids[0], a = ids[1], b = ids[2];
+            ViewPositionSpec large = pos(a, -50, 10);
+            ViewPositionSpec small = pos(b, -30, 80);
+
+            if (largestFirst) {
+                apply(large, small);
+            } else {
+                apply(small, large);
+            }
+
+            // x: 700 - (50 + 10) = 640; width 300 + 60 = 360. The -30 entry's own need is 40.
+            assertBounds("one shift, by the largest overflow; largest first: " + largestFirst,
+                    find(view, g), 640, GROUP_Y, 360, GROUP_H);
+        }
+    }
+
+    /** The shift each level still needs is measured per level, so an outer group shifts once too. */
+    @Test
+    public void shouldShiftAnOuterGroupOnce_whenTwoEntriesPushTheInnerOneOut() {
+        for (boolean largestFirst : new boolean[] {true, false}) {
+            String outer = group("Outer", 1000, 1000, 500, 500, null);
+            String inner = group("Inner", 20, 100, 300, 200, outer);
+            String a = element(10, 10, 100, 50, inner);
+            String b = element(10, 80, 100, 50, inner);
+
+            if (largestFirst) {
+                apply(pos(a, -50, 10), pos(b, -30, 80));
+            } else {
+                apply(pos(b, -30, 80), pos(a, -50, 10));
+            }
+
+            // Inner: 20 - 60 = -40, which the outer answers with 40 + 10 = 50.
+            assertBounds("inner; largest first: " + largestFirst, find(view, inner), -40, 100, 360, 200);
+            assertBounds("outer; largest first: " + largestFirst, find(view, outer), 950, 1000, 550, 500);
+        }
+    }
+
+    /** An entry that only re-sizes the group between the two leaves the shift where it was. */
+    @Test
+    public void shouldNotShiftAgain_whenTheGroupIsResizedBetweenTheTwoOverflows() {
+        String[] ids = oneGroupTwoChildren();
+        String g = ids[0], a = ids[1], b = ids[2];
+
+        apply(pos(a, -50, 10), resize(g, 500, 400), pos(b, -30, 80));
+
+        assertBounds("the resize keeps the shifted origin, and nothing shifts it twice",
+                find(view, g), 640, GROUP_Y, 500, 400);
+    }
+
+    /**
+     * The memory of a shift belongs to one call. A later call finds the group at its shifted origin
+     * and measures its own overflow from there, inside a batch as outside one.
+     */
+    @Test
+    public void shouldShiftAgain_whenTheSecondOverflowArrivesInALaterCall_batchedOrNot() {
+        for (boolean batched : new boolean[] {false, true}) {
+            String[] ids = oneGroupTwoChildren();
+            String g = ids[0], a = ids[1], b = ids[2];
+            if (batched) dispatcher.beginBatch(SESSION, "two calls");
+            apply(pos(a, -50, 10));
+            apply(pos(b, -30, 80));
+            if (batched) dispatcher.endBatch(SESSION, true);
+
+            assertBounds("two calls, two shifts; batched: " + batched, find(view, g), 600, GROUP_Y, 400, GROUP_H);
+        }
+    }
+
+    /** Operations of one bulk call are one call too; bulk calls in a batch are not. */
+    @Test
+    public void shouldShiftTheGroupOnce_whenTwoOperationsOfOneBulkCallOverflowIt() {
+        for (boolean largestFirst : new boolean[] {true, false}) {
+            String[] ids = oneGroupTwoChildren();
+            BulkOperation large = bulkMove(ids[1], -50, 10);
+            BulkOperation small = bulkMove(ids[2], -30, 80);
+
+            assertTrue(accessor.executeBulk(SESSION, largestFirst ? List.of(large, small) : List.of(small, large),
+                    null, false).allSucceeded());
+
+            assertBounds("one shift; largest first: " + largestFirst, find(view, ids[0]), 640, GROUP_Y, 360, GROUP_H);
+        }
+    }
+
+    @Test
+    public void shouldShiftAgain_whenTheSecondOverflowArrivesInALaterBulkCall_batchedOrNot() {
+        for (boolean batched : new boolean[] {false, true}) {
+            String[] ids = oneGroupTwoChildren();
+            if (batched) dispatcher.beginBatch(SESSION, "two calls");
+            accessor.executeBulk(SESSION, List.of(bulkMove(ids[1], -50, 10)), null, false);
+            accessor.executeBulk(SESSION, List.of(bulkMove(ids[2], -30, 80)), null, false);
+            if (batched) dispatcher.endBatch(SESSION, true);
+
+            assertBounds("two calls, two shifts; batched: " + batched, find(view, ids[0]), 600, GROUP_Y, 400, GROUP_H);
+        }
+    }
+
+    private static BulkOperation bulkMove(String id, int x, int y) {
+        return new BulkOperation("update-view-object", Map.of("viewObjectId", id, "x", x, "y", y), null);
+    }
+
+    // ---- One target named several times, with an object anchored to it ----------------------------
+
+    /** The follower lands once, beside where the target ends, not at each place it passes through. */
+    @Test
+    public void shouldMoveAnAnchoredFollowerOnce_whenItsTargetIsNamedThreeTimes() {
+        String target = element(100, 100, 100, 50, null);
+        String follower = element(230, 100, 100, 50, null);
+        anchor(follower, target, "right", 30, 0);
+        dispatched.clear();
+
+        apply(pos(target, 200, 300), pos(target, 400, 500), pos(target, 600, 700));
+
+        assertBounds("the target ends at its last entry", find(view, target), 600, 700, 100, 50);
+        assertBounds("the follower ends beside it", find(view, follower), 730, 700, 100, 50);
+        assertEquals("and is moved once", 1, boundsCommandsFor(follower));
+    }
+
+    /**
+     * The target passes through somewhere else and comes back. Its last entry finds the follower
+     * already in place, so a move issued for an earlier entry would be the only one, and would
+     * strand the follower where the target no longer is.
+     */
+    @Test
+    public void shouldNotMoveAnAnchoredFollower_whenItsTargetEndsWhereItBegan() {
+        String target = element(100, 100, 100, 50, null);
+        String follower = element(230, 100, 100, 50, null);
+        anchor(follower, target, "right", 30, 0);
+        dispatched.clear();
+
+        apply(pos(target, 400, 500), pos(target, 100, 100));
+
+        assertBounds("the target is back", find(view, target), 100, 100, 100, 50);
+        assertBounds("the follower never left", find(view, follower), 230, 100, 100, 50);
+        assertEquals(0, boundsCommandsFor(follower));
+    }
+
+    /** Fields named by different entries add up, so the last one follows the whole rectangle. */
+    @Test
+    public void shouldFollowTheWholeFinalRectangle_whenEntriesNameDifferentFields() {
+        String target = element(100, 100, 100, 50, null);
+        String follower = element(230, 100, 100, 50, null);
+        anchor(follower, target, "right", 30, 0);
+        dispatched.clear();
+
+        apply(resize(target, 200, 50), pos(target, 300, 300));
+
+        assertBounds("the target", find(view, target), 300, 300, 200, 50);
+        assertBounds("the follower clears the new width", find(view, follower), 530, 300, 100, 50);
+        assertEquals(1, boundsCommandsFor(follower));
     }
 
     // ---- Defect B1: the group an earlier queued operation already grew -------------------------

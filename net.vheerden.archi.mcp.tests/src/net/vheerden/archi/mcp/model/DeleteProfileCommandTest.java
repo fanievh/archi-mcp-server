@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.gef.commands.CommandStack;
 import org.eclipse.gef.commands.CompoundCommand;
 import org.junit.Before;
 import org.junit.Test;
@@ -292,15 +293,80 @@ public class DeleteProfileCommandTest {
                 MergeElementsCommandTest.snapshot(model, Set.of()));
     }
 
+    /**
+     * A delete that finds the profile already gone deleted nothing, so it says so instead of reporting
+     * a deletion that did not happen, and vouches it changed nothing.
+     */
     @Test
-    public void shouldNotCertify_whenTheProfileWasAlreadyGone() {
+    public void shouldDeclineAndCertifyNothingChanged_whenTheProfileWasAlreadyGone() {
         DeleteProfileCommand cmd = new DeleteProfileCommand(profileB, model);
+        model.getProfiles().remove(profileB);
+        Map<String, String> before = MergeElementsCommandTest.snapshot(model, Set.of());
+
+        cmd.execute();
+
+        assertNotNull("a delete that removed nothing must say so", cmd.getSkipReason());
+        assertTrue(cmd.getSkipReason(), cmd.getSkipReason().contains("'B'"));
+        assertTrue("nothing was written, so the run vouches it changed nothing", cmd.changedNothing());
+        assertNull("nothing was destroyed, so there is no name to report", cmd.getNameAtExecute());
+        MergeElementsCommandTest.assertSnapshot("nothing written", before,
+                MergeElementsCommandTest.snapshot(model, Set.of()));
+    }
+
+    /**
+     * A forced delete that finds the profile gone from the catalogue but still on a concept clears it from
+     * the concept: that is a change, so it is not declined, and its undo puts the profile back on the
+     * concept without adding it to the catalogue it was not in.
+     */
+    @Test
+    public void shouldClearTheConceptAndNotDecline_whenAForcedDeleteFindsTheProfileGoneButStillInUse() {
+        IBusinessActor actor = IArchimateFactory.eINSTANCE.createBusinessActor();
+        actor.setName("Carrier");
+        model.getDefaultFolderForObject(actor).getElements().add(actor);
+        actor.getProfiles().add(profileB);
+        DeleteProfileCommand cmd = new DeleteProfileCommand(profileB, model, true);
         model.getProfiles().remove(profileB);
 
         cmd.execute();
 
-        assertNull("fixture check: no decline", cmd.getSkipReason());
+        assertNull("the run changed the model, so it is not declined: " + cmd.getSkipReason(), cmd.getSkipReason());
         assertFalse(cmd.changedNothing());
+        assertFalse("the profile was cleared from the actor", actor.getProfiles().contains(profileB));
+
+        cmd.undo();
+
+        assertTrue("undo puts the profile back on the actor", actor.getProfiles().contains(profileB));
+        assertFalse("and does not add it to a catalogue it was not in", model.getProfiles().contains(profileB));
+    }
+
+    /** As an immediate call: the stack gets no entry, so there is nothing for Undo to undo. */
+    @Test
+    public void shouldLeaveNoUndoEntry_whenAnImmediateDeleteFindsTheProfileGone() {
+        DeleteProfileCommand cmd = new DeleteProfileCommand(profileB, model);
+        model.getProfiles().remove(profileB);
+        CommandStack stack = new CommandStack();
+
+        MutationDispatcher.executeEntry(stack, new AgentAuthoredCompoundCommand(cmd, null, true));
+
+        assertEquals("no undo entry for a delete that deleted nothing", 0, stack.getCommands().length);
+        assertNotNull(cmd.getSkipReason());
+    }
+
+    /** In one compound, the second delete of the same profile is the one reported as skipped. */
+    @Test
+    public void shouldReportTheSecondDeleteSkipped_whenTheSameProfileIsDeletedTwice() {
+        DeleteProfileCommand first = new DeleteProfileCommand(profileB, model);
+        DeleteProfileCommand second = new DeleteProfileCommand(profileB, model);
+        CompoundCommand compound = new CompoundCommand("delete the same specialization twice");
+        compound.add(first);
+        compound.add(second);
+
+        compound.execute();
+
+        assertNull("the first delete removed it", first.getSkipReason());
+        assertNotNull("the second found it gone", second.getSkipReason());
+        assertEquals(java.util.List.of(second.getSkipReason()),
+                CommitSkippableCommand.collectSkipReasons(compound));
     }
 
     private IBusinessActor actorWith(IProfile profile) {

@@ -26,8 +26,8 @@ package net.vheerden.archi.mcp.model;
  *
  * @param maxHubConnectionCount the connection count of the most-connected
  *                              ("hub") element on the view
- * @param hubWidthPx            that hub element's current width in pixels
- * @param hubHeightPx           that hub element's current height in pixels
+ * @param hubWidthPx            that hub element's width in pixels, as an open batch leaves it
+ * @param hubHeightPx           that hub element's height in pixels, likewise
  */
 public record HubExtent(
         int maxHubConnectionCount,

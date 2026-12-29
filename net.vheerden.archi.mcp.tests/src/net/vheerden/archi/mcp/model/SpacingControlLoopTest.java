@@ -359,6 +359,27 @@ public class SpacingControlLoopTest {
         assertEquals(0, result.acceptedCommands().size());
     }
 
+    // ---- (10b) every step undone → a reason of its own, with the steps listed ----
+
+    /** With a spacing measured, a step that makes the view worse is undone and the loop goes on. */
+    @Test
+    public void iterate_everyStepUndone_saysThatNoStepWasKept() {
+        LayoutMetrics start = new LayoutMetrics(5, 0.50, 2, 1, 0, 5.0, 10, 40.0);
+        LayoutMetrics worse = new LayoutMetrics(4, 0.40, 8, 4, 0, 5.0, 20, 50.0);
+        SpacingControlLoop.Request request = new SpacingControlLoop.Request(
+                40, 100, 2, Integer.MAX_VALUE, start, "element");
+        ScriptedCallbacks cb = ScriptedCallbacks.alwaysAccepting(worse, worse);
+
+        SpacingControlLoop.Result result = SpacingControlLoop.iterate(request, cb);
+
+        assertEquals("no_step_kept_view_unchanged", result.terminationReason());
+        assertEquals("the steps it tried", 2, result.iterations().size());
+        assertTrue(result.iterations().stream().allMatch(SpacingIterationStep::backedOff));
+        assertEquals(0, result.acceptedCommands().size());
+        assertEquals(40, result.finalSpacingPx());
+        assertTrue("each step was undone", cb.commandsBuilt.stream().allMatch(c -> c.undoCallCount == 1));
+    }
+
     // ---- (11) per-iteration step cap clamps to cap value (composer variant) ----
 
     @Test

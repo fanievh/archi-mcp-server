@@ -1753,6 +1753,56 @@ public class TransportConfigTest {
     }
 
     @Test
+    public void shouldAnnounceTheNormalInstructionsOnBothTransports_whenSet() throws Exception {
+        transportConfig.setInstructions(TransportConfig.INSTRUCTIONS);
+        transportConfig.startServer(0, TEST_BIND_ADDRESS);
+
+        assertEquals(TransportConfig.INSTRUCTIONS,
+                fieldValue(transportConfig.getStreamableMcpServer().getAsyncServer(), "instructions"));
+        assertEquals(TransportConfig.INSTRUCTIONS,
+                fieldValue(transportConfig.getSseMcpServer().getAsyncServer(), "instructions"));
+        com.fasterxml.jackson.databind.JsonNode reply = initializeOverHttp(transportConfig.getPort());
+        assertEquals(reply.toString(), TransportConfig.INSTRUCTIONS,
+                reply.path("result").path("instructions").asText());
+    }
+
+    /** A client that loads tools on demand reads the instructions to learn what to search for. */
+    @Test
+    public void shouldNameTheMainTasks_andOnlyToolsTheServerOffers_inTheNormalInstructions() {
+        String text = TransportConfig.INSTRUCTIONS;
+        for (String word : new String[] {"ArchiMate", "Archi", "view", "diagram", "search", "create", "lay out",
+                "route", "check", "export"}) {
+            assertTrue("the instructions do not say '" + word + "'",
+                    text.toLowerCase(java.util.Locale.ROOT).contains(word.toLowerCase(java.util.Locale.ROOT)));
+        }
+        java.util.Set<String> offered = new java.util.HashSet<>();
+        net.vheerden.archi.mcp.registry.ToolTexts.registeredTools().forEach(tool -> offered.add(tool.name()));
+        java.util.regex.Matcher named = java.util.regex.Pattern.compile("`([a-z]+(?:-[a-z]+)*)`").matcher(text);
+        int count = 0;
+        while (named.find()) {
+            count++;
+            assertTrue("the instructions name an unknown tool: " + named.group(1), offered.contains(named.group(1)));
+        }
+        assertTrue("the instructions name " + count + " tools", count >= 10);
+    }
+
+    @Test
+    public void shouldFitTheInstructionsAClientShows_inEachMode() {
+        assertTrue("normal: " + TransportConfig.INSTRUCTIONS.length(),
+                TransportConfig.INSTRUCTIONS.length() <= 4_096);
+        assertTrue("read-only: " + TransportConfig.READ_ONLY_INSTRUCTIONS.length(),
+                TransportConfig.READ_ONLY_INSTRUCTIONS.length() <= 4_096);
+    }
+
+    /** The read-only text is pinned whole: a read-only server tells its clients exactly what it told them before. */
+    @Test
+    public void shouldKeepTheReadOnlyInstructionsWordForWord() {
+        assertEquals("This server is read-only. It offers only tools that read the model; it cannot change the model "
+                + "or write files on the server. Suggestions in tool descriptions and responses that name other tools "
+                + "may refer to tools this server does not offer.", TransportConfig.READ_ONLY_INSTRUCTIONS);
+    }
+
+    @Test
     public void shouldAnnounceNoInstructions_whenNoneAreSet() throws Exception {
         transportConfig.startServer(0, TEST_BIND_ADDRESS);
 

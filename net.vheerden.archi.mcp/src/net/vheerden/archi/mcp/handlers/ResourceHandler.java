@@ -58,7 +58,25 @@ public class ResourceHandler {
 	private static final String URI_PREFIX = "archimate://";
 	private static final String GUIDANCE_TOOL = "get-guidance";
 
-	private static final Map<String, ResourceDefinition> RESOURCE_DEFINITIONS = Map.ofEntries(
+	/**
+	 * Tools whose description was shortened: each has a topic {@code tools/<name>} holding its full description
+	 * and parameter texts, and its description names that topic.
+	 */
+	static final List<String> TOOL_TOPICS = List.of(
+			"add-connection-to-view", "add-group-to-view", "add-image-to-model", "add-image-to-view",
+			"add-note-to-view", "add-to-view", "add-view-reference-to-view", "adjust-view-spacing",
+			"apply-element-spacing-recommendations", "apply-group-spacing-recommendations",
+			"apply-positions", "apply-spacing-recommendations", "arrange-groups", "assess-layout",
+			"auto-connect-view", "auto-layout-and-route", "auto-route-connections", "begin-batch",
+			"bulk-mutate", "change-element-type", "change-relationship-type", "create-element",
+			"create-relationship", "create-specialization", "delete-specialization", "export-view",
+			"get-element", "get-or-create-element", "get-relationships", "get-view-contents", "get-views",
+			"layout-flat-view", "layout-within-group", "merge-elements", "optimize-group-order",
+			"remove-from-view", "resize-elements-to-fit", "search-and-create", "search-elements",
+			"search-relationships", "set-session-filter", "undo", "update-element", "update-model",
+			"update-relationship", "update-specialization", "update-view-connection", "update-view-object");
+
+	private static final Map<String, ResourceDefinition> RESOURCE_DEFINITIONS = withToolTopics(Map.ofEntries(
 			Map.entry("prompts/model-exploration-guide", new ResourceDefinition(
 					"Model Exploration Guide",
 					"Strategy guide for LLMs on how to efficiently search and traverse ArchiMate models",
@@ -114,7 +132,26 @@ public class ResourceHandler {
 			Map.entry("recipes/roadmap-migration", new ResourceDefinition(
 					"Recipe — Roadmap / Migration",
 					"Left-to-right plateau-timeline recipe for Implementation & Migration views: plateaus and gap elements on a time axis with work packages below.",
-					"recipes/roadmap-migration.md")));
+					"recipes/roadmap-migration.md"))));
+
+	/** The sentence a shortened tool description ends with, naming the topic that holds its full text. */
+	static String toolTopicPointer(String tool) {
+		return " Full reference: " + URI_PREFIX + "tools/" + tool + " (get-guidance reads it).";
+	}
+
+	/** {@code base} plus a topic per shortened tool and one for the parameter texts several tools share. */
+	private static Map<String, ResourceDefinition> withToolTopics(Map<String, ResourceDefinition> base) {
+		Map<String, ResourceDefinition> all = new LinkedHashMap<>(base);
+		all.put("tools/shared-parameters", new ResourceDefinition("Tool reference — shared parameters",
+				"The longer form of parameter texts several tools share: modelId, coordinates, styling and image sources.",
+				"tools/shared-parameters.md"));
+		for (String tool : TOOL_TOPICS) {
+			all.put("tools/" + tool, new ResourceDefinition("Tool reference — " + tool,
+					"The full description and parameter notes of " + tool + ", beyond what its tool description carries.",
+					"tools/" + tool + ".md"));
+		}
+		return Map.copyOf(all);
+	}
 
 	/** What each URI namespace holds, for the resource templates that advertise it. */
 	private static final Map<String, String> TEMPLATE_DESCRIPTIONS = Map.of(
@@ -124,7 +161,9 @@ public class ResourceHandler {
 			"reference", "ArchiMate language reference: layers and element types, relationship "
 					+ "validity, specialization vocabulary, and view/layout patterns.",
 			"recipes", "Viewpoint recipe library: fetch the index first, then the recipe for the "
-					+ "viewpoint family you are building.");
+					+ "viewpoint family you are building.",
+			"tools", "Full reference for a tool whose description names it: the description and parameter "
+					+ "texts in their longer form.");
 
 	/**
 	 * Loaded resource bodies by URI.

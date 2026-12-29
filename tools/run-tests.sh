@@ -6,9 +6,9 @@
 #   1. compiles BOTH projects FROM SOURCE with javac against the assembled Archi/Eclipse/lib
 #      classpath (proven cleaner than the Eclipse PDE build, which error-stubs EMF refs),
 #   2. auto-discovers the test class list by scanning the tests source tree (no hard-coded list —
-#      kills the stale 49-class AllPluginTestsRunner array, which went stale silently),
+#      a hand-kept list goes stale silently),
 #   3. runs the headless-safe classes via a JUnit4 runner that asserts testsRun > 0 per class
-#      (the silent-stale guard AllPluginTestsRunner lacked) and emits surefire JUnit XML,
+#      (AllPluginTestsRunner applies the same rule under Eclipse) and emits surefire JUnit XML,
 #   4. exits non-zero if any (non-quarantined) test fails or any class contributes zero tests.
 #
 # Generalizes the proven run-pins.sh classpath assembly. Designed so CI (.github/workflows/ci.yml) can call

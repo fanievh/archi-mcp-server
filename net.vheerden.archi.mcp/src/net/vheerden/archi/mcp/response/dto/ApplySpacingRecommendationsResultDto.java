@@ -229,6 +229,15 @@ public record ApplySpacingRecommendationsResultDto(
     }
 
     /**
+     * This response with the assessment after the change, the size changes and the warnings replaced
+     * by ones read from the model. Only for a run that kept a step, which has an {@code adjustResult}.
+     */
+    public ApplySpacingRecommendationsResultDto asRead(AssessLayoutResultDto view,
+            List<MovedViewObjectDto> resized, List<MovedViewObjectDto> moved, List<StructuredWarningDto> warnings) {
+        return new ApplySpacingRecommendationsResultDto(viewId, scope, dryRun, connectionCount, interGroupConnectionCount, isConnected, hasLargeHubs, currentElementSpacingPx, currentGroupSpacingPx, elementTargetSpacingPx, groupTargetSpacingPx, proposedElementDelta, proposedGroupDelta, interElementDelta, interGroupDelta, elementKneeClampApplied, groupKneeClampApplied, noChangeReason, elementTargetOverride, groupTargetOverride, before, view, adjustResult.asRead(view, List.of(), resized, List.of(), moved), elementTerminationReason, elementIterationCount, elementAppliedDeltas, groupTerminationReason, groupIterationCount, groupAppliedDeltas, elementDensityFloorDiagnosis, groupDensityFloorDiagnosis, warnings, skippedContainers);
+    }
+
+    /**
      * Backwards-compatible constructor for every call site that predates the rating-regression
      * disclosure — the pre-loop short-circuit, dry-run and no-change paths, which take no
      * comparison and therefore have nothing to disclose.

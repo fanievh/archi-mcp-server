@@ -38,6 +38,7 @@ import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.IDiagramModelReference;
 import com.archimatetool.model.IFolder;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.BulkMutationResult;
@@ -2100,23 +2101,8 @@ public class BatchQueuedViewConnectionUpdateTest {
 
     /** The accessor's own source, read for the wiring pin above. */
     private static String readAccessorSource() {
-        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
-        String relative =
-                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/ArchiModelAccessorImpl.java";
-        for (int i = 0; i < 6 && dir != null; i++) {
-            java.nio.file.Path candidate = dir.resolve(relative);
-            if (java.nio.file.Files.exists(candidate)) {
-                try {
-                    return java.nio.file.Files.readString(candidate,
-                            java.nio.charset.StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new AssertionError("Could not read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + java.nio.file.Path.of("").toAbsolutePath());
+        return RepoFiles.read(
+                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/ArchiModelAccessorImpl.java");
     }
 
     /** The child view object with that id, found through live containment after commit. */

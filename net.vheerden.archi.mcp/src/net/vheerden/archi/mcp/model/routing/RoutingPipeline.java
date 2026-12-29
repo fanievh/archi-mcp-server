@@ -512,11 +512,23 @@ public class RoutingPipeline {
      *                     where it is drawn and keeps a held offset unless another placement scores
      *                     lower (a stale one scores worse than Centre, so it is reset), and by
      *                     the best-of-K scorer, which judges a candidate with the anchor it will ship
+     * @param overhangs    elements nested in the source or target that reach past the edge of it. They are
+     *                     no obstacles; {@link OverhangClearancePass} keeps the finished line off their edges
      */
     public record ConnectionEndpoints(String connectionId, RoutingRect source,
                                        RoutingRect target, List<RoutingRect> obstacles,
                                        String labelText, int textPosition,
-                                       List<RoutingRect> groupBoundaries, int relativePosition) {
+                                       List<RoutingRect> groupBoundaries, int relativePosition,
+                                       List<RoutingRect> overhangs) {
+
+        /** Without children that reach past an endpoint. */
+        public ConnectionEndpoints(String connectionId, RoutingRect source,
+                                   RoutingRect target, List<RoutingRect> obstacles,
+                                   String labelText, int textPosition,
+                                   List<RoutingRect> groupBoundaries, int relativePosition) {
+            this(connectionId, source, target, obstacles, labelText, textPosition, groupBoundaries,
+                    relativePosition, List.of());
+        }
 
         /** Backwards-compatible constructor without a held anchor (Centre). */
         public ConnectionEndpoints(String connectionId, RoutingRect source,
@@ -1551,6 +1563,14 @@ public class RoutingPipeline {
                     egressResult.huggingConnectionIds().size());
         }
 
+        // 4.7t. Straight line instead of a hug, where the way between the two boxes is free. After
+        // 4.7s, so only a hug the lift above could not clear is left to replace, and before 4.8, so
+        // labels are placed on the line that is written.
+        int straightened = FreeStraightLinePass.run(connections, nudgedPaths, allObstacles);
+        if (straightened > 0) {
+            logger.info("Free straight line: replaced {} route(s) that hugged their own box", straightened);
+        }
+
         // 4.8. Label position optimization pass
         // After all path cleanup, evaluate alternative label positions to minimize overlaps.
         // Use caller-provided exclude sets if available (includes ancestors/descendants),
@@ -1729,16 +1749,8 @@ public class RoutingPipeline {
         // A pre-gate skip is reported with the connections still hugging in the routes this pass
         // ships clear, not in the paths the pass saw: 5.0b runs after the pass and can move a terminal
         // along its face, turning a clean exit into a hug. The gap stays the one the gate compared.
-        // A violated route is not counted: this pipeline does not know whether the caller forces it.
-        EgressOutcome egress = egressResult.outcome();
-        if (egress.preGated()) {
-            List<List<AbsoluteBendpointDto>> written = new ArrayList<>();
-            for (ConnectionEndpoints conn : connections) {
-                written.add(routed.get(conn.connectionId()));
-            }
-            egress = new EgressOutcome(0, egress.preGateGapP10(),
-                    TerminalEgressClearancePass.huggingConnectionIds(connections, written));
-        }
+        // Only clear routes are judged here: a caller that forces violated routes in re-judges.
+        EgressOutcome egress = egressResult.outcome().judgedOn(connections, routed);
         return new RoutingResult(routed, failed, recommendations, violatedRoutes,
                 optimalPositions.size(), optimalPositions, straightLineCrossings, egressResult.rolled(),
                 labelResult.unresolvableLabels(), egress, labelResult.offsets());
@@ -3178,9 +3190,9 @@ public class RoutingPipeline {
      *
      * <p>For terminal BPs (first/last), repositions to the appropriate edge face midpoint
      * (on the face line). For intermediate BPs, removes them, then closes every slanted gap a
-     * removal opened with a corner clear of both endpoints and the obstacles; when some gap has
-     * no such corner the removal is undone, so the path stays orthogonal either way (see
-     * {@link #closeGapsLeftByRemoval}). At stage 4.7r no orthogonality net runs after this for a
+     * removal opened with a corner clear of both endpoints and the obstacles; a removal whose gap
+     * has no such corner is undone and the others are kept, so the path stays orthogonal either way
+     * (see {@link #removeInteriorRuns}). At stage 4.7r no orthogonality net runs after this for a
      * routed connection, so the gap must be closed here.</p>
      *
      * @return number of BPs fixed or removed (an undone removal is not counted)
@@ -3248,93 +3260,104 @@ public class RoutingPipeline {
         // Remove intermediate BPs inside source or target element. A container end is not one of
         // them: the route runs inside it to reach the element nested in it (see ownEndsToAvoid).
         if (path.size() > 2) {
-            List<RoutingRect> ownEnds = ownEndsToAvoid(source, target);
-            List<AbsoluteBendpointDto> beforeRemoval = new ArrayList<>(path);
-            List<AbsoluteBendpointDto> removedPoints = new ArrayList<>();
-            for (int i = path.size() - 2; i >= 1; i--) {
-                AbsoluteBendpointDto bp = path.get(i);
-                if (ownEnds.stream().anyMatch(end -> isInsideOrOnBoundary(bp, end))) {
-                    path.remove(i);
-                    removedPoints.add(bp);
-                }
-            }
-            if (!removedPoints.isEmpty()) {
-                if (closeGapsLeftByRemoval(path, beforeRemoval, conn)) {
-                    fixes += removedPoints.size();
-                    logger.debug("Removed intermediate BP(s) {} inside an endpoint element for "
-                            + "connection {}", removedPoints, conn.connectionId());
-                } else {
-                    path.clear();
-                    path.addAll(beforeRemoval);
-                    logger.debug("Kept the interior BP(s) {} of connection {}: no corner closes "
-                            + "the gap their removal leaves without entering an endpoint or an "
-                            + "obstacle", removedPoints, conn.connectionId());
-                }
-            }
+            fixes += removeInteriorRuns(path, ownEndsToAvoid(source, target), conn);
         }
 
         return fixes;
     }
 
     /**
-     * Restores orthogonality after interior bendpoints were removed. A removed point is usually a
-     * corner, so its neighbours can now differ in both x and y; this inserts a replacement corner
-     * for every such pair that the removal created (a slanted pair already adjacent before the
-     * removal is left as it was). The horizontal-first corner is tried, then the vertical-first
-     * one; a corner is taken only when it is outside both endpoint elements and neither of its two
-     * segments touches an endpoint element or one of the connection's obstacles — the corner that
-     * was removed failed exactly that test, so the blind horizontal-first choice could reinstate it.
+     * Removes the interior bendpoints lying in {@code ownEnds}, one run of consecutive points at a
+     * time, and closes the gap each run leaves. A removed point is usually a corner, so the points
+     * either side of the run can now differ in both x and y; a replacement corner is inserted between
+     * them. The horizontal-first corner is tried, then the vertical-first one; a corner is taken only
+     * when neither of its two segments touches an endpoint element or one of the connection's
+     * obstacles — the corner that was removed failed exactly that test, so the blind horizontal-first
+     * choice could reinstate it.
+     *
+     * <p>A run whose gap has no such corner stays where it was, so the path stays orthogonal. That
+     * decides only that run: the points either side of a run are never removed themselves, so one
+     * gap's corner does not depend on another's.</p>
      *
      * <p>A corner can leave a neighbour in line with it — a straight run, or a short spike where
      * the old route overshot the corner's axis and came back. Such a neighbour is dropped (never
      * the first or last point): the segment that replaces it lies on the two it joins, so it is
      * as clear as they were. Not every caller runs a collinear clean-up after this.</p>
      *
-     * @return false when some gap has no such corner; the caller then undoes the removal
+     * @return the number of interior points really removed; points put back are not counted
      */
-    private static boolean closeGapsLeftByRemoval(List<AbsoluteBendpointDto> path,
-            List<AbsoluteBendpointDto> beforeRemoval, ConnectionEndpoints conn) {
-        Set<List<AbsoluteBendpointDto>> adjacentBefore = new HashSet<>();
-        for (int i = 0; i + 1 < beforeRemoval.size(); i++) {
-            adjacentBefore.add(List.of(beforeRemoval.get(i), beforeRemoval.get(i + 1)));
-        }
+    private static int removeInteriorRuns(List<AbsoluteBendpointDto> path, List<RoutingRect> ownEnds,
+            ConnectionEndpoints conn) {
         List<RoutingRect> blocked = withOwnEnds(conn.obstacles(), conn.source(), conn.target());
+        List<AbsoluteBendpointDto> result = new ArrayList<>(path.size());
         Set<AbsoluteBendpointDto> inserted = new HashSet<>();
-        for (int i = 0; i + 1 < path.size(); i++) {
-            AbsoluteBendpointDto a = path.get(i);
-            AbsoluteBendpointDto b = path.get(i + 1);
-            if (a.x() == b.x() || a.y() == b.y() || adjacentBefore.contains(List.of(a, b))) {
+        int removed = 0;
+        int i = 0;
+        while (i < path.size()) {
+            int runEnd = i;
+            while (i > 0 && runEnd < path.size() - 1 && isInsideAny(path.get(runEnd), ownEnds)) {
+                runEnd++;
+            }
+            if (runEnd == i) {
+                result.add(path.get(i++));
                 continue;
             }
-            AbsoluteBendpointDto corner = null;
-            for (AbsoluteBendpointDto c : List.of(new AbsoluteBendpointDto(b.x(), a.y()),
-                    new AbsoluteBendpointDto(a.x(), b.y()))) {
-                if (!segmentIntersectsAnyObstacle(a.x(), a.y(), c.x(), c.y(), blocked)
-                        && !segmentIntersectsAnyObstacle(c.x(), c.y(), b.x(), b.y(), blocked)) {
-                    corner = c;
-                    break;
+            AbsoluteBendpointDto a = path.get(i - 1);
+            AbsoluteBendpointDto b = path.get(runEnd);
+            List<AbsoluteBendpointDto> run = path.subList(i, runEnd);
+            boolean slanted = a.x() != b.x() && a.y() != b.y();
+            AbsoluteBendpointDto corner = slanted ? clearCorner(a, b, blocked) : null;
+            if (slanted && corner == null) {
+                result.addAll(run);
+                logger.debug("Kept the interior BP(s) {} of connection {}: no corner closes the gap "
+                        + "their removal leaves without entering an endpoint or an obstacle",
+                        run, conn.connectionId());
+            } else {
+                if (corner != null) {
+                    result.add(corner);
+                    inserted.add(corner);
                 }
+                removed += run.size();
+                logger.debug("Removed intermediate BP(s) {} inside an endpoint element for "
+                        + "connection {}", run, conn.connectionId());
             }
-            if (corner == null) {
-                return false;
-            }
-            path.add(i + 1, corner);
-            inserted.add(corner);
-            i++;
+            i = runEnd;
+        }
+        if (removed == 0) {
+            return 0;
         }
         int k = 1;
-        while (k < path.size() - 1) {
-            AbsoluteBendpointDto p = path.get(k - 1);
-            AbsoluteBendpointDto m = path.get(k);
-            AbsoluteBendpointDto q = path.get(k + 1);
+        while (k < result.size() - 1) {
+            AbsoluteBendpointDto p = result.get(k - 1);
+            AbsoluteBendpointDto m = result.get(k);
+            AbsoluteBendpointDto q = result.get(k + 1);
             boolean inLine = (p.x() == m.x() && m.x() == q.x()) || (p.y() == m.y() && m.y() == q.y());
             if (inLine && (inserted.contains(p) || inserted.contains(q))) {
-                path.remove(k);
+                result.remove(k);
             } else {
                 k++;
             }
         }
-        return true;
+        path.clear();
+        path.addAll(result);
+        return removed;
+    }
+
+    private static boolean isInsideAny(AbsoluteBendpointDto point, List<RoutingRect> rects) {
+        return rects.stream().anyMatch(rect -> isInsideOrOnBoundary(point, rect));
+    }
+
+    /** The corner joining {@code a} to {@code b} whose two segments touch nothing in {@code blocked}, or null. */
+    private static AbsoluteBendpointDto clearCorner(AbsoluteBendpointDto a, AbsoluteBendpointDto b,
+            List<RoutingRect> blocked) {
+        for (AbsoluteBendpointDto c : List.of(new AbsoluteBendpointDto(b.x(), a.y()),
+                new AbsoluteBendpointDto(a.x(), b.y()))) {
+            if (!segmentIntersectsAnyObstacle(a.x(), a.y(), c.x(), c.y(), blocked)
+                    && !segmentIntersectsAnyObstacle(c.x(), c.y(), b.x(), b.y(), blocked)) {
+                return c;
+            }
+        }
+        return null;
     }
 
     /**
@@ -4630,7 +4653,10 @@ public class RoutingPipeline {
      * @param sourceCenters list of [x, y] source element centers
      * @param targetCenters list of [x, y] target element centers
      * Builds the routing order for connections: descending Manhattan distance,
-     * tie-break by connection ID (alphabetical). Returns indices into the original list.
+     * a tie from the lowest, rightmost source upwards, and the same position in the order given (the sort is stable).
+     * Never by ID: Archi's IDs are random, so equal views would route differently. Over the captured views and three
+     * real models, routing a tie from the bottom up gave fewer crossings than from the top down.
+     * Returns indices into the original list.
      * Package-visible for testing.
      *
      * @param connections the connections to order
@@ -4646,10 +4672,15 @@ public class RoutingPipeline {
                     + Math.abs(ca.source().centerY() - ca.target().centerY());
             int distB = Math.abs(cb.source().centerX() - cb.target().centerX())
                     + Math.abs(cb.source().centerY() - cb.target().centerY());
-            int cmp = Integer.compare(distB, distA); // descending
-            return cmp != 0 ? cmp : ca.connectionId().compareTo(cb.connectionId());
+            return distA != distB ? Integer.compare(distB, distA) // descending
+                    : java.util.Arrays.compare(positionKey(cb), positionKey(ca));
         });
         return indices;
+    }
+
+    /** Source centre, then target centre, each top to bottom and then left to right. */
+    private static int[] positionKey(ConnectionEndpoints c) {
+        return new int[] {c.source().centerY(), c.source().centerX(), c.target().centerY(), c.target().centerX()};
     }
 
     /**

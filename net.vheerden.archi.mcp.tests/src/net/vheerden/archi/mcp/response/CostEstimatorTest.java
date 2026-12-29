@@ -2,6 +2,8 @@ package net.vheerden.archi.mcp.response;
 
 import static org.junit.Assert.*;
 
+import java.util.List;
+
 import org.junit.Test;
 
 import net.vheerden.archi.mcp.response.CostEstimator.ItemType;
@@ -12,29 +14,28 @@ import net.vheerden.archi.mcp.response.FieldSelector.FieldPreset;
  */
 public class CostEstimatorTest {
 
-	// ---- estimateTokens: Element types ----
-
-	@Test
-	public void shouldEstimateTokens_forElementMinimal() {
-		int tokens = CostEstimator.estimateTokens(10, FieldPreset.MINIMAL, ItemType.ELEMENT);
-		// 10 * 80 + 280 = 1080 chars / 4 = 270 tokens (rounded up).
-		// Moved from 200: the per-element minimal width was measured for the first time (81 chars
-		// for a 35-char id plus a 26-char name) and the old 60 was 26% low.
-		assertEquals(270, tokens);
+	/** Element rows as a caller would have measured them: 80 chars each at minimal, 250 above. */
+	private static int elementChars(int count, FieldPreset preset) {
+		return count * (preset == FieldPreset.MINIMAL ? 80 : 250);
 	}
 
-	@Test
-	public void shouldEstimateTokens_forElementStandard() {
-		int tokens = CostEstimator.estimateTokens(10, FieldPreset.STANDARD, ItemType.ELEMENT);
-		// 10 * 250 + 280 = 2780 chars / 4 = 695 tokens (rounded up)
-		assertEquals(695, tokens);
+	private static int elementTokens(int count, FieldPreset preset) {
+		return CostEstimator.estimateTokensForElements(elementChars(count, preset));
 	}
 
+	/** Both ends of {@code relationships} expanded rows, at the widths above. */
+	private static int depthTokens(int relationships, int depth, FieldPreset preset) {
+		return CostEstimator.estimateTokensForDepth(relationships, depth, preset,
+				elementChars(2 * relationships, preset));
+	}
+
+	// ---- estimateTokensForElements ----
+
 	@Test
-	public void shouldEstimateTokens_forElementFull() {
-		int tokens = CostEstimator.estimateTokens(10, FieldPreset.FULL, ItemType.ELEMENT);
-		// 10 * 250 + 280 = 2780 chars / 4 = 695 tokens (rounded up)
-		assertEquals(695, tokens);
+	public void shouldPriceElementsOnTheirMeasuredCharacters() {
+		// (2500 + 280) / 4 = 695 and (4000 + 280) / 4 = 1070: what the rows hold, not how many there are.
+		assertEquals(695, CostEstimator.estimateTokensForElements(2500));
+		assertEquals(1070, CostEstimator.estimateTokensForElements(4000));
 	}
 
 	// ---- estimateTokens: View type ----
@@ -113,24 +114,66 @@ public class CostEstimatorTest {
 	// ---- estimateTokens: Edge cases ----
 
 	@Test
-	public void shouldEstimateTokens_whenZeroItems() {
-		int tokens = CostEstimator.estimateTokens(0, FieldPreset.STANDARD, ItemType.ELEMENT);
-		// 0 items → envelope overhead only: 280 / 4 = 70 tokens (rounded up)
-		assertEquals(70, tokens);
+	public void shouldChargeTheEnvelopeAlone_whenThereIsNothingToPrice() {
+		// 280 / 4 = 70 tokens
+		for (int none : new int[] { 0, -5 }) {
+			assertEquals(70, CostEstimator.estimateTokens(none, FieldPreset.STANDARD, ItemType.VIEW));
+			assertEquals(70, CostEstimator.estimateTokensForElements(none));
+			assertEquals(70, CostEstimator.estimateTokensForTraversal(none, none));
+			assertEquals(70, CostEstimator.estimateTokensForDepth(none, 3, FieldPreset.STANDARD, 5000));
+		}
 	}
 
 	@Test
-	public void shouldEstimateTokens_whenNegativeItems() {
-		int tokens = CostEstimator.estimateTokens(-5, FieldPreset.STANDARD, ItemType.ELEMENT);
-		// Treated same as 0: the envelope alone, 280 / 4 = 70 tokens (rounded up)
-		assertEquals(70, tokens);
+	public void shouldClampEachTraversalCountOnItsOwn() {
+		// A negative term must not eat into the other one.
+		assertEquals(CostEstimator.estimateTokensForTraversal(1050, 0),
+				CostEstimator.estimateTokensForTraversal(1050, -10));
+		assertEquals(CostEstimator.estimateTokensForTraversal(0, 10),
+				CostEstimator.estimateTokensForTraversal(-1050, 10));
 	}
 
 	@Test
-	public void shouldEstimateTokens_forLargeCount() {
-		int tokens = CostEstimator.estimateTokens(1000, FieldPreset.STANDARD, ItemType.ELEMENT);
-		// 1000 * 250 + 280 = 250280 chars / 4 = 62570 tokens (rounded up)
-		assertEquals(62570, tokens);
+	public void shouldNotOverflow_whenADepthThreeReplyRepeatsManyRelationships() {
+		// 10,000 rows, each repeating all 10,000 relationships of the queried element.
+		assertTrue(CostEstimator.estimateTokensForDepth(10_000, 3, FieldPreset.STANDARD, 0) > 4_000_000_00);
+		assertEquals(Integer.MAX_VALUE,
+				CostEstimator.estimateTokensForDepth(1_000_000, 3, FieldPreset.STANDARD, 0));
+	}
+
+	// ---- assumptions ----
+
+	@Test
+	public void shouldStateNothing_whenTheEstimateTakesNothingForGranted() {
+		assertEquals(List.of(), CostEstimator.assumptions(ResponseFormat.JSON, 50, 50, 0));
+		assertEquals(List.of(), CostEstimator.assumptions(ResponseFormat.JSON, 5000, null, 2));
+	}
+
+	@Test
+	public void shouldSayThatJsonIsPriced_whenAnotherFormatIsAskedFor() {
+		for (ResponseFormat format : new ResponseFormat[] { ResponseFormat.GRAPH, ResponseFormat.SUMMARY }) {
+			List<String> stated = CostEstimator.assumptions(format, 1, 50, 0);
+			assertEquals(1, stated.size());
+			assertTrue(stated.get(0), stated.get(0).contains("prices format=json")
+					&& stated.get(0).contains("format=" + format.value()));
+		}
+	}
+
+	@Test
+	public void shouldStateThePageAndTheCursor_onlyWhenAReplyWouldBePaged() {
+		List<String> stated = CostEstimator.assumptions(ResponseFormat.JSON, 51, 50, 0);
+		assertEquals(1, stated.size());
+		assertTrue(stated.get(0), stated.get(0).contains("all 51") && stated.get(0).contains("at most 50")
+				&& stated.get(0).contains("cursor"));
+		assertEquals("a summary is not paged", 1,
+				CostEstimator.assumptions(ResponseFormat.SUMMARY, 51, 50, 0).size());
+	}
+
+	@Test
+	public void shouldStateTheConnectivity_atDepthThree() {
+		List<String> stated = CostEstimator.assumptions(ResponseFormat.JSON, 5, null, 3);
+		assertEquals(1, stated.size());
+		assertTrue(stated.get(0), stated.get(0).contains("typical 2.4"));
 	}
 
 	// ---- estimateTokensForViewContents: View contents ----
@@ -143,8 +186,8 @@ public class CostEstimatorTest {
 	 * {@code CostEstimatorPayloadWidthContractTest}.
 	 */
 	private static int conceptsOnly(int elementCount, int relationshipCount, FieldPreset preset) {
-		return CostEstimator.estimateTokensForViewContents(
-				new CostEstimator.ViewContentsCounts(elementCount, relationshipCount, 0, 0, 0, 0, 0, 0, 0),
+		return CostEstimator.estimateTokensForViewContents(elementChars(elementCount, preset),
+				new CostEstimator.ViewContentsCounts(relationshipCount, 0, 0, 0, 0, 0, 0, 0),
 				preset);
 	}
 
@@ -162,7 +205,7 @@ public class CostEstimatorTest {
 		// One row in each visual array, on top of the concept halves above.
 		// 5880 + 205 + 640 + 435 + 430 + 345 + 250 + 410 = 8595 chars / 4 = 2149 tokens (rounded up).
 		int tokens = CostEstimator.estimateTokensForViewContents(
-				new CostEstimator.ViewContentsCounts(15, 10, 1, 1, 1, 1, 1, 1, 1), FieldPreset.STANDARD);
+				elementChars(15, FieldPreset.STANDARD), new CostEstimator.ViewContentsCounts(10, 1, 1, 1, 1, 1, 1, 1), FieldPreset.STANDARD);
 		assertEquals(2149, tokens);
 	}
 
@@ -192,9 +235,9 @@ public class CostEstimatorTest {
 		assertEquals("the derived figure this pin is anchored on", 5080, expected);
 		for (FieldPreset preset : FieldPreset.values()) {
 			int withVisuals = CostEstimator.estimateTokensForViewContents(
-					new CostEstimator.ViewContentsCounts(15, 10, 20, 20, 3, 2, 1, 2, 1), preset);
+					elementChars(15, preset), new CostEstimator.ViewContentsCounts(10, 20, 20, 3, 2, 1, 2, 1), preset);
 			int withoutVisuals = CostEstimator.estimateTokensForViewContents(
-					new CostEstimator.ViewContentsCounts(15, 10, 0, 0, 0, 0, 0, 0, 0), preset);
+					elementChars(15, preset), new CostEstimator.ViewContentsCounts(10, 0, 0, 0, 0, 0, 0, 0), preset);
 			int delta = withVisuals - withoutVisuals;
 			assertTrue("the visual arrays carry no preset-dependent field, so their contribution "
 					+ "must be the measured widths at " + preset + " -- expected " + expected
@@ -210,9 +253,11 @@ public class CostEstimatorTest {
 		// saving a caller is offered is a small fraction of the payload -- which is the lie the
 		// old two-term estimate told, only in the opposite direction and much larger.
 		CostEstimator.ViewContentsCounts counts =
-				new CostEstimator.ViewContentsCounts(30, 25, 30, 25, 4, 1, 0, 0, 0);
-		int atStandard = CostEstimator.estimateTokensForViewContents(counts, FieldPreset.STANDARD);
-		int atMinimal = CostEstimator.estimateTokensForViewContents(counts, FieldPreset.MINIMAL);
+				new CostEstimator.ViewContentsCounts(25, 30, 25, 4, 1, 0, 0, 0);
+		int atStandard = CostEstimator.estimateTokensForViewContents(
+				elementChars(30, FieldPreset.STANDARD), counts, FieldPreset.STANDARD);
+		int atMinimal = CostEstimator.estimateTokensForViewContents(
+				elementChars(30, FieldPreset.MINIMAL), counts, FieldPreset.MINIMAL);
 		assertTrue("narrowing the preset must still reduce the estimate", atMinimal < atStandard);
 		double saving = 1.0 - (atMinimal / (double) atStandard);
 		assertTrue("the saving on a view carrying visual rows must be well under half, because "
@@ -242,45 +287,23 @@ public class CostEstimatorTest {
 		assertTrue("the relationship half must follow the preset", relMinimal < relFull);
 		for (FieldPreset p : FieldPreset.values()) {
 			assertEquals("the element half must equal the element estimate at " + p,
-					CostEstimator.estimateTokens(15, p, ItemType.ELEMENT),
+					elementTokens(15, p),
 					conceptsOnly(15, 0, p));
 		}
 	}
 
 	@Test
 	public void shouldPriceTraverseDifferentlyFromViewContents_inBothDirections() {
-		// The reason the two callers cannot share one estimate, and it cuts BOTH ways -- which is
-		// why "the traverse estimate is lower now" would be the wrong pin. A traversal returns
-		// element summaries nested inside hand-built hop relationships; get-view-contents returns
-		// full DTO rows through field selection.
-		//
-		// Above the minimal preset the element half dominates and the shared estimate charged a
-		// 250-char element row for a 105-char summary, so traverse costs LESS once split. At
-		// minimal the relationship half dominates instead: the shared estimate charged 55 chars
-		// for a hop relationship that is 184 whatever the preset, so traverse costs MORE. A caller
-		// at fields=minimal was being told a traversal was cheap when it was not.
-		assertTrue("traverse must cost more at minimal, where the shared estimate under-charged "
-				+ "the hop relationships",
-				CostEstimator.estimateTokensForTraversal(15, 10, FieldPreset.MINIMAL)
+		// The reason the two callers cannot share one estimate. A traversal returns element summaries
+		// nested inside hand-built hop relationships; get-view-contents returns full DTO rows through
+		// field selection. At minimal the traversal costs more, because its hop relationship is one
+		// width whatever the preset; above it costs less, because a summary is narrower than a row.
+		assertTrue("traverse must cost more at minimal, for its hop relationships",
+				CostEstimator.estimateTokensForTraversal(15 * 80, 10)
 						> conceptsOnly(15, 10, FieldPreset.MINIMAL));
-		for (FieldPreset p : new FieldPreset[] { FieldPreset.STANDARD, FieldPreset.FULL }) {
-			assertTrue("traverse must cost less at " + p + ", where the shared estimate charged a "
-					+ "full element row for a summary",
-					CostEstimator.estimateTokensForTraversal(15, 10, p)
-							< conceptsOnly(15, 10, p));
-		}
-	}
-
-	@Test
-	public void shouldNotMoveTheTraverseRelationshipHalf_withThePreset() {
-		// The hop relationship is hand-built by the traversal engine and never consults the
-		// preset. Before the split this half was charged three different widths -- 55 at minimal
-		// and 365 at full -- for a row that is neither.
-		int standard = CostEstimator.estimateTokensForTraversal(0, 10, FieldPreset.STANDARD);
-		for (FieldPreset p : FieldPreset.values()) {
-			assertEquals("the traverse relationship half must not move at " + p, standard,
-					CostEstimator.estimateTokensForTraversal(0, 10, p));
-		}
+		assertTrue("traverse must cost less above it, for its summaries",
+				CostEstimator.estimateTokensForTraversal(15 * 105, 10)
+						< conceptsOnly(15, 10, FieldPreset.STANDARD));
 	}
 
 	@Test
@@ -294,7 +317,7 @@ public class CostEstimatorTest {
 
 	@Test
 	public void shouldEstimateTokensForDepth_depth0() {
-		int tokens = CostEstimator.estimateTokensForDepth(10, 0, FieldPreset.STANDARD);
+		int tokens = depthTokens(10, 0, FieldPreset.STANDARD);
 		// 10 * 185 + 280 = 2130 / 4 = 533 (rounded up).
 		// Moved from 300: depth 0 no longer carries a constant of its own. It returns the same
 		// flat relationship rows search-relationships does, so it delegates to the relationship
@@ -307,7 +330,7 @@ public class CostEstimatorTest {
 		for (FieldPreset p : FieldPreset.values()) {
 			assertEquals("depth 0 must delegate to the relationship estimate at " + p,
 					CostEstimator.estimateTokens(10, p, ItemType.RELATIONSHIP),
-					CostEstimator.estimateTokensForDepth(10, 0, p));
+					depthTokens(10, 0, p));
 		}
 	}
 
@@ -318,8 +341,8 @@ public class CostEstimatorTest {
 		// filtered by the element preset, whose standard and full field sets are the same set.
 		for (int depth = 1; depth <= 3; depth++) {
 			assertEquals("depth " + depth + " must be identical at standard and full",
-					CostEstimator.estimateTokensForDepth(10, depth, FieldPreset.STANDARD),
-					CostEstimator.estimateTokensForDepth(10, depth, FieldPreset.FULL));
+					depthTokens(10, depth, FieldPreset.STANDARD),
+					depthTokens(10, depth, FieldPreset.FULL));
 		}
 	}
 
@@ -332,14 +355,14 @@ public class CostEstimatorTest {
 		// composition had collapsed back onto one column.
 		for (int depth = 1; depth <= 3; depth++) {
 			assertTrue("depth " + depth + " must cost strictly less at the minimal preset",
-					CostEstimator.estimateTokensForDepth(10, depth, FieldPreset.MINIMAL)
-							< CostEstimator.estimateTokensForDepth(10, depth, FieldPreset.STANDARD));
+					depthTokens(10, depth, FieldPreset.MINIMAL)
+							< depthTokens(10, depth, FieldPreset.STANDARD));
 		}
 	}
 
 	@Test
 	public void shouldEstimateTokensForDepth_depth1() {
-		int tokens = CostEstimator.estimateTokensForDepth(10, 1, FieldPreset.STANDARD);
+		int tokens = depthTokens(10, 1, FieldPreset.STANDARD);
 		// 10 * (105 + 2 * 105) + 280 = 3430 / 4 = 858 (rounded up).
 		// Moved from 617 with the depth width: an expanded row is a 105-char relationship header
 		// plus two embedded element summaries, and at depth 1 a summary is id, name and type.
@@ -348,23 +371,24 @@ public class CostEstimatorTest {
 
 	@Test
 	public void shouldEstimateTokensForDepth_depth2() {
-		int tokens = CostEstimator.estimateTokensForDepth(10, 2, FieldPreset.STANDARD);
+		int tokens = depthTokens(10, 2, FieldPreset.STANDARD);
 		// 10 * (105 + 2 * 250) + 280 = 6330 / 4 = 1583 (rounded up).
-		// Depth 2 embeds the full element row rather than a summary, so it reads the element width.
+		// Depth 2 embeds the full element row rather than a summary, so it reads the measured rows.
 		assertEquals(1583, tokens);
 	}
 
 	@Test
 	public void shouldEstimateTokensForDepth_depth3() {
-		int tokens = CostEstimator.estimateTokensForDepth(10, 3, FieldPreset.STANDARD);
-		// 10 * (105 + 2 * (250 + 460)) + 280 = 15530 / 4 = 3883 (rounded up).
-		// Depth 3 adds each embedded element's own relationships on top of its row.
-		assertEquals(3883, tokens);
+		int tokens = depthTokens(10, 3, FieldPreset.STANDARD);
+		// 10 * (105 + 2 * 250 + 460 + 19 + 10 * 185) + 280 = 29620 / 4 = 7405.
+		// Depth 3 adds each embedded element's own relationships on top of its row: a typical number
+		// for the other end, and all ten for the queried element, repeated in each of the ten rows.
+		assertEquals(7405, tokens);
 	}
 
 	@Test
 	public void shouldEstimateTokensForDepth_zeroRelationships() {
-		int tokens = CostEstimator.estimateTokensForDepth(0, 1, FieldPreset.STANDARD);
+		int tokens = depthTokens(0, 1, FieldPreset.STANDARD);
 		// Envelope only: 280 / 4 = 70 (rounded up)
 		assertEquals(70, tokens);
 	}
@@ -412,7 +436,7 @@ public class CostEstimatorTest {
 	@Test
 	public void shouldBuildRecommendation_forLargeResult() {
 		String rec = CostEstimator.buildRecommendation(247, 15438, FieldPreset.STANDARD,
-				CostEstimator.estimateTokens(247, FieldPreset.MINIMAL, ItemType.ELEMENT));
+				elementTokens(247, FieldPreset.MINIMAL));
 		assertTrue(rec.contains("Large result set"));
 		assertTrue(rec.contains("247 items"));
 		assertTrue(rec.contains("fields=minimal"));
@@ -427,7 +451,7 @@ public class CostEstimatorTest {
 
 	@Test
 	public void shouldBuildRecommendation_withItemTypeOverload_forViews() {
-		// Large result with VIEW type — savings should use VIEW_MINIMAL_CHARS not ELEMENT_MINIMAL_CHARS
+		// Large result with VIEW type — savings should use the view minimal width
 		String recView = CostEstimator.buildRecommendation(100, 10000, FieldPreset.STANDARD,
 				CostEstimator.estimateTokens(100, FieldPreset.MINIMAL, ItemType.VIEW));
 		assertTrue(recView.contains("Large result set"));
@@ -435,7 +459,7 @@ public class CostEstimatorTest {
 
 		// Compare: same count with ELEMENT type should give different savings %
 		String recElement = CostEstimator.buildRecommendation(100, 10000, FieldPreset.STANDARD,
-				CostEstimator.estimateTokens(100, FieldPreset.MINIMAL, ItemType.ELEMENT));
+				elementTokens(100, FieldPreset.MINIMAL));
 		// Both should mention reduction but percentages may differ due to different minimal char costs
 		assertTrue(recElement.contains("reduction"));
 	}
@@ -465,7 +489,7 @@ public class CostEstimatorTest {
 		// caused before the type was plumbed through from the call sites.
 		int tokens = 20000;
 		String asElement = CostEstimator.buildRecommendation(320, tokens, FieldPreset.STANDARD,
-				CostEstimator.estimateTokens(320, FieldPreset.MINIMAL, ItemType.ELEMENT));
+				elementTokens(320, FieldPreset.MINIMAL));
 		String asRelationship = CostEstimator.buildRecommendation(320, tokens, FieldPreset.STANDARD,
 				CostEstimator.estimateTokens(320, FieldPreset.MINIMAL, ItemType.RELATIONSHIP));
 		assertNotEquals("savings must follow the projection the caller supplied", asElement, asRelationship);
@@ -493,11 +517,11 @@ public class CostEstimatorTest {
 		int count = 500;
 		for (FieldPreset p : FieldPreset.values()) {
 			assertTrue("minimal must be the narrowest preset, but " + p + " estimates no higher",
-					CostEstimator.estimateTokens(count, FieldPreset.MINIMAL, ItemType.ELEMENT)
-							<= CostEstimator.estimateTokens(count, p, ItemType.ELEMENT));
+					elementTokens(count, FieldPreset.MINIMAL)
+							<= elementTokens(count, p));
 		}
-		int estimated = CostEstimator.estimateTokens(count, callerPreset, ItemType.ELEMENT);
-		int projected = CostEstimator.estimateTokens(count, FieldPreset.MINIMAL, ItemType.ELEMENT);
+		int estimated = elementTokens(count, callerPreset);
+		int projected = elementTokens(count, FieldPreset.MINIMAL);
 		assertTrue("fixture must reach the large-result branch", estimated > CostEstimator.THRESHOLD_LARGE);
 		assertEquals("and so this caller's projection is its own estimate", estimated, projected);
 

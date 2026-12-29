@@ -24,6 +24,7 @@ import org.slf4j.LoggerFactory;
 
 import org.eclipse.emf.ecore.EObject;
 
+import com.archimatetool.editor.model.IEditorModelManager;
 import com.archimatetool.model.IArchimateDiagramModel;
 import com.archimatetool.model.IArchimateElement;
 import com.archimatetool.model.IArchimateModel;
@@ -68,6 +69,8 @@ public class MutationDispatcher {
 
     private final Supplier<IArchimateModel> modelSupplier;
     private final ConcurrentHashMap<String, MutationContext> batchSessions = new ConcurrentHashMap<>();
+    /** Numbers every proposal id this dispatcher issues, across sessions, so none is issued twice. */
+    private final java.util.concurrent.atomic.AtomicLong proposalIds = new java.util.concurrent.atomic.AtomicLong();
     private Runnable onImmediateDispatchCallback;
 
     /**
@@ -264,6 +267,8 @@ public class MutationDispatcher {
     /** Which open model each tool call acts on. */
     private final ModelSelection selection;
 
+    private final ModelFiles modelFiles = new ModelFiles(this);
+
     /**
      * Listeners notified whenever the pending-approval queue changes. The dispatcher
      * fires these after every queue-mutating point so the Pending Approvals dock view can rebuild.
@@ -286,12 +291,25 @@ public class MutationDispatcher {
     public MutationDispatcher(Supplier<IArchimateModel> modelSupplier) {
         this.modelSupplier = Objects.requireNonNull(modelSupplier, "modelSupplier must not be null");
         this.stalenessGuard = new ProposalStalenessGuard(modelSupplier);
-        this.selection = new ModelSelection(modelSupplier, this::epochOf, this::batchInstance, this::isClosed);
+        this.selection = new ModelSelection(modelSupplier, this::epochOf, this::batchInstance, this::isClosed,
+                this::closedBatchRefusal);
+        this.selection.setApprovalMode(() -> approvalModeProvider.isApprovalModeOn());
     }
 
     /** Which open model each tool call acts on. */
     public ModelSelection selection() {
         return selection;
+    }
+
+    /** Creates models and saves them to their files, outside any model's undo history. */
+    public ModelFiles modelFiles() {
+        return modelFiles;
+    }
+
+    /** Reads the open models and their unsaved state from Archi, and opens and saves models through it. */
+    void setOpenModels(IEditorModelManager manager) {
+        setOpenModels(manager::getModels, manager::isModelDirty);
+        modelFiles.setArchi(manager);
     }
 
     /** Sets where the open models are listed and how a model's unsaved state is read. */
@@ -307,7 +325,48 @@ public class MutationDispatcher {
             return null;
         }
         long bound = context.getBoundModelEpoch();
-        return bound == 0L ? null : openInstance(bound);
+        if (bound == 0L) {
+            return null;
+        }
+        IArchimateModel own = openInstance(bound);
+        if (own == null && mayRebindToReopened(context)) {
+            return soleOpenInstanceWithId(context.getBoundModelId()); // as a write would rebind to it
+        }
+        return own;
+    }
+
+    /** Whether an empty batch whose instance closed may follow its file, open again in one copy. */
+    private boolean mayRebindToReopened(MutationContext context) {
+        String boundId = context.getBoundModelId();
+        return context.getQueuedDescriptions().isEmpty() && !context.isBoundModelOrphaned() && boundId != null
+                && soleOpenInstanceWithId(boundId) != null;
+    }
+
+    /**
+     * The refusal for a call that names no model while the session's open batch is bound to an instance
+     * that has closed, or null. Such a call would otherwise be answered from another open model. An empty
+     * batch whose file is open again in one copy is left to bind to it, as a write does; one holding queued
+     * work is refused as a commit would be, since that work can no longer be committed anywhere.
+     */
+    private ModelAccessException closedBatchRefusal(String sessionId) {
+        MutationContext context = batchSessions.get(sessionId);
+        if (context == null || context.getMode() != OperationalMode.BATCH || !isClosed(context.getBoundModelEpoch())) {
+            return null;
+        }
+        if (mayRebindToReopened(context)) {
+            return null;
+        }
+        List<String> queued = context.getQueuedDescriptions();
+        if (context.isBoundModelOrphaned() || !queued.isEmpty()) {
+            return boundModelRefusal(context, null, "A call that names no model is"); // its work cannot be committed anywhere
+        }
+        String boundId = context.getBoundModelId();
+        String bound = describeModel(context.getBoundModelName(), boundId);
+        return new ModelAccessException("This call names no model, so it acts on this session's batch model "
+                + bound + ", which was closed in Archi. Nothing was read or changed.", ErrorCode.BOUND_MODEL_CLOSED,
+                "No operations are queued.",
+                "Name an open model with modelId (get-models lists them), or discard this batch with "
+                        + "end-batch rollback=true and reopen " + bound + " in Archi if it is still wanted.", null);
     }
 
     /**
@@ -364,11 +423,9 @@ public class MutationDispatcher {
         }
         stalenessGuard.onModelClosed(model);
         selection.onModelClosed(model);
-        if (model.getId() == null) {
-            return;
-        }
         long epoch = epochOf(model);
-        closedInstances.put(epoch, model.getId());
+        // A model with no id is still an instance that closed; the map cannot hold a null id.
+        closedInstances.put(epoch, model.getId() != null ? model.getId() : "");
         for (MutationContext context : batchSessions.values()) {
             context.onModelClosed(epoch);
         }
@@ -1134,11 +1191,16 @@ public class MutationDispatcher {
                     + "started.", ErrorCode.BOUND_MODEL_CLOSED, null,
                     "Reopen the model in Archi, then retry begin-batch (get-models lists what is open).", null);
         }
-        MutationContext context = batchSessions.computeIfAbsent(
-                sessionId, k -> new MutationContext());
-        context.beginBatch(description, intent, model != null ? model.getId() : null,
-                model != null ? model.getName() : null, model != null ? epochOf(model) : 0L,
-                selection.inScope());
+        String modelId = model != null ? model.getId() : null;
+        String modelName = model != null ? model.getName() : null;
+        long epoch = model != null ? epochOf(model) : 0L;
+        boolean addressed = selection.inScope();
+        // In one step with finding the context, or a batch ending now could drop it in between.
+        batchSessions.compute(sessionId, (k, found) -> {
+            MutationContext context = found == null ? newContext() : found;
+            context.beginBatch(description, intent, modelId, modelName, epoch, addressed);
+            return context;
+        });
     }
 
     /**
@@ -1161,21 +1223,33 @@ public class MutationDispatcher {
                     sessionId, context.getQueuedCount());
             // A rollback dispatches nothing, so it cannot write into the wrong model and is allowed
             // even when the bound model is no longer active — a diverged batch must always be
-            // discardable. The summary then names the bound model, so the discard is attributable.
-            BatchSummaryDto summary = context.buildRollbackSummary();
-            IArchimateModel active = bindingTarget(context);
-            rebindIfBoundInstanceClosed(context, active);
-            if (boundModelRefusal(context, active, "Rollback") != null) {
-                summary = new BatchSummaryDto(summary.operationCount(), summary.descriptions(),
-                        summary.duration(), summary.rolledBack(), summary.skippedOperations(),
-                        context.getBoundModelId(), context.getBoundModelName());
+            // discardable. The summary always names the bound model, so the discard is attributable,
+            // and the call is told which model it acted on before the batch that says so is gone: the
+            // response would otherwise resolve to whichever model is active in Archi.
+            String boundId = context.getBoundModelId();
+            String boundName = context.getBoundModelName();
+            if (boundId != null || context.getBoundModelEpoch() != 0L) { // bound, if only to a model with no id
+                selection.recordBatchModel(openInstance(context.getBoundModelEpoch()), boundId, boundName);
             }
-            context.reset();
-            removeBatchSessionIfEmpty(sessionId);
-            return summary;
+            BatchSummaryDto summary = finishBatch(sessionId, context, context::buildRollbackSummary,
+                    () -> context.approvalsNotApplied(true));
+            return boundId == null ? summary : new BatchSummaryDto(summary.operationCount(), summary.descriptions(),
+                    summary.duration(), summary.rolledBack(), summary.skippedOperations(), boundId, boundName);
         }
 
-        int queuedCount = context.getQueuedCount();
+        // Another thread can queue while the commit runs, which holds no lock on the batch. The commit is what
+        // is queued now: a later call of the agent's is reported as not run, and a later approval is refused.
+        Object batch = context.openBatch();
+        int queuedCount = context.takeCommitSnapshot();
+        try {
+            return commitBatch(sessionId, context, queuedCount);
+        } finally {
+            context.releaseCommitSnapshot(batch); // still open only where the commit was refused
+        }
+    }
+
+    private BatchSummaryDto commitBatch(String sessionId, MutationContext context, int queuedCount)
+            throws MutationException {
         logger.info("Committing batch for session '{}' ({} queued commands)",
                 sessionId, queuedCount);
 
@@ -1201,52 +1275,81 @@ public class MutationDispatcher {
                 // The rest of the batch was undone with it. Its commands have run, so a retry would run
                 // them again over what was left: the batch ends here, whatever happens while reporting it.
                 try {
-                    if (onImmediateDispatchCallback != null) {
-                        onImmediateDispatchCallback.run(); // part of it may still be in the model: a new version
-                    }
+                    // Named first: a failing version callback must not replace the failure it follows.
                     MutationException ended = failure instanceof AgentAuthoredCompoundCommand.Failed thrown
                             ? thrown.inBatch(context.describeQueued(thrown.getFailedAt()))
                             : ((AgentAuthoredCompoundCommand.ChangesLeft) failure).inBatch(
                                     context.describeChangesLeft());
+                    runVersionCallbackAfter(ended); // part of it may still be in the model: a new version
                     logger.error("Batch for session '{}' failed at commit and has ended: {}", sessionId,
                             CallerText.loggedMessage(ended.getMessage()));
                     throw ended;
                 } finally {
-                    context.reset();
-                    removeBatchSessionIfEmpty(sessionId);
+                    finishBatch(sessionId, context, () -> null, () -> approvalsNotApplied(context, failure));
                 }
             }
         }
 
+        // With nothing queued nothing is dispatched, so nothing has settled this call on the bound model,
+        // and once the batch is gone the response would name whichever model is active in Archi.
+        if (queuedCount == 0 && context.getBoundModelEpoch() != 0L) { // bound, if only to a model with no id
+            selection.recordBatchModel(active, context.getBoundModelId(), context.getBoundModelName());
+        }
+
         // Built after dispatch, not before: a command that declines to run at commit time
         // only reports that once it has actually been given the chance to run.
-        BatchSummaryDto summary = context.buildCommitSummary();
+        BatchSummaryDto summary = finishBatch(sessionId, context, context::buildCommitSummary,
+                () -> context.approvalsNotApplied(false));
         if (summary.skippedOperations() != null) {
             logger.warn("Batch for session '{}' committed with {} skipped operation(s): {}",
                     sessionId, summary.skippedOperations().size(), summary.skippedOperations());
         }
+        return summary;
+    }
 
-        context.reset();
+    /**
+     * Ends the batch once its commit or rollback is over: sums it up, puts back the cards it was approved
+     * with and did not apply, and clears it, all in one hold of its lock. An approval on another thread is
+     * therefore queued and recorded either before this, and answered for here, or finds the batch gone.
+     */
+    private BatchSummaryDto finishBatch(String sessionId, MutationContext context,
+            Supplier<BatchSummaryDto> summarize, Supplier<List<PendingProposal>> notApplied) {
+        BatchSummaryDto summary;
+        List<PendingProposal> cards;
+        synchronized (context) {
+            summary = summarize.get();
+            cards = notApplied.get();
+            context.reset();
+            cards.forEach(context::restoreProposal);
+        }
         removeBatchSessionIfEmpty(sessionId);
+        for (PendingProposal proposal : cards) {
+            logger.info("Proposal '{}' approved into the batch of session '{}' was not applied; its card is "
+                    + "pending again", proposal.proposalId(), sessionId);
+        }
+        if (!cards.isEmpty()) {
+            fireQueueChanged();
+        }
         return summary;
     }
 
     /**
      * Drops the session's {@link #batchSessions} entry once a batch has ended,
-     * <strong>but only when the context holds no pending proposals</strong>. Proposals live in the SAME
-     * {@link MutationContext} as the batch ({@code storeProposal} → {@code computeIfAbsent} on this map),
-     * and {@link MutationContext#reset()} deliberately preserves them; removing unconditionally would
-     * silently drop the human's pending-approval queue. After {@code reset()} the mode is already
-     * {@code GUI_ATTACHED}, so the pending-count is the only meaningful guard.
+     * <strong>but only when the context holds no pending proposals and no batch</strong>. Proposals live in
+     * the SAME {@link MutationContext} as the batch, and {@link MutationContext#reset()} deliberately
+     * preserves them; removing unconditionally would silently drop the human's pending-approval queue. The
+     * mode is asked too, because another thread can open the session's next batch between the
+     * {@code reset()} and this call.
      *
-     * <p>The check-and-remove is atomic: {@link ConcurrentHashMap#compute} holds the bin lock across the
-     * {@code getPendingCount()} read, so a concurrent {@code storeProposal} (which {@code computeIfAbsent}s
-     * the same key) cannot interleave between the check and the removal — no check-then-remove race that
-     * could evaporate a just-stored proposal. Returning {@code null} from {@code compute} removes the entry.</p>
+     * <p>{@link ConcurrentHashMap#compute} holds the bin lock across the check and the removal. That alone
+     * protects nothing written by a caller that first finds the context and then writes to it: the context
+     * can be dropped between the two. Every writer that must survive this clean-up ({@code beginBatch},
+     * {@code storeProposal}, {@code restoreProposal}) therefore finds and writes inside one {@code compute}
+     * on the same key. Returning {@code null} from {@code compute} removes the entry.</p>
      */
     private void removeBatchSessionIfEmpty(String sessionId) {
         batchSessions.compute(sessionId, (k, ctx) ->
-                (ctx == null || ctx.getPendingCount() == 0) ? null : ctx);
+                ctx != null && (ctx.getPendingCount() > 0 || ctx.getMode() == OperationalMode.BATCH) ? ctx : null);
     }
 
     /**
@@ -1267,16 +1370,34 @@ public class MutationDispatcher {
      * @throws BatchClosingCommand.Refusal if a command queued earlier closes the batch to this one
      */
     public int queueForBatch(String sessionId, Command command, String description) {
-        return queueForBatch(sessionId, command, description, null);
+        return queueForBatch(sessionId, command, description, null, null);
     }
 
     /**
-     * As {@link #queueForBatch(String, Command, String)}, naming {@code approvedTool} as the tool
-     * queuing the command when no call admitted it (an approved proposal's rebuilt command).
+     * The batch an approval's command was prepared for cannot take it: it ended, is being committed, or was
+     * opened after the command was prepared. The card goes back on the queue.
      */
-    private int queueForBatch(String sessionId, Command command, String description, String approvedTool) {
+    private static final class BatchEnded extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    /**
+     * As {@link #queueForBatch(String, Command, String)}, for the rebuilt command of the approved card
+     * {@code approved}, which no call admitted. The card is recorded with its operation in the same hold of
+     * the batch's lock as the enqueue, so the end of the batch finds both or neither.
+     *
+     * @param approved the card, or null for a command a call queues
+     * @param prepared the batch the command was prepared in ({@link MutationContext#openBatch}), or null
+     *                 when none was open then
+     * @throws BatchEnded for a card, unless the open batch is {@code prepared} and no commit is running
+     */
+    private int queueForBatch(String sessionId, Command command, String description, PendingProposal approved,
+            Object prepared) {
         Admission admitted = consumeMutationAdmission();
-        MutationContext context = getActiveContext(sessionId);
+        MutationContext context = approved == null ? getActiveContext(sessionId) : batchSessions.get(sessionId);
+        if (context == null) {
+            throw new BatchEnded();
+        }
         String refused = "Queuing '" + description + "'";
         int seq;
         // Every command entering the queue passes here, including an approved proposal's rebuilt
@@ -1285,6 +1406,10 @@ public class MutationDispatcher {
         // reopened instance between them. No rebind here: a command already prepared against a
         // closed instance must not follow its id to the new one.
         synchronized (context) {
+            Object open = context.openBatch();
+            if (approved != null && (open == null || prepared != open || context.isCommitting())) {
+                throw new BatchEnded();
+            }
             // A bound call is checked against its own instance; a command that was not admitted (an
             // approved proposal's) against the model its approval bound this thread to, else the active one.
             IArchimateModel active = admitted != null && admitted.bound ? admitted.openInstance(this)
@@ -1297,7 +1422,7 @@ public class MutationDispatcher {
             // would run after a command that removes what it was prepared against. Checked here,
             // with the enqueue, so no tool can bypass it and no other call can slip in between.
             BatchClosingCommand.Refusal closed = context.refuseQueuing(command,
-                    admitted != null ? admitted.operation : approvedTool);
+                    admitted != null ? admitted.operation : approved == null ? null : approved.tool());
             if (closed != null) {
                 throw closed;
             }
@@ -1305,6 +1430,9 @@ public class MutationDispatcher {
             // (ChangesNothingCommand says why); it keeps its place in the queue as nothing instead.
             seq = context.queueCommand(ChangesNothingCommand.holdsNothing(command)
                     ? new ChangesNothingCommand(command.getLabel()) : command, description);
+            if (approved != null) {
+                context.recordApprovedIntoBatch(seq, approved);
+            }
         }
         logger.debug("Queued command #{} for session '{}': {}", seq, sessionId, description);
         return seq;
@@ -1639,9 +1767,39 @@ public class MutationDispatcher {
      * admission is the same per-call binding every immediate dispatch of the call already reads.</p>
      */
     Map<String, Boolean> queuedLabelVisibilityOfCall() {
+        String session = sessionOfCall();
+        return session == null ? null : queuedLabelVisibility(session);
+    }
+
+    /** What the open batch of the call this thread is running queued for connection labels, or null as above. */
+    QueuedLabels queuedLabelsOfCall() {
+        Map<String, Boolean> visibility = queuedLabelVisibilityOfCall();
+        return visibility == null ? null
+                : new QueuedLabels(visibility, stagedViewOfCall().relationshipNames());
+    }
+
+    /** The view as the open batch of the call this thread is running will leave it, or the live one outside a batch. */
+    StagedViewState stagedViewOfCall() {
+        String session = sessionOfCall();
+        return session == null ? StagedViewState.live() : StagedViewState.of(this, session, null);
+    }
+
+    /** {@link #queuedBounds(String)} for the call this thread is running, or null as above. */
+    Map<String, int[]> queuedBoundsOfCall() {
+        String session = sessionOfCall();
+        return session == null ? null : queuedBounds(session);
+    }
+
+    /** {@link #queuedAnchors(String)} for the call this thread is running, or null as above. */
+    QueuedAnchors queuedAnchorsOfCall() {
+        String session = sessionOfCall();
+        return session == null ? null : queuedAnchors(session);
+    }
+
+    /** The session whose tool call this thread is running, or null when no call is admitted on it. */
+    private String sessionOfCall() {
         Admission admitted = admission.get();
-        return admitted == null || admitted.stamp.sessionId == null
-                ? null : queuedLabelVisibility(admitted.stamp.sessionId);
+        return admitted == null ? null : admitted.stamp.sessionId;
     }
 
     /**
@@ -1674,7 +1832,7 @@ public class MutationDispatcher {
      * @param sessionId the session identifier
      * @return the queued anchors, or null when the session has no open batch
      */
-    Map<String, String[]> queuedAnchors(String sessionId) {
+    QueuedAnchors queuedAnchors(String sessionId) {
         MutationContext context = batchSessions.get(sessionId);
         return context == null ? null : context.queuedAnchors();
     }
@@ -1700,8 +1858,8 @@ public class MutationDispatcher {
      * @return batch status DTO
      */
     public BatchStatusDto getBatchStatus(String sessionId) {
-        // Approval mode is now global — overlay it onto the per-session batch/queue status.
-        Boolean approval = approvalModeProvider.isApprovalModeOn() ? Boolean.TRUE : null;
+        // Approval mode is global; overlay it onto the per-session batch/queue status.
+        Boolean approval = isApprovalRequired(sessionId) ? Boolean.TRUE : null;
         MutationContext context = batchSessions.get(sessionId);
         if (context == null) {
             return new BatchStatusDto(
@@ -1717,18 +1875,25 @@ public class MutationDispatcher {
     // ---- Approval management (globalised) ----
 
     /**
-     * Checks if approval mode is active. The bit is now <strong>global</strong> (one human,
-     * one desktop, one gate), read from the injected {@link ApprovalModeProvider}.
+     * Checks if approval mode is active. The bit is <strong>global</strong> (one human, one desktop,
+     * one gate), read from the injected {@link ApprovalModeProvider}.
      *
-     * <p>The {@code sessionId} parameter is retained so the ~45 {@code ArchiModelAccessorImpl}
-     * gate-check call-sites stay byte-identical (god-object ratchet), but it is
-     * <em>ignored</em> for the gate decision: every session sees the same human-owned mode.</p>
+     * <p>Inside a tool call this answers the mode as it stood when the call began: the call scope
+     * reads the provider once on entry and every gate in the call answers from that reading, so a
+     * human toggling the mode while the call runs cannot split it across both paths. The toggle takes
+     * effect from the next call. Outside a call (the approval dock, the UI thread, direct use) the
+     * provider is read live.</p>
+     *
+     * <p>The {@code sessionId} parameter is retained so the accessor's gate-check call sites stay
+     * unchanged, but it is <em>ignored</em> for the gate decision: every session sees the same
+     * human-owned mode.</p>
      *
      * @param sessionId the session identifier (ignored — the gate is global)
      * @return true if approval is required, false otherwise
      */
     public boolean isApprovalRequired(String sessionId) {
-        return approvalModeProvider.isApprovalModeOn();
+        Boolean atCallStart = selection.approvalAtCallStart();
+        return atCallStart != null ? atCallStart : approvalModeProvider.isApprovalModeOn();
     }
 
     /**
@@ -1745,16 +1910,13 @@ public class MutationDispatcher {
      * disclosure be composed for the right arm at the moment the finding is measured rather than
      * re-derived at the return.</p>
      *
-     * <p><strong>This is a read, not a reservation, and the caller owns the gap.</strong> No code
-     * path between a caller's emit and its own dispatch changes the session mode — but the approval
-     * bit is not owned by the code. {@code ApprovalMode} holds it {@code volatile} precisely
-     * because the UI thread writes it while Jetty threads read it, so a human toggling the gate can
-     * move it underneath a computation already in flight; on a large view that window is seconds,
-     * not microseconds. Nothing here pins the value for the duration of a request. A caller that
-     * resolves the arm early and then gates on a second, later read of the same flag is relying on
-     * the human not to touch it mid-call — which is a real, if narrow, way for a disclosure to
-     * describe one arm on a response that took the other. Closing it means snapshotting the arm
-     * once per request and having the dispatch gate consult that snapshot rather than the flag.</p>
+     * <p><strong>The arm holds for the whole call.</strong> No code path between a caller's emit and
+     * its own dispatch changes the session mode, and the approval bit, which the human owns and can
+     * toggle from the UI thread while a computation runs (seconds, on a large view), is answered by
+     * {@link #isApprovalRequired} from the reading taken when the call scope opened. So an arm
+     * resolved early for a disclosure and the gate consulted later read the same value, and a
+     * disclosure cannot describe one arm on a response that took the other. Outside a call scope
+     * the bit is read live, and two reads can differ.</p>
      *
      * @param sessionId the session identifier
      * @return the arm a mutation dispatched on this session would take right now
@@ -1776,7 +1938,7 @@ public class MutationDispatcher {
         // or, on a path that is not admitted, the one active now. Approve rebuilds against whichever
         // model is active then, so it is refused if that is another one.
         Admission admitted = consumeMutationAdmission();
-        if (proposal.modelId() == null) {
+        if (proposal.modelId() == null && !proposal.noModel()) {
             if (admitted != null) {
                 proposal = proposal.withModel(admitted.modelId, admitted.modelName, admitted.epoch, admitted.bound);
             } else {
@@ -1787,21 +1949,29 @@ public class MutationDispatcher {
                 }
             }
         }
-        MutationContext context = batchSessions.computeIfAbsent(
-                sessionId, k -> new MutationContext());
         // A proposal that approval would queue after a batch-closing command is refused now, so the
         // agent learns the batch is closed instead of the human meeting the refusal on approve.
-        BatchClosingCommand.Refusal closed = context.refuseProposing(proposal.tool());
+        MutationContext open = batchSessions.get(sessionId);
+        BatchClosingCommand.Refusal closed = open == null ? null : open.refuseProposing(proposal.tool());
         if (closed != null) {
             throw closed;
         }
-        // Sweep abandoned proposals first so TTL relieves the hard cap before this store.
-        List<String> swept = context.sweepExpired(Instant.now(), PROPOSAL_TTL);
+        PendingProposal bound = proposal;
+        List<String> swept = new ArrayList<>();
+        String[] stored = new String[1];
+        // In one step with finding the context, or a batch ending now could drop it as empty in between.
+        batchSessions.compute(sessionId, (k, found) -> {
+            MutationContext context = found == null ? newContext() : found;
+            // Sweep abandoned proposals first so TTL relieves the hard cap before this store.
+            swept.addAll(context.sweepExpired(Instant.now(), PROPOSAL_TTL));
+            stored[0] = context.storeProposal(bound);
+            return context;
+        });
         if (!swept.isEmpty()) {
             logger.info("Swept {} expired proposal(s) from session '{}' on propose: {}",
                     swept.size(), sessionId, swept);
         }
-        String id = context.storeProposal(proposal);
+        String id = stored[0];
         logger.debug("Stored proposal '{}' for session '{}': {}", CallerText.logged(id), sessionId, proposal.description());
         fireQueueChanged();
         return id;
@@ -1882,24 +2052,23 @@ public class MutationDispatcher {
      * @param sessionId   the session identifier
      * @param command     the fresh command rebuilt by {@link ProposalBuilder}
      * @param description the proposal description (batch queue label)
+     * @param prepared    the batch the command was rebuilt in, or null when none was open. The rebuild reads
+     *                    what that batch has queued, so the command goes into it or nowhere
      * @return batch sequence number if queued, null if dispatched immediately
      * @throws MutationException if dispatch fails
+     * @throws BatchEnded if a batch is open or was, and it cannot take the command
      */
     private Integer dispatchApproved(String sessionId, PendingProposal proposal, Command command,
-            String description) throws MutationException {
-        OperationalMode mode = getMode(sessionId);
-        if (mode == OperationalMode.BATCH) {
-            return queueForBatch(sessionId, command, description, proposal.tool());
+            String description, Object prepared) throws MutationException {
+        if (prepared != null || getMode(sessionId) == OperationalMode.BATCH) {
+            return queueForBatch(sessionId, command, description, proposal, prepared);
         }
         Function<IArchimateModel, ModelAccessException> check = target -> proposalRefusal(proposal, target);
         try {
             dispatchGuarded(command, proposal.modelAddressed() ? boundGuard(() -> proposalTarget(proposal), check)
                     : check, sessionId);
         } catch (AgentAuthoredCompoundCommand.ChangesLeft | AgentAuthoredCompoundCommand.Failed failure) {
-            // Part of it may still be in the model: a new version.
-            if (onImmediateDispatchCallback != null) {
-                onImmediateDispatchCallback.run();
-            }
+            runVersionCallbackAfter(failure); // part of it may still be in the model: a new version
             throw failure;
         }
         // A command that declined with nothing written left the model as it was: no new version.
@@ -1907,6 +2076,22 @@ public class MutationDispatcher {
             onImmediateDispatchCallback.run();
         }
         return null;
+    }
+
+    /**
+     * Runs the version callback after {@code failure}, which must still reach the caller: a callback that
+     * throws is logged and suppressed on it.
+     */
+    private void runVersionCallbackAfter(MutationException failure) {
+        if (onImmediateDispatchCallback == null) {
+            return;
+        }
+        try {
+            onImmediateDispatchCallback.run();
+        } catch (RuntimeException | Error late) {
+            logger.warn("The version callback failed after a failed dispatch", late);
+            failure.addSuppressed(late);
+        }
     }
 
     /** Whether {@code command}, or every part of it, declined and vouches it left the model as it was. */
@@ -2024,6 +2209,9 @@ public class MutationDispatcher {
         }
         logger.info("Approving proposal '{}' for session '{}': {}",
                 proposalId, sessionId, proposal.description());
+        if (proposal.direct() != null) {
+            return approveDirect(sessionId, proposalId, proposal);
+        }
         // (0) Refuse before anything is rebuilt if the proposal's model cannot be the target: closed, or,
         // for one that followed the active model, no longer active. The rebuild would otherwise resolve
         // against the wrong model. Thrown before removeProposal, so the card stays. An addressed
@@ -2051,6 +2239,45 @@ public class MutationDispatcher {
         }
     }
 
+    /**
+     * Approves a card whose work is not a command. It may concern no open model at all, so this runs before
+     * the active model is looked at, and the work makes its own checks. The card is taken off the queue first,
+     * so a second approval cannot run it again, and put back only when nothing was written.
+     */
+    private ApprovalResult approveDirect(String sessionId, String proposalId, PendingProposal proposal)
+            throws MutationException {
+        if (getMode(sessionId) == OperationalMode.BATCH) {
+            throw new MutationException("The agent has a batch open, and '" + proposal.tool()
+                    + "' cannot be part of a batch. Nothing was written. Ask the agent to end its batch, then "
+                    + "approve; or reject this proposal.");
+        }
+        PendingProposal taken = removeProposal(sessionId, proposalId);
+        if (taken == null) {
+            return null;
+        }
+        try {
+            return new ApprovalResult(taken.direct().run(), null, taken.tool(), taken.description());
+        } catch (DirectAction.LeftTraces failure) {
+            logger.warn("Approved proposal '{}' failed and left something written", proposalId, failure);
+            throw new MutationException(withRemedy(failure), failure);
+        } catch (ModelAccessException refusal) {
+            restoreProposal(sessionId, taken);
+            String reason = withRemedy(refusal);
+            logger.info("Proposal '{}' refused (kept in queue): {}", proposalId, CallerText.loggedMessage(reason));
+            throw new MutationException(reason, refusal);
+        } catch (RuntimeException unexpected) {
+            logger.error("Approved proposal '{}' failed unexpectedly", proposalId, unexpected);
+            throw new MutationException("'" + taken.tool() + "' failed unexpectedly, and part of it may have "
+                    + "happened. Check the open models and their files in Archi; Archi's log has the details.",
+                    unexpected);
+        }
+    }
+
+    private static String withRemedy(ModelAccessException refusal) {
+        return refusal.getSuggestedCorrection() == null ? refusal.getMessage()
+                : refusal.getMessage() + " " + refusal.getSuggestedCorrection();
+    }
+
     private ApprovalResult approveBound(String sessionId, String proposalId, PendingProposal proposal,
             IArchimateModel target) throws MutationException {
         // Store-the-request approve path — re-resolve + re-check + build fresh, never run a frozen
@@ -2061,6 +2288,9 @@ public class MutationDispatcher {
         // drift); an unrebuildable target also surfaces as stale here. (2b) Refuse if the rebuilt command's
         // blast radius no longer matches the one printed on the card. (3) Only now remove from the queue
         // and dispatch through the same seam as immediate ops, preserving the agent-authored tag.
+        // The batch open now is the one the rebuild below reads; end-batch may run on another thread.
+        MutationContext context = batchSessions.get(sessionId);
+        Object batch = context == null ? null : context.openBatch();
         ProposalStalenessGuard.StaleVerdict verdict = stalenessGuard.vet(proposal.capture(),
                 id -> queuedAny(sessionId, id), target);
         if (verdict.stale()) {
@@ -2080,9 +2310,16 @@ public class MutationDispatcher {
             throw new ProposalStaleException(divergence);
         }
         removeProposal(sessionId, proposalId); // commit point: fresh command built, now drain + dispatch
+        EffectiveReadback.Before<?> before = EffectiveReadback.before(
+                batch != null ? null : target, fresh);
         Integer batchSeq;
         try {
-            batchSeq = dispatchApproved(sessionId, proposal, fresh.command(), proposal.description());
+            batchSeq = dispatchApproved(sessionId, proposal, fresh.command(), proposal.description(), batch);
+        } catch (BatchEnded ended) {
+            restoreProposal(sessionId, proposal);
+            throw new MutationException("The agent opened, was committing or ended a batch while this change was "
+                    + "being approved, so the change could not join it. Nothing was changed, and the proposal is "
+                    + "still pending. Approve it again.");
         } catch (ModelAccessException late) {
             if (!isBindingRefusal(late) && !(late instanceof BatchClosingCommand.Refusal)) {
                 throw late;
@@ -2096,7 +2333,8 @@ public class MutationDispatcher {
         // (4) A dispatched command can still decline as it runs, when the model moved in a way the card
         // did not cover. Say so instead of "approved". The card goes back only when the command vouches
         // it wrote nothing; otherwise part of it may have run, and the card no longer describes the model.
-        // A command queued into an open batch has not run: its decline is reported at commit.
+        // A command queued into an open batch has not run: its decline is reported at commit, and the batch,
+        // which recorded the card with the enqueue, puts it back if it ends without applying it.
         if (batchSeq == null) {
             List<String> reasons = CommitSkippableCommand.collectSkipReasons(fresh.command());
             if (!reasons.isEmpty()) {
@@ -2114,8 +2352,11 @@ public class MutationDispatcher {
                         + "model in Archi before going on.");
             }
         }
-        // Prefer the freshly re-resolved entity (e.g. a create's real new id) over the propose-time DTO.
-        Object entity = fresh.entity() != null ? fresh.entity() : proposal.entity();
+        // A write that ran replies with what the model now holds, read back after the dispatch; a
+        // queued one with the freshly rebuilt projection (a create's real new id), never the
+        // propose-time DTO.
+        Object entity = batchSeq == null ? before.after() : fresh.entity();
+        entity = entity != null ? entity : proposal.entity();
         return new ApprovalResult(entity, batchSeq, proposal.tool(), proposal.description());
     }
 
@@ -2291,9 +2532,12 @@ public class MutationDispatcher {
                 + " is shared — " + others + " other session(s) are working on it. Archi keeps one undo history "
                 + "per model, not per session, so this step could reverse another session's change. Nothing was "
                 + (operation.equals("redo") ? "redone." : "undone."), ErrorCode.MODEL_SHARED, null,
-                "This is available again once no other session is working on " + name + " (a session stops "
-                        + "counting once its calls act on another model). To revert your own change now, make a "
-                        + "new change that restores the earlier state.", null);
+                "This is available again once no other session is working on " + name + ". A session stops "
+                        + "counting as soon as its calls act on another model, " + ModelSelection.HOLD_IDLE.toMinutes()
+                        + " minutes after its last call on "
+                        + "this one, or when its client ends the session (a client on the /sse endpoint cannot end "
+                        + "it, so only the first two apply). To revert your own change now, make a new change that "
+                        + "restores the earlier state.", null);
         logger.info("{}", CallerText.loggedMessage(refusal.getMessage()));
         throw refusal;
     }
@@ -2439,7 +2683,7 @@ public class MutationDispatcher {
     }
 
     /** The open instance with this epoch, or null when it has closed or is no longer referenced. */
-    private IArchimateModel openInstance(long epoch) {
+    IArchimateModel openInstance(long epoch) {
         if (isClosed(epoch)) {
             return null;
         }
@@ -2487,16 +2731,14 @@ public class MutationDispatcher {
     private ModelAccessException boundModelRefusal(MutationContext context, IArchimateModel target,
             String refused) {
         String boundId = context.getBoundModelId();
-        if (boundId == null) {
-            return null;
-        }
         String bound = describeModel(context.getBoundModelName(), boundId);
         List<String> queued = context.getQueuedDescriptions();
         String queuedDetails = queued.isEmpty() ? "No operations are queued."
                 : "Queued operations (" + queued.size() + "): " + enumerate(queued);
         long boundEpoch = context.getBoundModelEpoch();
         // Queued work bound to a closed instance is orphaned whether the close was seen with the work
-        // already queued or the work reached the queue in the moment after it.
+        // already queued or the work reached the queue in the moment after it. Checked before the id, so a
+        // model saved with no id is covered too.
         if (context.isBoundModelOrphaned() || (isClosed(boundEpoch) && !queued.isEmpty())) {
             return new ModelAccessException(refused + " refused: this batch is bound to model " + bound
                     + ", which was closed while the batch held " + queued.size()
@@ -2506,6 +2748,9 @@ public class MutationDispatcher {
                     "Discard this batch with end-batch rollback=true, reopen " + bound
                             + " in Archi if it is not open, and replay the operations listed in details "
                             + "in a new batch.", null);
+        }
+        if (boundId == null) {
+            return null;
         }
         if (target != null && boundId.equals(target.getId())) {
             if (boundEpoch == 0L || epochOf(target) == boundEpoch) {
@@ -2640,9 +2885,35 @@ public class MutationDispatcher {
                 || e.getErrorCode() == ErrorCode.BOUND_MODEL_CLOSED;
     }
 
+    private MutationContext newContext() {
+        return new MutationContext(proposalIds::incrementAndGet);
+    }
+
+    /**
+     * After a commit failed: the cards of operations that never ran or were put back, but not the card of
+     * the operation that failed or of one that left changes, and none when the rest of the batch could not
+     * be put back, since part of what those cards approved may be in the model.
+     */
+    private static List<PendingProposal> approvalsNotApplied(MutationContext context, MutationException failure) {
+        boolean restPutBack;
+        int failedAt = -1;
+        if (failure instanceof AgentAuthoredCompoundCommand.Failed failed) {
+            restPutBack = failed.isRestPutBack();
+            failedAt = failed.getFailedAt();
+        } else {
+            restPutBack = ((AgentAuthoredCompoundCommand.ChangesLeft) failure).isRestPutBack();
+        }
+        return restPutBack ? context.approvalsNotAppliedAfterFailure(failedAt) : List.of();
+    }
+
     /** Returns a proposal removed for dispatch to its session's queue, under the same id. */
     private void restoreProposal(String sessionId, PendingProposal proposal) {
-        batchSessions.computeIfAbsent(sessionId, k -> new MutationContext()).restoreProposal(proposal);
+        // In one step with finding the context, or a batch ending now could drop it as empty in between.
+        batchSessions.compute(sessionId, (k, found) -> {
+            MutationContext context = found == null ? newContext() : found;
+            context.restoreProposal(proposal);
+            return context;
+        });
         fireQueueChanged();
     }
 
@@ -2683,7 +2954,7 @@ public class MutationDispatcher {
     }
 
     private static String describeModel(String name, String id) {
-        return "'" + (name != null ? name : "(unnamed)") + "' (id " + id + ")";
+        return "'" + (name != null ? name : "(unnamed)") + "' (" + (id != null ? "id " + id : "no id") + ")";
     }
 
     private static String enumerate(List<String> items) {

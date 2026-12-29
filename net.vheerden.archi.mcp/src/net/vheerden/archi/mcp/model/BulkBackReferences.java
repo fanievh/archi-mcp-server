@@ -1,5 +1,6 @@
 package net.vheerden.archi.mcp.model;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,6 +110,12 @@ final class BulkBackReferences {
      * somewhere else entirely, which is the displaced blame this form exists to remove.</p>
      */
     private static final Pattern LABEL_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+
+    /**
+     * The longest name an operation may declare. Generous for any real name, and it bounds what a
+     * refusal or a cascade row repeats back.
+     */
+    static final int MAX_LABEL_LENGTH = 64;
 
     /**
      * What a caller is told when a back-reference names something this call created that is not
@@ -239,6 +246,17 @@ final class BulkBackReferences {
                         null));
                 continue;
             }
+            if (label.length() > MAX_LABEL_LENGTH) {
+                // Legal characters only, so the start can be repeated as it is.
+                failures.record(i, op.tool(), new ModelAccessException(
+                        "Operation name '" + label.substring(0, MAX_LABEL_LENGTH) + "…' is " + label.length()
+                                + " characters long; a name may be at most " + MAX_LABEL_LENGTH + " characters",
+                        ErrorCode.INVALID_PARAMETER,
+                        null,
+                        "Use a shorter name, such as 'coreBanking', and reference it as '$coreBanking.id'.",
+                        null));
+                continue;
+            }
             Integer prior = byLabel.get(label);
             if (prior == null) {
                 byLabel.put(label, i);
@@ -333,13 +351,18 @@ final class BulkBackReferences {
     private static int declaredIndex(String label, Map<String, Integer> labelIndices) {
         Integer index = labelIndices.get(label);
         if (index == null) {
+            // No declared name is longer than the limit, so a longer one is shown cut as a declaration is.
+            String shown = label.length() > MAX_LABEL_LENGTH ? label.substring(0, MAX_LABEL_LENGTH) + "…" : label;
             throw new ModelAccessException(
-                    "Back-reference '$" + label + ".id' names '" + label + "', but no operation in "
+                    "Back-reference '$" + shown + ".id' names '" + shown + "', but no operation in "
                             + "this call declared that name.",
                     ErrorCode.INVALID_PARAMETER,
                     null,
-                    "Add \"as\": \"" + label + "\" to the operation you meant to reference, or "
-                            + "correct the spelling.",
+                    label.length() > MAX_LABEL_LENGTH
+                            ? "A name may be at most " + MAX_LABEL_LENGTH + " characters; reference the "
+                                    + "operation by a shorter name or by position."
+                            : "Add \"as\": \"" + label + "\" to the operation you meant to reference, or "
+                                    + "correct the spelling.",
                     null);
         }
         return index;
@@ -437,6 +460,44 @@ final class BulkBackReferences {
     }
 
     /**
+     * A cascade row's message, extended with the defects the operation has of its own: those that do
+     * not depend on any back-referenced value, so they would still fail once the referenced operation
+     * is fixed. Checked: a missing required key (a back-reference counts as present, whatever it
+     * resolves to), and the element or relationship type a create operation names. Reporting them now
+     * saves the caller a round trip per defect.
+     *
+     * @param shape the keys the operation's tool reads, or null when unknown (no required-key check)
+     */
+    static String withOwnDefects(String cascadeError, String tool, Map<String, Object> params,
+            ToolArguments.Shape shape) {
+        List<String> defects = new ArrayList<>();
+        if (shape != null) {
+            for (String key : shape.required()) {
+                // Only an absent value: an empty label or note content is a value those tools accept.
+                if (params.get(key) == null) {
+                    defects.add(ParamNameDiagnostics.missingBulkParameter(params, key).getMessage());
+                }
+            }
+        }
+        Object type = params.get("type");
+        if (type instanceof String name && !BACK_REFERENCE_PATTERN.matcher(name).matches()
+                && ("create-element".equals(tool) || "create-relationship".equals(tool))) {
+            try {
+                if ("create-element".equals(tool)) {
+                    ElementTypes.resolve(name);
+                } else {
+                    RelationshipTypes.resolve(name);
+                }
+            } catch (ModelAccessException e) {
+                defects.add(e.getMessage() + (e.getSuggestedCorrection() != null
+                        ? " (" + e.getSuggestedCorrection() + ")" : ""));
+            }
+        }
+        return defects.isEmpty() ? cascadeError
+                : cascadeError + ". This operation also fails on its own: " + String.join("; ", defects);
+    }
+
+    /**
      * Checks whether any positional back-reference in the params targets a failed operation. The
      * same walk as the full form below over an empty label index.
      */
@@ -481,7 +542,7 @@ final class BulkBackReferences {
                         // always was, so a written "$00.id" keeps reporting itself as "$0.id"; a
                         // name is shown as the caller wrote it, because that is the only spelling
                         // they can search their own payload for.
-                        String shown = named ? token : String.valueOf(refIndex);
+                        String shown = named ? CallerText.bare(token) : String.valueOf(refIndex);
                         return "Back-reference $" + shown
                                 + ".id unavailable — operation " + refIndex + " failed";
                     }

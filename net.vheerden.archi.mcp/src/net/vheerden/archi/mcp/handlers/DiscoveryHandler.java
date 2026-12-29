@@ -117,22 +117,18 @@ public class DiscoveryHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("get-or-create-element")
-                .description("[Discovery] Get an existing element or create a new one. "
-                        + "Returns the existing element if an exact name+type match exists "
-                        + "(case-insensitive), otherwise creates and returns a new element. "
-                        + "Ideal for idempotent model building. Required: type, name. "
-                        + "Optional: documentation, properties, folderId, source. "
-                        + "This tool splits its result differently from other mutations: in batch "
-                        + "mode the element is at result.element and result.preview holds only the "
-                        + "action marker, whereas under the approval gate the element is nested at "
-                        + "result.preview.element — and a newly created element's id there is "
-                        + "provisional, because the object is rebuilt on approval and gets a "
-                        + "different id. "
-                        + "An element reports documentation and properties only when it has "
-                        + "them, so an absent field means the element carries nothing there "
-                        + "rather than that it was left out. "
-                        + "Related: create-element (explicit creation with duplicate warnings), "
-                        + "search-elements (broader search).")
+                .description("[Discovery] Get an existing element or create a new one."
+                        + ResourceHandler.toolTopicPointer("get-or-create-element")
+                        + " Returns the existing element if an exact name+type match exists (case-insensitive), "
+                        + "otherwise creates and returns a new element. Ideal for idempotent model building. Required: "
+                        + "type, name. Optional: documentation, properties, folderId, source. This tool splits its "
+                        + "result differently from other mutations: in batch mode the element is at result.element and "
+                        + "result.preview holds only the action marker, whereas under the approval gate the element is "
+                        + "nested at result.preview.element — and a newly created element's id there is provisional, "
+                        + "because the object is rebuilt on approval and gets a different id. An element reports "
+                        + "documentation and properties only when it has them, so an absent field means the element "
+                        + "carries nothing there rather than that it was left out. Related: create-element (explicit "
+                        + "creation with duplicate warnings), search-elements (broader search).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -318,24 +314,21 @@ public class DiscoveryHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("search-and-create")
-                .description("[Discovery] Search for existing elements and create one if none found. "
-                        + "Searches first using the query; if results are found, returns them "
-                        + "without creating. If no results, creates the specified element automatically. "
-                        + "If unsure which createType to use, consult the concept-to-element-type "
-                        + "decision aid in archimate://reference/archimate-layers. "
+                .description("[Discovery] Search for existing elements and create one if none found."
+                        + ResourceHandler.toolTopicPointer("search-and-create")
+                        + " Searches first using the query; if results are found, returns them without creating. If no "
+                        + "results, creates the specified element automatically. If unsure which createType to use, "
+                        + "consult the concept-to-element-type decision aid in archimate://reference/archimate-layers. "
                         + "Required: query, createType, createName. Optional: type (search filter), "
-                        + "createDocumentation, createProperties, createFolderId, createSource. "
-                        + "This tool splits its result differently from other mutations: in batch "
-                        + "mode the element is at result.element and result.preview holds only the "
-                        + "action marker, whereas under the approval gate the element is nested at "
-                        + "result.preview.element — and a newly created element's id there is "
-                        + "provisional, because the object is rebuilt on approval and gets a "
-                        + "different id. "
-                        + "An element reports documentation and properties only when it has "
-                        + "them, so an absent field means the element carries nothing there "
-                        + "rather than that it was left out. "
-                        + "Related: search-elements (search only), create-element (create only)."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                        + "createDocumentation, createProperties, createFolderId, createSource. This tool splits its "
+                        + "result differently from other mutations: in batch mode the element is at result.element and "
+                        + "result.preview holds only the action marker, whereas under the approval gate the element is "
+                        + "nested at result.preview.element — and a newly created element's id there is provisional, "
+                        + "because the object is rebuilt on approval and gets a different id. An element reports "
+                        + "documentation and properties only when it has them, so an absent field means the element "
+                        + "carries nothing there rather than that it was left out. Related: search-elements (search "
+                        + "only), create-element (create only). Any archimate:// URI named here can also be read by "
+                        + "calling get-guidance with that uri, for clients that do not expose MCP resources.")
                 .inputSchema(inputSchema)
                 .build();
 

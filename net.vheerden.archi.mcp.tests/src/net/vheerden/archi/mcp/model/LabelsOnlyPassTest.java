@@ -41,14 +41,14 @@ public class LabelsOnlyPassTest {
 
     @Test
     public void anAnchorAtThePositionsHeld_beatsAMove_andARerunIsANoOp() {
-        // Without the offset the best trial moves c2 to Target and scores worse than the view; with it, East lifts
-        // c2's Middle label clear where it is.
-        AutoRouteArmFixture.Ctx c = worse();
+        // Without the offset the best trial moves c1 to Source and scores worse than the view; with it, West
+        // lifts c2's Middle label where it is, and no trial scores as low.
+        AutoRouteArmFixture.Ctx c = anchorInPlaceWins();
 
         LabelOptimizationPass.LabelsOnlyResult result = LabelOptimizationPass.computeLabelsOnly(c.view, 10, null);
 
         assertEquals(Map.of(), textPositions(result.compound()));
-        assertEquals(Map.of("c2", EAST), offsets(result.compound()));
+        assertEquals(Map.of("c2", WEST), offsets(result.compound()));
         assertFalse("an anchor changed", result.unchanged());
         assertEquals(3, result.labels());
         assertRerunIsANoOp(c, result);
@@ -56,14 +56,15 @@ public class LabelsOnlyPassTest {
 
     @Test
     public void bestTrialScoringLower_moves_withTheAnchorItChose() {
-        // Without the offset the best trial moves c0 to Target for no gain; with it, c0 at Middle offset West scores
-        // strictly lower than the view and than any anchor at the positions held.
+        // Without the offset the best trial moves c1 to Source for no gain; with it, c1 at Middle offset East scores
+        // strictly lower than the view and than any anchor at the positions held. West scores as low, but leaves the label
+        // short of room to the other line.
         AutoRouteArmFixture.Ctx c = churn();
 
         LabelOptimizationPass.LabelsOnlyResult result = LabelOptimizationPass.computeLabelsOnly(c.view, 10, null);
 
-        assertEquals(Map.of("c0", MIDDLE), textPositions(result.compound()));
-        assertEquals(Map.of("c0", WEST), offsets(result.compound()));
+        assertEquals(Map.of("c1", MIDDLE), textPositions(result.compound()));
+        assertEquals(Map.of("c1", EAST), offsets(result.compound()));
         assertFalse(result.unchanged());
         assertRerunIsANoOp(c, result);
     }
@@ -106,6 +107,39 @@ public class LabelsOnlyPassTest {
         assertFalse("nothing to keep", result.unchanged());
     }
 
+    // ==================== room to another line ====================
+
+    /** An unlabelled line 3 px below the Middle label: it collides with nothing, and the label still moves once. */
+    @Test
+    public void aLabelWithALineCloseBy_movesClear_andARerunIsANoOp() {
+        AutoRouteArmFixture.Ctx c = beside(139);
+
+        LabelOptimizationPass.LabelsOnlyResult result = LabelOptimizationPass.computeLabelsOnly(c.view, 10, null);
+
+        assertEquals(Map.of("l", SOURCE), textPositions(result.compound()));
+        assertFalse(result.unchanged());
+        assertRerunIsANoOp(c, result);
+    }
+
+    @Test
+    public void aLabelWithEnoughRoomToTheLine_stays() {
+        assertTrue(LabelOptimizationPass.computeLabelsOnly(beside(142).view, 10, null).unchanged());
+    }
+
+    /** The position-preserving search alone can give the room: Source and Target are on boxes, North is clear. */
+    @Test
+    public void aCrampedLabelWithNoOtherSlot_isLiftedClear() {
+        AutoRouteArmFixture.Ctx c = beside(139);
+        AutoRouteArmFixture.addHost(c, "s", 140, 136, 20, 10);
+        AutoRouteArmFixture.addHost(c, "t", 440, 136, 20, 10);
+
+        LabelOptimizationPass.LabelsOnlyResult result = LabelOptimizationPass.computeLabelsOnly(c.view, 10, null);
+
+        assertEquals(Map.of(), textPositions(result.compound()));
+        assertEquals(Map.of("l", NORTH), offsets(result.compound()));
+        assertRerunIsANoOp(c, result);
+    }
+
     // ==================== offsets when the positions stay ====================
 
     /**
@@ -146,26 +180,29 @@ public class LabelsOnlyPassTest {
 
     // ==================== fixtures ====================
 
-    /** b0 60,140 / b1 20,320 / b2 280,40; c0 b0-b2 Target, c1 b1-b2 Source, c2 b1-b2 Middle. */
-    static AutoRouteArmFixture.Ctx worse() {
+    /**
+     * b0 140,260 / b1 220,160 / b2 260,80; c0 b0-b2 Source, c1 b0-b2 Target, c2 b0-b1 Middle. Found by a seeded search:
+     * as held the labels score 3, the best trial without anchors 4 and with them 2, and one anchor in place 1.
+     */
+    static AutoRouteArmFixture.Ctx anchorInPlaceWins() {
         AutoRouteArmFixture.Ctx c = AutoRouteArmFixture.newView();
-        AutoRouteArmFixture.addHost(c, "b0", 60, 140, 120, 55);
-        AutoRouteArmFixture.addHost(c, "b1", 20, 320, 120, 55);
-        AutoRouteArmFixture.addHost(c, "b2", 280, 40, 120, 55);
-        labelled(c, "c0", "b0", "b2", "sends orders", TARGET);
-        labelled(c, "c1", "b1", "b2", "uses", SOURCE);
-        labelled(c, "c2", "b1", "b2", "serves", MIDDLE);
+        AutoRouteArmFixture.addHost(c, "b0", 140, 260, 120, 55);
+        AutoRouteArmFixture.addHost(c, "b1", 220, 160, 120, 55);
+        AutoRouteArmFixture.addHost(c, "b2", 260, 80, 120, 55);
+        labelled(c, "c0", "b0", "b2", "sends orders", SOURCE);
+        labelled(c, "c1", "b0", "b2", "uses", TARGET);
+        labelled(c, "c2", "b0", "b1", "notifies", MIDDLE);
         return c;
     }
 
-    /** b0 400,40 / b1 100,80 / b2 160,0; c0 b1-b2 Source, c1 b1-b2 Target. */
+    /** b0 180,60 / b1 160,160 / b2 20,40; c0 b1-b2 Source, c1 b1-b2 Target. */
     static AutoRouteArmFixture.Ctx churn() {
         AutoRouteArmFixture.Ctx c = AutoRouteArmFixture.newView();
-        AutoRouteArmFixture.addHost(c, "b0", 400, 40, 120, 55);
-        AutoRouteArmFixture.addHost(c, "b1", 100, 80, 120, 55);
-        AutoRouteArmFixture.addHost(c, "b2", 160, 0, 120, 55);
-        labelled(c, "c0", "b1", "b2", "uses", SOURCE);
-        labelled(c, "c1", "b1", "b2", "notifies", TARGET);
+        AutoRouteArmFixture.addHost(c, "b0", 180, 60, 120, 55);
+        AutoRouteArmFixture.addHost(c, "b1", 160, 160, 120, 55);
+        AutoRouteArmFixture.addHost(c, "b2", 20, 40, 120, 55);
+        labelled(c, "c0", "b1", "b2", "notifies", SOURCE);
+        labelled(c, "c1", "b1", "b2", "sends orders", TARGET);
         return c;
     }
 
@@ -179,6 +216,18 @@ public class LabelsOnlyPassTest {
         AutoRouteArmFixture.addHost(c, "b", 500, 100, 100, 60);
         AutoRouteArmFixture.addHost(c, "c", 270, -200, 60, 60);
         AutoRouteArmFixture.addHost(c, "d", 270, 400, 60, 60);
+        labelled(c, "l", "a", "b", "sends orders", MIDDLE);
+        AutoRouteArmFixture.connect(c, "f", "rel-f", "obj-c-n", "obj-d-n");
+        return c;
+    }
+
+    /** l as in {@link #crossed}; an unlabelled line from x 230 to 370 between two 30 x 5 boxes whose top is {@code y}. */
+    static AutoRouteArmFixture.Ctx beside(int y) {
+        AutoRouteArmFixture.Ctx c = AutoRouteArmFixture.newView();
+        AutoRouteArmFixture.addHost(c, "a", 0, 100, 100, 60);
+        AutoRouteArmFixture.addHost(c, "b", 500, 100, 100, 60);
+        AutoRouteArmFixture.addHost(c, "c", 200, y, 30, 5);
+        AutoRouteArmFixture.addHost(c, "d", 370, y, 30, 5);
         labelled(c, "l", "a", "b", "sends orders", MIDDLE);
         AutoRouteArmFixture.connect(c, "f", "rel-f", "obj-c-n", "obj-d-n");
         return c;

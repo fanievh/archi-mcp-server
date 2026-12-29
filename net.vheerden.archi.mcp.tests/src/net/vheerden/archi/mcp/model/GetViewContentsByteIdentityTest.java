@@ -25,7 +25,8 @@ import com.archimatetool.model.IDiagramModelGroup;
  * <p>Those views must read exactly as they always did in every format: the arrays the read gained are
  * absent when a view holds nothing of their kind, and the walk that finds them visits the objects and
  * connections it always visited in the same order. The expected strings were recorded from the build
- * before the walk moved out of the accessor and before any of those arrays existed.</p>
+ * before the walk moved out of the accessor and before any of those arrays existed. The two dry-run figures are newer:
+ * they were recorded when the estimate started to measure the elements it would return.</p>
  */
 public class GetViewContentsByteIdentityTest {
 
@@ -224,14 +225,14 @@ public class GetViewContentsByteIdentityTest {
             + "ement ID for detailed information\"],\"_meta\":{\"modelVersion\":\"_\",\"resultCount\":12,\"totalCount\":12"
             + ",\"isTruncated\":false,\"sessionActive\":true}}";
     private static final String DRY_RUN =
-            "{\"dryRun\":{\"estimatedResultCount\":12,\"estimatedTokens\":2449,\"recommendedPreset\":\"standard\",\"reco"
-            + "mmendation\":\"Medium result set (12 items, ~2449 tokens at standard). Consider using limit parame"
+            "{\"dryRun\":{\"estimatedResultCount\":12,\"estimatedTokens\":2109,\"recommendedPreset\":\"standard\",\"reco"
+            + "mmendation\":\"Medium result set (12 items, ~2109 tokens at standard). Consider using limit parame"
             + "ter for paginated retrieval.\"},\"nextSteps\":[\"Execute the query without dryRun to retrieve result"
             + "s\",\"Use fields=minimal to reduce token usage\",\"Use exclude=['visualMetadata','connections'] to o"
             + "mit position and routing data\"],\"_meta\":{\"modelVersion\":\"_\",\"dryRun\":true,\"sessionActive\":true}}";
     private static final String DRY_RUN_EXCLUDED =
-            "{\"dryRun\":{\"estimatedResultCount\":12,\"estimatedTokens\":1188,\"recommendedPreset\":\"standard\",\"reco"
-            + "mmendation\":\"Small result set (12 items, ~1188 tokens at standard). Safe to execute as-is.\"},\"ne"
+            "{\"dryRun\":{\"estimatedResultCount\":12,\"estimatedTokens\":848,\"recommendedPreset\":\"standard\",\"reco"
+            + "mmendation\":\"Small result set (12 items, ~848 tokens at standard). Safe to execute as-is.\"},\"ne"
             + "xtSteps\":[\"Execute the query without dryRun to retrieve results\"],\"_meta\":{\"modelVersion\":\"_\",\"d"
             + "ryRun\":true,\"sessionActive\":true}}";
     private static final String IMAGES_JSON =

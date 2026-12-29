@@ -8,12 +8,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Build-fired parity guard for the newest reason inside the published
@@ -35,8 +35,8 @@ import org.junit.Test;
  * at all. Each surface is narrowed to the single line or paragraph that enumerates, from an anchor
  * that must match exactly once.</p>
  *
- * <p><strong>The count is unchanged and is asserted so.</strong> This is a new reason inside branch
- * (d), not an eleventh branch, so the taxonomy still has ten of them —
+ * <p><strong>This reason does not count as a branch.</strong> It is one more reason inside branch
+ * (d), so the number of branches the descriptions state is that of the {@code REASON_*} constants —
  * {@code SpacingTerminationReasonDocSyncTest} owns that assertion and this guard must not be read
  * as widening the taxonomy.</p>
  */
@@ -118,17 +118,21 @@ public class NotPositionedReasonSurfaceParityTest {
 
     /**
      * The description clause must not be confused with the branch COUNT. This reason lives inside
-     * branch (d); adding it did not make an eleventh branch, and a surface that says otherwise is
-     * as wrong as one that omits the reason.
+     * branch (d), so it adds nothing to the number the served descriptions state.
      */
     @Test
-    public void shouldLeaveTheBranchCountAtTen_whenTheServedDescriptionsAreRead() {
-        String source = readRepoFile(HANDLER_SOURCE);
-        assertFalse("A served description now claims eleven termination branches. This reason is a "
-                        + "new entry inside branch (d), not a new branch.",
-                source.contains("eleven branches") || source.contains("ONE of eleven"));
-        assertTrue("The served descriptions no longer state the branch count at all.",
-                source.contains("ten branches"));
+    public void shouldNotCountThisReasonAsABranch_whenTheServedDescriptionsAreRead() {
+        // The branch enumeration moved with the long descriptions into the tools' guidance topics.
+        String source = readRepoFile(HANDLER_SOURCE) + net.vheerden.archi.mcp.registry.PublishedText.topic("apply-element-spacing-recommendations")
+                + net.vheerden.archi.mcp.registry.PublishedText.topic("apply-group-spacing-recommendations")
+                + net.vheerden.archi.mcp.registry.PublishedText.topic("apply-spacing-recommendations");
+        assertTrue("The served descriptions must state the number of termination branches, and that "
+                        + "is the number of reason constants, without this one.",
+                source.contains("ONE of " + SpacingTerminationReasonDocSyncTest.branchCountWord()
+                        + " branches"));
+        assertFalse("This reason is an entry inside branch (d), not a branch of its own.",
+                SpacingTerminationReasonDocSyncTest.branches().contains(
+                        SpacingEntryGuardTermination.CONTAINERS_NOT_POSITIONED_BY_THIS_TOOL));
     }
 
     // ---- helpers ---------------------------------------------------------------------------------
@@ -194,21 +198,7 @@ public class NotPositionedReasonSurfaceParityTest {
     }
 
     private static String readRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.read(relative);
     }
 
     private static String readClasspathResource(String resourcePath) {

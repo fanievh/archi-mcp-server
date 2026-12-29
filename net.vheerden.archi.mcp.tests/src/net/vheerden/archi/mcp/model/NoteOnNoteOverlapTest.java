@@ -107,7 +107,7 @@ public class NoteOnNoteOverlapTest {
         assertEquals(apart.layoutRating(), stacked.layoutRating());
         assertEquals(apart.routingRating(), stacked.routingRating());
         assertEquals(apart.ratingBreakdown(), stacked.ratingBreakdown());
-        assertEquals(22, stacked.ratingBreakdown().size());
+        assertEquals(23, stacked.ratingBreakdown().size());
         for (String key : stacked.ratingBreakdown().keySet()) {
             assertFalse("no breakdown key for an informational count: " + key,
                     key.toLowerCase(java.util.Locale.ROOT).contains("noteonnote"));

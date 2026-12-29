@@ -1,0 +1,35 @@
+# adjust-view-spacing
+
+The full reference for `adjust-view-spacing`: its description and every parameter text, in the longer form the tool list carried before it was shortened. The tool's own description keeps its purpose, its required parameters and its warnings; read this for the detail behind them.
+
+## Description
+
+[Mutation] Increase spacing between elements within groups, group padding, and inter-group gaps while preserving layout topology. Automatically re-routes connections after inflation (if any exist — works on views with or without connections). Use when assess-layout reports coincident segments or tight spacing on a grouped view, or when elements are too tightly packed for visual clarity. All three deltas are additive — specify only the dimensions you want to inflate. Set recursive=false to inflate only top-level containers (default true inflates nested ones too). A container is either a native view group or an ArchiMate Grouping element; both are inflated. An ArchiMate element holding children (a role drawn as a swimlane, a Node holding its components) is not one: on a view whose only containers are such elements the call refuses with INVALID_PARAMETER naming them, and layout-within-group spaces the elements inside one. ORDERED VIEWS (viewpoint implementation_migration or migration), deltas of 0 or more: nothing is arranged again. Elements whose left edges or centres are within 2 px share a column, across containers and nesting levels, and stay in it; each container keeps its left-to-right order and the gaps it leaves; stacked containers move apart vertically. There `elementsRepositioned` counts only what moved. A negative delta is handled as on other views. The entire operation (inflate + re-route) is a single undo step. Under approval mode nothing is applied; the measured change waits for the human. When `interElementDelta` is OMITTED (parameter not provided) AND the view has a problematic spacing-related metric (`coincidentSegmentCount > 2` OR `connectionEdgeCoincidenceCount > 4`), the tool derives a heuristic-driven default from the view's connection count instead of using 0. Heuristic targets per connection count: ≤15 → 60 px element spacing; 16-30 → 80 px; >30 → 100 px (`archimate://reference/archimate-view-patterns` Pre-Layout Planning §2). Pass `interElementDelta: 0` explicitly to suppress default-resolution. The response DTO's `defaultResolutionReason` field reports whether default-resolution fired and which trigger metric and heuristic tier produced the value. A container it grew that now overlaps a sibling it did not overlap before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the siblings in remediationViolatorIds); nothing is moved to make room. In a batch or pending approval it is measured against the view as it stands and says so. `resizedAncestors` names any enclosing group the OVERFLOW CASCADE grew underneath this inflation — spacing a group's contents can push one past an enclosing group's edge, and that group is then widened to keep containing it, up several levels — each entry carrying the id and the rectangle it ended at, so a container you never named does not change size silently. It is built from that cascade ALONE: a group this tool re-fits to its own contents without anything overflowing is NOT in it — that re-fit is reported in `resizedElements` instead. Omitted when nothing grew, and it reports observations: a group recomputed to an unchanged rectangle is not listed. That cascade walks NATIVE view groups only: an ArchiMate Grouping or element acting as a container does not grow to fit contents that grew inside it, so it can be left too small — check it with assess-layout and close it with resize-elements-to-fit. `resizedElements` names every object whose SIZE this call changed, each with the rectangle it landed at. It does not matter which mechanism changed it: a grid arrangement handing every cell the width of the widest element in it, a nested container this same call re-fitted, an enclosing group the overflow cascade grew, and a container re-fitted to its own inflated contents are all in the one list. That last one includes a TOP-LEVEL container, which is usually the largest single resize of the call: the fit is bidirectional, so a group left far roomier than its contents SHRINKS to them even though you asked only to increase spacing. Only the grid mechanism is arrangement-specific: the re-fits fire on row and column arrangements too, where the arrangement itself preserves sizes exactly. `elementsRepositioned` counts children PLACED, moved or not and resized or not, so it can never tell you either happened. It is an observation — an object re-written to the size it already had does not appear — and it is omitted entirely when empty. An object that only MOVED and kept its size is not in it: this list is about size alone. The two lists are NOT disjoint: a nested group this call re-fits and the cascade then grows again is named in both, and both carry the same final rectangle. In a batch or pending approval nothing has executed, so both lists are projections of what WOULD land rather than state the model holds, and the entity is nested under 'preview' — do not read them as applied. Related: assess-layout (diagnose spacing issues), optimize-group-order (reorder elements to reduce crossings), auto-route-connections (route-only without spacing change), apply-element-spacing-recommendations (the explicit-opt-in convenience-tool surface for the same heuristic; useful when you want a `dryRun` preview or the full before/after envelope). Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.
+
+**Anchored objects:** an object anchored to something this call moves or re-sizes goes along with it and is listed in `movedObjects`.
+
+## Parameters
+
+### `viewId`
+
+ID of the view to adjust spacing on
+
+### `interElementDelta`
+
+Pixels to add between elements within each group. Positive values increase spacing, negative values decrease. The delta is added to the current detected spacing. Default 0 (no change).
+
+### `paddingDelta`
+
+Pixels to add to group edge padding (gap between group boundary and its children). Positive values increase padding. Default 0.
+
+### `interGroupDelta`
+
+Pixels to add between each pair of adjacent groups. Groups are pushed apart along their dominant axis (horizontal or vertical). Default 0.
+
+### `recursive`
+
+When true (default), inflates nested subgroups too — elements inside subgroups are repositioned with the same deltas, and subgroups resize to fit. Set false to inflate only top-level groups (nested subgroup internals remain unchanged).
+
+### `modelId`
+
+The id of the open model this call acts on (get-models lists them). Optional while one model is open. With two or more open, a change that names none is refused, while a read follows the model active in Archi. Inside a batch it defaults to the batch's model; a change naming a different model is refused, while a read may name any open model.

@@ -34,6 +34,9 @@ import net.vheerden.archi.mcp.session.SessionManager;
  */
 public class ResourceHandlerTest {
 
+	/** The fourteen guidance resources, plus one full-reference topic per shortened tool and the shared-parameters topic. */
+	private static final int RESOURCE_COUNT = 14 + ResourceHandler.TOOL_TOPICS.size() + 1;
+
 	private ResourceRegistry registry;
 
 	@Before
@@ -49,7 +52,7 @@ public class ResourceHandlerTest {
 		handler.registerResources(registry);
 
 		// 8 prompts/reference resources + the 6-file viewpoint recipe library (recipes/index + 5 family pages); count bumped.
-		assertEquals(14, registry.getResourceCount());
+		assertEquals(RESOURCE_COUNT, registry.getResourceCount());
 	}
 
 	@Test
@@ -66,7 +69,7 @@ public class ResourceHandlerTest {
 		handler.registerResources(registry);
 
 		// 8 prompts/reference + 6 recipe-library resources; see shouldRegisterAllResources_whenFilesExist.
-		assertEquals(14, handler.getCachedResourceCount());
+		assertEquals(RESOURCE_COUNT, handler.getCachedResourceCount());
 	}
 
 	@Test
@@ -282,8 +285,8 @@ public class ResourceHandlerTest {
 				handler.getCachedResourceCount() > 0);
 
 		// 8 prompts/reference + 6 recipe-library resources (recipes/index + 5 family pages); count bumped.
-		assertEquals("All 14 resource files should load in PDE", 14, handler.getCachedResourceCount());
-		assertEquals(14, registry.getResourceCount());
+		assertEquals("Every resource file should load in PDE", RESOURCE_COUNT, handler.getCachedResourceCount());
+		assertEquals(RESOURCE_COUNT, registry.getResourceCount());
 
 		// Verify model-exploration-guide content
 		McpSchema.ReadResourceRequest request = new McpSchema.ReadResourceRequest(
@@ -312,8 +315,13 @@ public class ResourceHandlerTest {
 				viewPatternsContent.text().contains("Manhattan"));
 		assertTrue("Should contain group composition section",
 				viewPatternsContent.text().contains("Group Composition"));
-		assertTrue("Should contain algorithm reference section",
-				viewPatternsContent.text().contains("Algorithm Reference"));
+		for (String tool : List.of("`auto-layout-and-route`", "`layout-flat-view`", "`arrange-groups`")) {
+			assertTrue("Should name the layout tool " + tool, viewPatternsContent.text().contains(tool));
+		}
+		for (String removed : List.of("`spring`", "`radial`", "`horizontal-tree`", "`organic`", "`spacious`",
+				"`elementSpacing`")) {
+			assertFalse("No tool takes " + removed, viewPatternsContent.text().contains(removed));
+		}
 
 		// The resource must not merely forbid connection lineStyle — it must name the idiom that
 		// works. An agent told only "no" substitutes something arbitrary; a real run substituted
@@ -364,7 +372,7 @@ public class ResourceHandlerTest {
 		TestableResourceHandler handler = new TestableResourceHandler(true);
 		handler.registerResources(registry);
 
-		assertEquals(3, registry.getResourceTemplateCount());
+		assertEquals(4, registry.getResourceTemplateCount());
 
 		List<String> templates = registry.getResourceTemplateSpecifications().stream()
 				.map(spec -> spec.resourceTemplate().uriTemplate())
@@ -373,7 +381,8 @@ public class ResourceHandlerTest {
 		assertEquals(List.of(
 				"archimate://prompts/{name}",
 				"archimate://recipes/{name}",
-				"archimate://reference/{name}"), templates);
+				"archimate://reference/{name}",
+				"archimate://tools/{name}"), templates);
 	}
 
 	/**
@@ -405,7 +414,7 @@ public class ResourceHandlerTest {
 		handler.registerResources(registry);
 
 		assertEquals("templates must be additive, never a replacement",
-				14, registry.getResourceCount());
+				RESOURCE_COUNT, registry.getResourceCount());
 		for (McpServerFeatures.SyncResourceSpecification spec : registry.getResourceSpecifications()) {
 			McpSchema.ReadResourceResult read = handler.handleReadResource(
 					null, new McpSchema.ReadResourceRequest(spec.resource().uri()));
@@ -478,7 +487,7 @@ public class ResourceHandlerTest {
 
 		assertEquals("the tool-side handler must load its own content, not depend on the "
 				+ "resource-side instance having filled a cache it cannot see",
-				14, resources.size());
+				RESOURCE_COUNT, resources.size());
 	}
 
 	@Test
@@ -489,9 +498,9 @@ public class ResourceHandlerTest {
 		Map<String, Object> envelope = invoke(commands, Map.of());
 		Map<?, ?> result = (Map<?, ?>) envelope.get("result");
 
-		assertEquals(14, ((Number) result.get("count")).intValue());
+		assertEquals(RESOURCE_COUNT, ((Number) result.get("count")).intValue());
 		List<?> resources = (List<?>) result.get("resources");
-		assertEquals(14, resources.size());
+		assertEquals(RESOURCE_COUNT, resources.size());
 		for (Object entry : resources) {
 			Map<?, ?> row = (Map<?, ?>) entry;
 			assertTrue("catalogue row must name its uri", ((String) row.get("uri")).startsWith("archimate://"));

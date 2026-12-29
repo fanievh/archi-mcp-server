@@ -30,6 +30,7 @@ import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelGroup;
 import com.archimatetool.model.IFolder;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.dto.BulkMutationResult;
 import net.vheerden.archi.mcp.response.dto.BulkOperation;
 import net.vheerden.archi.mcp.response.dto.LayoutWithinGroupResultDto;
@@ -367,7 +368,7 @@ public class CascadeOverlapWarningTest {
         String facade = readProductionSource("model/ArchiModelAccessorImpl.java");
         assertEquals("add-to-view and both update-view-object paths", 3,
                 countOf(facade, "CascadeOverlapWarning.forMoves("));
-        assertEquals("layout-within-group and adjust-view-spacing", 2,
+        assertEquals("layout-within-group, and adjust-view-spacing for its call and its approve reply", 3,
                 countOf(facade, "CascadeOverlapWarning.forCommand("));
         assertEquals("resize-elements-to-fit", 1, countOf(facade, "CascadeOverlapWarning.forGroups("));
         assertEquals("auto-route-connections", 1, countOf(facade, "CascadeOverlapWarning.emitInto("));
@@ -387,21 +388,7 @@ public class CascadeOverlapWarningTest {
     }
 
     private static String readProductionSource(String relativePath) {
-        for (String candidate : new String[]{
-                "../net.vheerden.archi.mcp/src", "net.vheerden.archi.mcp/src"}) {
-            java.nio.file.Path path =
-                    java.nio.file.Paths.get(candidate, "net/vheerden/archi/mcp", relativePath);
-            if (java.nio.file.Files.isRegularFile(path)) {
-                try {
-                    return new String(java.nio.file.Files.readAllBytes(path),
-                            java.nio.charset.StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("Could not resolve " + relativePath
-                + " — this gate cannot silently cover nothing");
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/" + relativePath);
     }
 
     private static class StubEditorModelManager implements IEditorModelManager {

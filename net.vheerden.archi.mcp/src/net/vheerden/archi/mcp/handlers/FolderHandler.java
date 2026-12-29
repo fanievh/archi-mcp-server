@@ -2,7 +2,6 @@ package net.vheerden.archi.mcp.handlers;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -103,11 +102,7 @@ public class FolderHandler {
         Map<String, Object> excludeItems = new LinkedHashMap<>();
         excludeItems.put("type", "string");
         excludeProp.put("items", excludeItems);
-        excludeProp.put("description", "Fields to exclude from folder data. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, layer, type, "
-                + "viewpointType, folderPath, visualMetadata. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("folder data", FieldSelector.FOLDER_EXCLUDE_FIELDS));
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("parentId", parentIdProp);
@@ -157,29 +152,7 @@ public class FolderHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = request.arguments().get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
-                }
+                excludeParam = ToolArguments.excludeFields(request.arguments(), FieldSelector.FOLDER_EXCLUDE_FIELDS);
             }
 
             // Merge with session field selection
@@ -330,11 +303,7 @@ public class FolderHandler {
         Map<String, Object> excludeItems = new LinkedHashMap<>();
         excludeItems.put("type", "string");
         excludeProp.put("items", excludeItems);
-        excludeProp.put("description", "Fields to exclude from folder data. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, layer, type, "
-                + "viewpointType, folderPath, visualMetadata. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("folder data", FieldSelector.FOLDER_EXCLUDE_FIELDS));
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("rootId", rootIdProp);
@@ -390,14 +359,7 @@ public class FolderHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = request.arguments().get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
+                excludeParam = ToolArguments.excludeFields(request.arguments(), FieldSelector.FOLDER_EXCLUDE_FIELDS);
             }
 
             // Validate depth
@@ -409,21 +371,6 @@ public class FolderHandler {
                         "Use depth=1 for immediate children only, or omit for full tree",
                         null);
                 return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
-                }
             }
 
             // Merge with session field selection

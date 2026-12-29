@@ -14,7 +14,6 @@ import org.slf4j.LoggerFactory;
 
 import com.archimatetool.model.IArchimateDiagramModel;
 import com.archimatetool.model.IArchimateModel;
-import com.archimatetool.model.IArchimateRelationship;
 import com.archimatetool.model.IBounds;
 import com.archimatetool.model.IConnectable;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
@@ -25,6 +24,7 @@ import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelGroup;
 import com.archimatetool.model.IDiagramModelNote;
 import com.archimatetool.model.IDiagramModelObject;
+import com.archimatetool.model.IFontAttribute;
 import com.archimatetool.model.IJunction;
 import com.archimatetool.model.ITextPosition;
 
@@ -79,13 +79,14 @@ final class AssessmentCollector {
             double labelTextWidth = 0.0;
             if (name != null && !name.isEmpty() && !isGroup && !isNote) {
                 try {
-                    labelTextWidth = ElementSizer.measureText(name).textWidth();
+                    labelTextWidth = ElementSizer.measureText(name,
+                            child instanceof IFontAttribute font ? font.getFont() : null).textWidth();
                 } catch (Exception | SWTError e) {
                     // SWTError as well as Exception: a display-less Display.getDefault() raises
                     // one or the other depending on the platform, and an Error escapes a catch
                     // written only for Exception — which is what took the headless lane down once
                     // a placement path reached this walk. Same pairing, and the same reasoning, as
-                    // ElementSizer.fitTextBoxHeightToContentOrElse. The fallback is honest: the
+                    // NoteTextFit.neededNoteHeightOrUnmeasured. The fallback is honest: the
                     // one field that could not be measured stays at its zero sentinel and every
                     // geometric field on the node is unaffected.
                     logger.warn("Failed to measure text for '{}': {}", CallerText.logged(name), CallerText.loggedMessage(e.getMessage()));
@@ -151,30 +152,18 @@ final class AssessmentCollector {
                 }
             }
 
-            // For notes, pre-compute the wrapped height the content needs at the note's
-            // CURRENT width — mirroring the auto-fit path (ArchiModelAccessorImpl note
-            // sizing: width - HORIZONTAL_TEXT_INSET, LABEL_VERTICAL_PADDING, cap
-            // MAX_NOTE_HEIGHT) so the assessor can flag clipped notes by pure geometry.
-            // Real SWT measurement (no LABEL_RENDER_WIDTH_FACTOR fudge). Stored content is
-            // already the rendered form (escapes interpreted at write time) — measure as-is.
-            // minHeight=1 so the floor never masks a clip. 0.0 for non-notes / empty content.
+            // For notes, pre-compute the height Archi needs to draw all of the text it shows, at the
+            // note's current width and in its own font, so the assessor can flag a cut note by pure
+            // geometry. Not capped where the server's fit is: a note the cap stopped is cut too.
+            // 0.0 for a non-note, for a blank one (it draws nothing that could be cut), for a legend (it lays
+            // out its items, not its text, and the height warning skips it too) and where the text cannot be
+            // measured.
             double noteRequiredHeight = 0.0;
-            if (isNote && child instanceof IDiagramModelNote note) {
-                String content = note.getContent();
-                // isBlank (not isEmpty): a whitespace-only note renders empty — nothing to
-                // clip — so leave it at the 0.0 skip sentinel rather than measuring a stray line.
-                if (content != null && !content.isBlank()) {
-                    try {
-                        int noteContentWidth = Math.max(1, (int) w - ElementSizer.HORIZONTAL_TEXT_INSET);
-                        noteRequiredHeight = ElementSizer.fitTextBoxHeightToContent(
-                                content, noteContentWidth, ElementSizer.LABEL_VERTICAL_PADDING,
-                                1, ElementSizer.MAX_NOTE_HEIGHT);
-                    } catch (Exception | SWTError e) {
-                        // Measures through the same SWT path as the label above, so it carries the
-                        // same Error-vs-Exception hazard and takes the same guard.
-                        logger.warn("Failed to measure note content for id={}: {}",
-                                child.getId(), CallerText.loggedMessage(e.getMessage()));
-                    }
+            if (child instanceof IDiagramModelNote note && !note.isLegend()) {
+                String drawn = NoteTextFit.drawnText(note, null, null);
+                if (drawn != null && !drawn.isBlank()) {
+                    noteRequiredHeight = Math.max(0,
+                            NoteTextFit.neededNoteHeightOrUnmeasured(drawn, (int) w, note.getFont()));
                 }
             }
 
@@ -206,21 +195,25 @@ final class AssessmentCollector {
             // the receiver: IDiagramModelConnection ALSO has a getTextPosition(), meaning the
             // label's position along the connection — a different feature with the same name.
             // This one is the OBJECT's, via ITextPosition.
-            int textPosition = child instanceof ITextPosition tp
-                    ? tp.getTextPosition()
-                    : AssessmentNode.TEXT_POSITION_TOP;
+            int textPosition = textPosition(child);
 
             nodes.add(new AssessmentNode(child.getId(),
                     absX, absY, w, h, parentId, isGroup, isNote,
                     name, labelTextWidth, imgPath, imgPosition, noteRequiredHeight,
                     imageNaturalWidth, imageNaturalHeight, isJunction, child.getFillColor(),
-                    isContainer, textAlignment, textPosition));
+                    isContainer, textAlignment, textPosition,
+                    DrawnTitle.of(child, (int) w, (int) h, labelTextWidth, imgPath != null)));
 
             if (child instanceof IDiagramModelContainer nested) {
                 collectAssessmentNodesRecursive(nested, child.getId(),
                         absX, absY, nodes);
             }
         }
+    }
+
+    /** Where in its box the object's name is drawn, from top to bottom; an object that cannot say is at the top. */
+    static int textPosition(IDiagramModelObject object) {
+        return object instanceof ITextPosition placed ? placed.getTextPosition() : AssessmentNode.TEXT_POSITION_TOP;
     }
 
     static List<AssessmentConnection> collectAssessmentConnections(
@@ -233,12 +226,12 @@ final class AssessmentCollector {
      * Collects the view's connections with reconstructed paths, deciding each label's visibility by
      * {@link LabelVisibilityReadback#isShown}.
      *
-     * @param queuedVisibility connection id → visibility a queued command will set, or null outside
+     * @param queued the visibility and names a queued command will set, or null outside
      *                         batch mode, in which case the model's visibility is read
      */
     static List<AssessmentConnection> collectAssessmentConnections(
             IArchimateDiagramModel diagramModel,
-            List<AssessmentNode> nodes, Map<String, Boolean> queuedVisibility) {
+            List<AssessmentNode> nodes, QueuedLabels queued) {
         Map<String, AssessmentNode> nodeMap = new LinkedHashMap<>();
         for (AssessmentNode node : nodes) {
             nodeMap.put(node.id(), node);
@@ -311,12 +304,8 @@ final class AssessmentCollector {
             // reserves no label box: an unrendered label cannot overlap anything, so resolve it to
             // empty and let the assessor's empty-label guard skip it. Keeps label
             // suppression an honest escape hatch and matches the layout-reservation path.
-            String labelText = "";
-            if (LabelVisibilityReadback.isShown(conn, queuedVisibility)
-                    && conn instanceof IDiagramModelArchimateConnection archConn) {
-                IArchimateRelationship rel = archConn.getArchimateRelationship();
-                labelText = (rel != null && rel.getName() != null) ? rel.getName() : "";
-            }
+            String labelText = conn instanceof IDiagramModelArchimateConnection archConn
+                    ? LabelVisibilityReadback.drawnLabelText(archConn, queued) : "";
             int textPosition = conn.getTextPosition();
             // The applied "Label Offset" anchor (CENTER on a platform without the feature): every label
             // detector scores a Middle label where this offset draws it.

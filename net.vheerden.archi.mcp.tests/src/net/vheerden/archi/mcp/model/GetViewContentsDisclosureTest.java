@@ -2,16 +2,11 @@ package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Pins the sentences that tell a caller what {@code get-view-contents} returns for the objects it used to
@@ -31,7 +26,7 @@ public class GetViewContentsDisclosureTest {
     @Before
     public void setUp() throws Exception {
         f = new ViewContentsFixture("model-view-contents-disclosure");
-        description = f.tool("get-view-contents").description();
+        description = net.vheerden.archi.mcp.registry.PublishedText.of(f.tool("get-view-contents"));
     }
 
     @After
@@ -103,8 +98,8 @@ public class GetViewContentsDisclosureTest {
 
     @Test
     public void dryRun_shouldSayTheEstimateIsForTheFormatAskedFor() {
-        String dryRun = String.valueOf(((java.util.Map<?, ?>) f.tool("get-view-contents").inputSchema().properties()
-                .get("dryRun")).get("description"));
+        String dryRun = net.vheerden.archi.mcp.registry.PublishedText.withTopic("get-view-contents", ((java.util.Map<?, ?>) f.tool("get-view-contents")
+                .inputSchema().properties().get("dryRun")).get("description"));
         assertContains(dryRun, "The estimate is for the format asked for: json and summary are charged the json "
                 + "estimate, and graph and tree add what their responses carry beyond the json one.");
         assertContains(dryRun, "A tree carries every array whatever exclude names, so its estimate does too.");
@@ -147,7 +142,8 @@ public class GetViewContentsDisclosureTest {
 
     @Test
     public void removeFromView_shouldNameThePlainConnectionArray() {
-        assertContains(f.tool("remove-from-view").inputSchema().properties().get("viewObjectId").toString(),
+        assertContains(net.vheerden.archi.mcp.registry.PublishedText.withTopic("remove-from-view",
+                f.tool("remove-from-view").inputSchema().properties().get("viewObjectId")),
                 "a viewConnectionId from connections or nonArchimateConnections");
     }
 
@@ -184,8 +180,8 @@ public class GetViewContentsDisclosureTest {
     @Test
     public void assessLayout_shouldPublishTheBoundTheFrameTestDerives() {
         // AbsoluteBendpointFrameTest derives and reaches this bound; the description and README state it.
-        assertContains(f.tool("assess-layout").description(), "That difference is bounded by 1.5 px");
-        assertContains(f.tool("assess-layout").description(), "It is exactly 1 px for a lone bendpoint "
+        assertContains(net.vheerden.archi.mcp.registry.PublishedText.of(f.tool("assess-layout")), "That difference is bounded by 1.5 px");
+        assertContains(net.vheerden.archi.mcp.registry.PublishedText.of(f.tool("assess-layout")), "It is exactly 1 px for a lone bendpoint "
                 + "and 0.5 + n/(n+1) px whenever n+1 is a power of two (1.25 at three, 1.375 at seven), and "
                 + "reaches 1.5 px at every other count.");
         assertContains(read("README.md"), "by up to 1.5 px — exactly 1.0 at one bendpoint, `0.5 + n/(n + 1)` "
@@ -220,16 +216,6 @@ public class GetViewContentsDisclosureTest {
 
     /** A file at the repository root, from either working directory the harness runs tests in. */
     private static String read(String repoPath) {
-        for (Path path : new Path[] {Paths.get(repoPath), Paths.get("..", repoPath)}) {
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError(repoPath + " resolved from neither the repository root nor a bundle "
-                + "(cwd " + Paths.get("").toAbsolutePath() + ")");
+        return RepoFiles.read(repoPath);
     }
 }

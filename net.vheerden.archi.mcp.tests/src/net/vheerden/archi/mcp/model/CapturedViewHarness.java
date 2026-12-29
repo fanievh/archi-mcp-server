@@ -182,6 +182,81 @@ final class CapturedViewHarness {
         return route(c, (dto, accessor) -> dto);
     }
 
+    /** Routes the whole view with {@code force}: violated routes are written too. */
+    static AutoRouteResultDto forced(Ctx c) {
+        StubEditorModelManager mgr = new StubEditorModelManager();
+        mgr.models = List.of(c.model);
+        ArchiModelAccessorImpl accessor = new ArchiModelAccessorImpl(mgr, dispatcher(c.model));
+        try {
+            return accessor.autoRouteConnections(SESSION, VIEW_ID, null, "orthogonal",
+                    true, false, 0, 0, null).entity();
+        } finally {
+            accessor.dispose();
+        }
+    }
+
+    /** Lays the whole view out with {@code auto-layout-and-route} in {@code mode}. */
+    static net.vheerden.archi.mcp.response.dto.AutoLayoutAndRouteResultDto layout(Ctx c, String mode,
+            String targetRating) {
+        ArchiModelAccessorImpl accessor = stackedAccessor(c);
+        try {
+            return accessor.autoLayoutAndRoute(SESSION, VIEW_ID, mode, "DOWN", 50, targetRating, null, null)
+                    .entity();
+        } finally {
+            accessor.dispose();
+        }
+    }
+
+    /** Runs {@code apply-spacing-recommendations} on the whole view with {@code scope}. */
+    static net.vheerden.archi.mcp.response.dto.ApplySpacingRecommendationsResultDto spacing(Ctx c, String scope) {
+        ArchiModelAccessorImpl accessor = stackedAccessor(c);
+        try {
+            return accessor.applySpacingRecommendations(SESSION, VIEW_ID, scope, false, null, null).entity();
+        } finally {
+            accessor.dispose();
+        }
+    }
+
+    /** Runs one of the spacing tools through an accessor whose steps can apply and undo headless. */
+    static <T> T withStack(Ctx c, java.util.function.Function<ArchiModelAccessorImpl, T> call) {
+        ArchiModelAccessorImpl accessor = stackedAccessor(c);
+        try {
+            return call.apply(accessor);
+        } finally {
+            accessor.dispose();
+        }
+    }
+
+    /**
+     * An accessor over {@code c} whose writes go to a plain command stack: the layout and spacing
+     * loops apply, assess and undo, and production marshals each onto the SWT display, which a
+     * headless run has not got.
+     */
+    private static ArchiModelAccessorImpl stackedAccessor(Ctx c) {
+        StubEditorModelManager mgr = new StubEditorModelManager();
+        mgr.models = List.of(c.model);
+        org.eclipse.gef.commands.CommandStack stack = new org.eclipse.gef.commands.CommandStack();
+        MutationDispatcher stacked = new MutationDispatcher(() -> c.model) {
+            @Override
+            public void dispatchImmediate(Command command) {
+                stack.execute(plain(command));
+            }
+            @Override
+            protected void dispatchCommand(Command command) {
+                stack.execute(plain(command));
+            }
+            @Override
+            public UndoRedoState undo(int steps) {
+                for (int i = 0; i < steps && stack.canUndo(); i++) {
+                    stack.undo();
+                }
+                return null;
+            }
+        };
+        stacked.setApprovalModeProvider(() -> false);
+        return new EffectiveStateContractTest.HeadlessSeamAccessor(mgr, stacked);
+    }
+
     /** Routes the whole view with the tool's defaults but the given {@code autoNudge}. */
     static AutoRouteResultDto routeWith(Ctx c, boolean autoNudge) {
         StubEditorModelManager mgr = new StubEditorModelManager();
@@ -193,6 +268,21 @@ final class CapturedViewHarness {
         } finally {
             accessor.dispose();
         }
+    }
+
+    /** {@code command} rebuilt as plain compounds, each attach guard kept with its re-check. */
+    private static Command plain(Command command) {
+        if (command instanceof RequireAttachedContainerCommand guard) {
+            return guard.withGuarded(plain(guard.getGuarded()));
+        }
+        if (command instanceof CompoundCommand compound) {
+            CompoundCommand flat = new CompoundCommand(compound.getLabel());
+            for (Object child : compound.getCommands()) {
+                flat.add(plain((Command) child));
+            }
+            return flat;
+        }
+        return command;
     }
 
     private static MutationDispatcher dispatcher(IArchimateModel target) {

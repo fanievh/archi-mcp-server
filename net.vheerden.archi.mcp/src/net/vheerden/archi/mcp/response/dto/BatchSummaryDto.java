@@ -21,10 +21,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * the commit left no undo step and the model as it was. It is null, and omitted, in every other
  * case.</p>
  *
- * <p>{@code boundModelId} / {@code boundModelName} name the model the batch was bound to, and are
- * set only on a rollback made while that model was not the active one (switched away from, or
- * closed). Such a rollback is always allowed, so this is what keeps the discard attributable; on
- * every other end-batch they are null and omitted.</p>
+ * <p>{@code boundModelId} / {@code boundModelName} name the model the batch was bound to, as recorded
+ * while the batch was open, and are set on every rollback, whichever model is active and even once the
+ * bound one has closed. A rollback is always allowed, so this is what keeps the discard attributable;
+ * on a commit they are null and omitted.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record BatchSummaryDto(

@@ -40,6 +40,7 @@ import com.archimatetool.model.IDiagramModelArchimateObject;
 import com.archimatetool.model.IFolder;
 import com.archimatetool.model.util.ArchimateModelUtils;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.ChangeElementTypeResultDto;
@@ -192,8 +193,10 @@ public class ChangeElementTypeOperationsTest {
     @Test
     public void shouldRefuseATypeThatNamesNoConcreteElementType() {
         ModelAccessException unknown = assertRefused(ErrorCode.INVALID_ELEMENT_TYPE,
-                "Invalid ArchiMate element type: Wizard (changes[0])", change("a", "Wizard"));
-        assertTrue(unknown.getMessage().startsWith("Invalid ArchiMate element type: "));
+                "Invalid ArchiMate element type: Wizard", change("a", "Wizard"));
+        assertEquals("the same message create-element gives", "Invalid ArchiMate element type: Wizard",
+                unknown.getMessage());
+        assertEquals("the position travels in details", "changes[0]", unknown.getDetails());
         assertRefused(ErrorCode.INVALID_ELEMENT_TYPE,
                 "Invalid ArchiMate element type: AssociationRelationship (changes[0]) is a relationship type",
                 change("a", "AssociationRelationship"));
@@ -206,6 +209,15 @@ public class ChangeElementTypeOperationsTest {
         assertRefused(ErrorCode.INVALID_ELEMENT_TYPE,
                 "Invalid ArchiMate element type: BusinessElement (changes[0]) is abstract",
                 change("a", "BusinessElement"));
+    }
+
+    @Test
+    public void shouldNameTheTypeAWrongCaseNameMeant_asCreateElementDoes() {
+        ModelAccessException wrongCase = assertRefused(ErrorCode.INVALID_ELEMENT_TYPE,
+                "Invalid ArchiMate element type: grouping", change("a", "grouping"));
+        assertEquals("Invalid ArchiMate element type: grouping", wrongCase.getMessage());
+        assertEquals("changes[0]", wrongCase.getDetails());
+        assertEquals("Did you mean 'Grouping'?", wrongCase.getSuggestedCorrection());
     }
 
     @Test
@@ -265,7 +277,7 @@ public class ChangeElementTypeOperationsTest {
     @Test
     public void shouldEchoAnUnusualIdEscaped() {
         assertRefused(ErrorCode.ELEMENT_NOT_FOUND, "Element not found: 'p\\nq' (changes[0])", change("p\nq", "X"));
-        assertRefused(ErrorCode.INVALID_ELEMENT_TYPE, "Invalid ArchiMate element type: 'W\\tz' (changes[0])",
+        assertRefused(ErrorCode.INVALID_ELEMENT_TYPE, "Invalid ArchiMate element type: 'W\\tz'",
                 change("a", "W\tz"));
     }
 
@@ -879,11 +891,6 @@ public class ChangeElementTypeOperationsTest {
     }
 
     private static Path repoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve(relative))) {
-            dir = dir.getParent();
-        }
-        assertNotNull("repository root not found above the working directory", dir);
-        return dir.resolve(relative);
+        return RepoFiles.path(relative);
     }
 }

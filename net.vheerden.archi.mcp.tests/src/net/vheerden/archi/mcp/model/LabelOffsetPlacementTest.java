@@ -24,8 +24,8 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
  * {@code assess-layout} counts clear.
  *
  * <p>Every fixture is a horizontal line from a source box at x 0..100 to a target box at x 900..1000, with
- * "abcdefgh" (96 px drawn, 20 tall) centred at x 500 on its line at Middle; an offset lifts it 15 px North or South,
- * 53 px East or West. Where a fixture blocks the Source and Target labels, boxes sb (x 110..240) and tb
+ * "abcdefgh" (54 px drawn, 15 tall) centred at x 500 on its line at Middle; an offset lifts it 12 px North or South,
+ * 32 px East or West. Where a fixture blocks the Source and Target labels, boxes sb (x 110..240) and tb
  * (x 760..890) cover them.</p>
  */
 public class LabelOffsetPlacementTest {
@@ -106,13 +106,14 @@ public class LabelOffsetPlacementTest {
     }
 
     /**
-     * Three parallel lines 12 px apart, their Middle labels on each other and clear of every box; the Source and
-     * Target labels are blocked. Offered the anchors, the outer two lift North and South and the middle one stays.
+     * Three parallel lines 9 px apart, their Middle labels on each other and clear of every box: neighbours share
+     * 6 px of their 15 px height, and the outer two are a 3 px near miss. The Source and Target labels are blocked.
+     * Offered the anchors, the outer two lift North and South, 6 px clear of the middle one, which stays.
      */
     @Test
     public void corridorLabels_areStaggered() {
-        View v = new View().line("c0", LABEL, 88, CENTRE).line("c1", LABEL, 100, CENTRE)
-                .line("c2", LABEL, 112, CENTRE).box(SB).box(TB);
+        View v = new View().line("c0", LABEL, 91, CENTRE).line("c1", LABEL, 100, CENTRE)
+                .line("c2", LABEL, 109, CENTRE).box(SB).box(TB);
 
         LabelPositionOptimizer.MultiTrialResult result = v.pick();
 
@@ -126,7 +127,7 @@ public class LabelOffsetPlacementTest {
 
     /**
      * The Middle label sits on a sliver x at y 97..99. North, first in order on a horizontal line, clears x but lies
-     * on the unlabelled line f at y 85 (and passes 2 px from x); South is clear of both, so South wins.
+     * on the unlabelled line f at y 85 (and passes 1.5 px from x); South is clear of both, so South wins.
      */
     @Test
     public void bestAnchor_notTheFirstThatClearsTheBox() {
@@ -163,8 +164,8 @@ public class LabelOffsetPlacementTest {
     @Test
     public void thePick_isDeterministic() {
         for (int run = 0; run < 3; run++) {
-            View v = new View().line("c0", LABEL, 88, CENTRE).line("c1", LABEL, 100, CENTRE)
-                    .line("c2", LABEL, 112, CENTRE).box(SB).box(TB);
+            View v = new View().line("c0", LABEL, 91, CENTRE).line("c1", LABEL, 100, CENTRE)
+                    .line("c2", LABEL, 109, CENTRE).box(SB).box(TB);
             LabelPositionOptimizer.MultiTrialResult result = v.pick();
             assertEquals("run " + run, Map.of("c0", NORTH, "c2", SOUTH), result.offsets());
             assertEquals("run " + run, 0.0, result.totalScore(), 0.0);
@@ -174,8 +175,8 @@ public class LabelOffsetPlacementTest {
     /** Where no offset ships the corridor keeps its overlaps: there is no anchor to pick. */
     @Test
     public void whereNoOffsetShips_noAnchorIsPicked() {
-        View v = new View().line("c0", LABEL, 88, CENTRE).line("c1", LABEL, 100, CENTRE)
-                .line("c2", LABEL, 112, CENTRE).box(SB).box(TB);
+        View v = new View().line("c0", LABEL, 91, CENTRE).line("c1", LABEL, 100, CENTRE)
+                .line("c2", LABEL, 109, CENTRE).box(SB).box(TB);
 
         LabelPositionOptimizer.MultiTrialResult result = v.pick(Set.of());
 
@@ -204,7 +205,7 @@ public class LabelOffsetPlacementTest {
      */
     @Test
     public void anAnchorThatClearsTheBoxOnlyOntoAPlacedLabel_doesNotRescueIt() {
-        RoutingRect m = new RoutingRect(470, 95, 60, 10, "m");
+        RoutingRect m = new RoutingRect(470, 96, 60, 8, "m");
         View alone = new View().line("c1", LABEL, S, T, 200, 800, 100, CENTRE).box(SB).box(TB).box(m);
         assertEquals("control: a clear anchor rescues it", Set.of(),
                 alone.pick(Set.of("c1")).unresolvableLabels());

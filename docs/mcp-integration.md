@@ -40,12 +40,16 @@ Each tool defines:
 - **Call handler**: `BiFunction<McpSyncServerExchange, CallToolRequest, CallToolResult>`
 - **Annotations**: `readOnlyHint` and, for a tool that can change something, `destructiveHint` (see below)
 
+### Server Instructions
+
+The `initialize` reply carries `instructions` on both transports: what the server is for, and the tools to look for in each main task (explore, create, build a view, lay out, check, start or save a model, undo, read guidance). A client that loads tools on demand shows the agent these instead of the tool definitions, so they are how the agent learns when to search. Claude Code cuts instructions at 4,096 characters, and a test keeps them within that. A read-only server sends its own text instead ([Read and Write Tools](#read-and-write-tools)).
+
 ### Read and Write Tools
 
 Every tool is classified once, in `handlers/ToolAccess.java`, as **READ** (never changes the model or writes to the server's disk) or **WRITE** (can change either, or exists only to serve such a change, as the batch and approval tools do). There is no default: a tool missing from the table cannot be registered. The classification is applied at registration, in every mode, as MCP tool annotations:
 
 - `readOnlyHint: true` on the 20 READ tools, `false` on the rest.
-- `destructiveHint: true` on the WRITE tools that remove or destroy something (the `delete-*` tools, `remove-from-view`, `clear-view` and `merge-elements`), `false` on the other WRITE tools, and absent on a READ tool, where the hint has no meaning.
+- `destructiveHint: true` on the WRITE tools that remove or destroy something (the `delete-*` tools, `remove-from-view`, `clear-view`, `merge-elements`, and `save-model`, which replaces a file's previous version), `false` on the other WRITE tools, and absent on a READ tool, where the hint has no meaning.
 
 Some clients use these hints to decide whether to ask before running a tool.
 
@@ -96,9 +100,20 @@ All tool responses use a consistent JSON envelope built by `ResponseFormatter`.
 }
 ```
 
+The example above is a full reply. By default the server sends compact replies (the **Full replies** setting, `mcp.server.fullReplies`, is `false`): a successful reply leaves out `nextSteps`, `_meta.sessionActive`, `_meta.resultCount` and `_meta.durationMs`, and `_meta` is left out when nothing remains in it. Its warnings, the steps that warned of a regression, an overflow, a cap, a shortened reply, failed operations or a change awaiting approval, and `_meta.warning`, are in a top-level `warnings` array, before `_meta`, present only when there is one. Fourteen tools are the exception on `nextSteps`, because their steps say what the call found, changed or left to fix, and how to deal with it: `assess-layout`, `detect-hub-elements`, `apply-spacing-recommendations`, `apply-element-spacing-recommendations`, `apply-group-spacing-recommendations`, `auto-layout-and-route`, `auto-route-connections`, `optimize-group-order`, `find-concept-usage`, `merge-elements`, `change-element-type`, `change-relationship-type`, `get-specialization-usage` and `delete-specialization`. Their compact reply keeps `nextSteps`, after `warnings`, without the steps that moved to `warnings`. A change reply (`update-element`, `update-relationship`, `update-view` and their `bulk-mutate` rows) leaves out the documentation and properties the call did not touch; a touched field shows the value the model now holds, a cleared documentation as `""`. In a `bulk-mutate` row, `effectiveElement` and `effectiveRelationship` leave out `id`, and `effectiveConnection` leaves out `viewConnectionId`: the row's `entityId` is that id. Error replies are the same in both modes. With **Full replies** on, every reply is as in v1.10, except that `assess-layout` also gives what to know about each metric with a finding in `nextSteps`.
+
+```json
+{
+  "result": { "id": "abc-123", "name": "Application Service", "type": "ApplicationService" },
+  "warnings": ["WARNING: Children overflow the group bounds."],
+  "_meta": { "modelVersion": "42", "isTruncated": false, "totalCount": 1,
+    "model": { "id": "model-1", "name": "Bank", "resolution": "sole-model" } }
+}
+```
+
 ### Which keys each envelope carries
 
-`ResponseFormatter` has one method per envelope shape, and every key below is written only where the table says. The registry then adds `durationMs` (and `model`, when the call acted on one) to every tool response, errors included.
+`ResponseFormatter` has one method per envelope shape, and every key below is written only where the table says. The registry then adds `durationMs` (and `model`, when the call acted on one) to every tool response, errors included. The table is the full reply; a compact success drops the rows the paragraph above names.
 
 | Key | Success (`formatSuccess`) | Graph (`formatGraph`) | Summary (`formatSummary`) | Error (`formatError`) | Error with extras (`formatErrorWithExtras`) | Dry run (`formatDryRun`) |
 |-----|---------|-------|---------|-------|------------------|---------|
@@ -116,14 +131,15 @@ All tool responses use a consistent JSON envelope built by `ResponseFormatter`.
 
 | Key | Meaning |
 |-----|---------|
-| `nextSteps` | Suggested next actions for the agent. Omitted, not empty, when the tool gives none. On a read-only server, entries naming a tool the server does not offer are dropped from a success response, which can leave an empty array |
+| `nextSteps` | Suggested next actions for the agent. Omitted, not empty, when the tool gives none. On a read-only server, entries naming a tool the server does not offer are dropped from a success response, which can leave an empty array. In compact replies only the fourteen tools named above have them |
 | `_meta.modelVersion` | The model's mutation counter as a decimal string (`"42"`); compare it as an integer (see below) |
-| `_meta.resultCount` / `totalCount` / `isTruncated` | Items in this response, items available, and whether the response holds fewer than are available |
+| `_meta.resultCount` / `totalCount` / `isTruncated` | Items in this response, items available, and whether the response holds fewer than are available. On `bulk-mutate` these count operations, and `isTruncated: true` means the rows were shortened, never that one is missing ([Large bulk-mutate replies](#large-bulk-mutate-replies)) |
 | `_meta.edgeCount` | Edges in a graph response |
-| `_meta.dryRun` | Marks a cost estimate, which carries no result |
-| `_meta.sessionActive` | Always `true`. It carries no information and is kept so existing clients do not break |
+| `_meta.dryRun` | Marks a cost estimate, which carries no result ([Dry runs](#dry-runs)) |
+| `_meta.sessionActive` | Always `true`. It carries no information; a compact success leaves it out, and full replies and errors keep it so existing clients do not break |
+| `warnings` | Compact success replies only: the warnings among the next steps, then `_meta.warning`. Absent when there is none |
 | `_meta.durationMs` | Time the call took, in milliseconds |
-| `_meta.model` | The model the call acted on: `id`, `name` and `resolution` (`addressed`, `session-default` or `sole-model`). Present on every call that acted on a model, in immediate, batched and proposal modes alike |
+| `_meta.model` | The model the call acted on: `id`, `name` and `resolution` (`addressed`, `session-default` or `sole-model`). Present on every call that acted on a model, in immediate, batched and proposal modes alike. A rolled-back batch names the model it was bound to, even once that model has closed; `_meta.modelVersion` is then absent |
 
 Handlers add these to the `_meta` of the envelope they built, when they apply:
 
@@ -135,6 +151,18 @@ Handlers add these to the `_meta` of the envelope they built, when they apply:
 | `_meta.sessionWarning` | The session is approaching an unhealthy state, such as a high error count (`addSessionWarning`) |
 | `_meta.warning` | A query tool did not use what was asked for, such as an unknown `fields` preset it replaced with the default |
 | `_meta.notFound` | `get-element` was given several ids and some name no element; it lists them |
+
+### Large bulk-mutate replies
+
+A client cuts off a reply that is too large, and the caller then learns nothing about changes that were made. So a `bulk-mutate` reply that would exceed 40,000 characters is shortened without being asked, whether the call was applied, queued into a batch or stored for approval. At or under the limit nothing changes.
+
+- **What is counted.** The whole serialized reply as the client receives it, in characters. `_meta.durationMs` is not known when the server measures, so six digits are set aside for it: a reply within five characters of the limit may be shortened although it would just have fitted.
+- **What a shortened reply says.** `_meta.isTruncated` is `true`, `_meta.totalCount` is the number of operations, and the first `nextSteps` entry (in a compact reply, the first `warnings` entry) names the fields left out and the tools that read them back.
+- **What each row keeps.** `index`, `tool`, `action` and `entityId`, plus `appliedCount`, `skippedCount`, `deletion` and what a removal took (`elementsRemoved`, `connectionsRemoved`, `nonArchimateObjectsRemoved`, `cascadeRemovedViewObjectIds`, `cascadeRemovedConnectionIds`, `clearedFromConcepts`) when the operation has them, plus its notices: `structuredWarnings`, `resizedAncestors`, `movedObjects`, `skippedDueToNesting` and `skippedByCap`. Everything else is left out, because it can be read again: `entityType`, `entityName`, the `effective…` state, `recededParent`, a group's `childViewObjectIds` and the connections `autoConnect` drew (`autoConnections`) among them.
+- **If it is still too large**, the notices are cut. First on each row: `structuredWarnings` to one entry per code (`code`, `count`, `remediationViolatorIds`), the two object lists to `resizedAncestorIds` and `movedObjectIds`, and the two connection lists to `skippedDueToNestingCount` and `skippedByCapCount`. If even the ids do not fit, the rows carry no notices and `result.noticeTotals` gives the counts for the whole call.
+- **What is never shortened.** Every failed operation; the reason and the full row of every skipped one; every `deletion` report and what a removal took, because neither can be read again. A reply holding many of those can pass the limit.
+
+Stored proposals and approval cards keep the full data.
 
 ### Render Staleness Stamp (`export-view`)
 
@@ -153,6 +181,75 @@ The counter is **decimal-encoded; compare it as an integer, not a string** (a le
 - Single shared ObjectMapper instance (thread-safe after configuration)
 
 **Source:** `response/ResponseFormatter.java`
+
+### Replies read after the write
+
+A change that runs replies with what the model holds once the write has landed, never with the request
+or with what the server planned before the write:
+
+- **Immediate and approved changes are read back.** After the command ran, the reply is rebuilt from
+  the model: an element, relationship, view or folder in full, as its read tool maps it; a moved
+  object's folder path; a placed or updated view object's bounds and parent (its styling is the
+  prepare's), and an `add-to-view`'s auto-connections still on the view; a view connection in full,
+  ends and bendpoints included; `update-model`'s name, purpose and properties; a created or updated
+  specialization's name, concept type and image. Any other reply is the prepare's. An approved
+  proposal replies the same way, read after the human's approval dispatched it. A create that found
+  its duplicate keeps its own reply, `alreadyExisted` included.
+- **A queued update previews what its commit writes.** `update-element`, `update-relationship` and
+  `update-view` in a batch reply under `preview` with the values the commit writes; fields the call
+  leaves alone are as the model holds them before the batch commits.
+- **`bulk-mutate` rows say what was taken.** A `clear-view` row carries `elementsRemoved`,
+  `connectionsRemoved` and `nonArchimateObjectsRemoved`, a `remove-from-view` row
+  `cascadeRemovedViewObjectIds` and `cascadeRemovedConnectionIds`, and a `delete-specialization` row
+  `clearedFromConcepts`, as the standalone replies do. Each is what that operation took when it ran:
+  what an earlier operation in the call had already taken is not in it. A row whose operation declined
+  has none of them. An `add-group-to-view` row carries `childViewObjectIds`, what the group holds once
+  the whole call has run. In a call that was queued or awaits approval these fields are the projection,
+  as `deletion` is.
+- **Counts are measured.** A delete, `clear-view`, `remove-from-view` and `delete-specialization` count
+  what the model lost by comparing it before and after the write.
+- **`save-model` reads the file back.** `file`, `fileSize` and `dirty` are read after the write.
+  `keptCopy` names the server's copy of the version the save replaced and `keptImages` the folder with
+  the image files it deleted; each is absent when no copy was due. A save waiting for approval replies
+  with `proposal` and a `preview` of the file, whether it exists, and that every unsaved change is
+  included, also with approval mode off. A `create-model` waiting for approval gives no id: the model
+  gets one when it is created, and `get-models` then lists it.
+- **Queued changes stay under `preview`.** Inside an open batch nothing has run; the preview is what the
+  batch will land, and is held to equal the model once the batch commits.
+- **`remove-from-view` lists what went, by kind.** `cascadeRemovedConnectionIds` names every connection
+  the removal took and `cascadeRemovedViewObjectIds` every view object nested inside the removed one;
+  each is omitted when empty. The approval card and `nextSteps` count both kinds. One undo puts every
+  connection back at its place in both of its ends' connection lists.
+- **Layout replies name what else moved.** `auto-layout-and-route`, in ELK and grouped mode, lists in
+  `movedObjects` the objects anchored to what it laid out, each at the rectangle it landed at; grouped
+  mode also lists a top-level group it re-fitted in `nestedContainersFitted`; `optimize-group-order` names a group it
+  re-fitted in `resizedElements` and the objects anchored to what it reordered in `movedObjects`, absent when
+  nothing was anchored. `layout-within-group`, `arrange-groups` and `adjust-view-spacing` list the objects
+  anchored to what they moved or re-sized in `movedObjects` too, and the three spacing recommendation tools in
+  `adjustResult.movedObjects`, beside `resizedElements`. In `arrange-groups` such an object stays in `unhandled`:
+  it was carried along, not arranged.
+- **Layout replies name an anchored object left in a bad place.** `layout-within-group`, `arrange-groups`,
+  `layout-flat-view`, `optimize-group-order` and grouped `auto-layout-and-route` add up to three entries to
+  `structuredWarnings`, one per code: `ANCHORED_OBJECT_OUTSIDE_CONTAINER`, `ANCHORED_OBJECT_OVERLAPS` and
+  `ANCHORED_OBJECT_OFF_CANVAS`. `remediationViolatorIds` are the anchored objects, `remediationTool` is
+  `update-view-object`. The field is new on `arrange-groups`, `layout-flat-view` and `optimize-group-order`,
+  and absent there when there is nothing to name.
+- **`apply-positions` and `layout-flat-view` list what they placed.** `movedObjects` names every object
+  the call placed (and, for `apply-positions`, every container it re-fitted; for `layout-flat-view`, every
+  object anchored to what it placed), at the rectangle it lands at; omitted when empty.
+- **Grouped `auto-layout-and-route` with `keepArrangements: true` names the rows and columns it kept** in
+  `keptArrangements` (`viewObjectId`, `name`, `arrangement`), an empty list when there were none.
+- **`add-image-to-model` reports the size the archive holds**, read from the stored image.
+- **Egress warnings cover every route written.** `auto-route-connections` emits `EGRESS_LIFT_LAYOUT_BOUND`
+  and `EGRESS_LIFT_PRE_GATED` after its last pass, adding each `autoNudge` re-route's outcome to the
+  first pass's, and judges the violated routes `force` writes as well as the clear ones.
+  `auto-layout-and-route` emits the same codes for the routes it writes and sets `egressCoverage`:
+  `"checked"` when the orthogonal router routed them, `"not-checked"` when they are ELK's own and no
+  egress check ran.
+- **`create-specialization` and `update-specialization` warn** with
+  `SPECIALIZATION_IMAGE_LARGER_THAN_ICON` when the image they set is wider or taller than 48 px, naming
+  its natural size: Archi draws a specialization's image at that size. No warning is given when the
+  size cannot be read.
 
 ## Error Responses
 
@@ -199,7 +296,7 @@ All errors follow a structured format for consistent LLM parsing.
 
 **Unknown arguments are refused, on every tool.** Nothing validates a call against the tool's input schema, so before any tool runs the call scope refuses an argument the tool does not read with `INVALID_PARAMETER`, naming every such key and the keys the tool accepts; nothing is written, queued or proposed. `bulk-mutate` applies the same rule to each operation's `params`, as that operation's failure row. A call missing a required argument still reaches the tool, which names a near-miss spelling (see `model/ToolArguments.java`, `model/ParamNameDiagnostics.java`).
 
-**Declared arguments are read strictly, by one rule on a tool and its bulk operation.** A boolean argument takes a JSON boolean or the string `"true"`/`"false"` in any case. Any other value (`"yes"`, `1`, `""`) is refused naming the key and the value, instead of being read as `false` or as the default. An id or type filter whose absence means "act on all" (`connectionIds`, `elementIds`, `relationshipTypes`, `relationshipIds`, `groupIds`) refuses a value that is not an array, an empty array, and an entry that is not a non-empty string: omit the filter to act on everything. `auto-route-connections` `snapThreshold`/`perimeterMargin` take any whole number and clamp it as published; a fraction or a string is refused. Every other whole-number argument (coordinates, sizes, styling numbers, layout options, `limit`, `depth`, `steps`, bendpoint coordinates) is read the same way: `20` and `20.0` are read, and a fraction, a string, a boolean or a value past the integer range is refused rather than truncated, read as the default or wrapped round; its published range is checked after the read. A string argument such as `set-session-filter` `type` or `create-view` `connectionRouterType` refuses a blank or non-string value instead of reading it as absent. A `bulk-mutate` operation that cannot honour a key its tool declares refuses it as that operation's row, instead of dropping it: `update-view-object` there refuses the four anchor keys. A note's `position` (`above-content`/`below-content`) is refused in `bulk-mutate` and inside `begin-batch` when an earlier operation of the call or the batch has changed the view's content, because that change has not run when the note is placed (see `model/ToolArguments.java`, `model/QueuedViewGeometry.java`).
+**Declared arguments are read strictly, by one rule on a tool and its bulk operation.** A boolean argument takes a JSON boolean or the string `"true"`/`"false"` in any case. Any other value (`"yes"`, `1`, `""`) is refused naming the key and the value, instead of being read as `false` or as the default. An id or type filter whose absence means "act on all" (`connectionIds`, `elementIds`, `relationshipTypes`, `relationshipIds`, `groupIds`) refuses a value that is not an array, an empty array, and an entry that is not a non-empty string: omit the filter to act on everything. `auto-route-connections` `snapThreshold`/`perimeterMargin` take any whole number and clamp it as published; a fraction or a string is refused. Every other whole-number argument (coordinates, sizes, styling numbers, layout options, `limit`, `depth`, `steps`, bendpoint coordinates) is read the same way: `20` and `20.0` are read, and a fraction, a string, a boolean or a value past the integer range is refused rather than truncated, read as the default or wrapped round; its published range is checked after the read. A string argument such as `set-session-filter` `type` or `create-view` `connectionRouterType` refuses a blank or non-string value instead of reading it as absent. A `bulk-mutate` operation that cannot honour a key its tool declares refuses it as that operation's row, instead of dropping it: `update-view-object` there refuses the four anchor keys and `parentViewObjectId`, which the tool itself takes. A note's `position` (`above-content`/`below-content`) is refused in `bulk-mutate` and inside `begin-batch` when an earlier operation of the call or the batch has changed the view's content, because that change has not run when the note is placed (see `model/ToolArguments.java`, `model/QueuedViewGeometry.java`).
 
 **Source:** `response/ErrorResponse.java`, `response/ErrorCode.java`
 
@@ -232,11 +329,18 @@ flowchart LR
 
 **Reach on `get-view-contents`.** `fields` routes only the element and relationship rows through its verbosity filter. A `format: "graph"` edge names its `type`, `sourceId` and `targetId` at every preset, `minimal` included; an `exclude` of `type` leaves the type out. The other arrays a view response carries — `visualMetadata`, `connections`, `groups`, `notes`, `images`, `viewReferences` and `nonArchimateConnections` — go in whole at every preset, so `exclude` is the parameter that drops a whole visual array and is normally the one that moves the response size. Both are inert on `format: "summary"` and `format: "tree"`, which return before the field selector runs.
 
+### Dry runs
+
+`dryRun: true` on `search-elements`, `search-relationships`, `get-views`, `get-view-contents` and `get-relationships` answers with `dryRun` instead of a result: `estimatedResultCount`, `estimatedTokens`, `recommendedPreset`, `recommendation` and, when they apply, `assumptions`.
+
+- **What is measured.** The elements the reply would carry, at the chosen `fields` preset and `exclude`, so documentation and properties count at their real length. `get-relationships` measures them at `depth` 2 and 3 and when traversing; at `depth` 1, the default, its element summaries are priced at a typical width. Relationships, views, notes and visual arrays are always priced at a typical width. For a reply made mostly of measured elements, the estimate is held to within 20% of the real JSON reply from about 100 rows; long text in the other rows, such as notes or relationship documentation, can take it further off.
+- **`assumptions`** is a list of sentences, absent when there is nothing to state. It says when a `graph` or `summary` was asked for and the figure prices JSON (`get-view-contents` prices the format asked for), when more results match than one page holds, and that depth 3 of `get-relationships` assumes a typical number of relationships for each connected element.
+
 ### Session Caching
 
 - Query results are cached per session, with keys encoding the model instance, the command name and the effective filters
 - Model versions are tracked per session and per model instance, so one model's changes never stale another's cached answers
-- `dryRun=true` queries use cached results when available
+- `dryRun=true` queries neither read the cache nor fill it: an estimate is always measured on the model as it is
 
 ### Model Change Detection
 
@@ -251,7 +355,11 @@ A query on a model that changed since the session last read it sets `_meta.model
 
 Extracted from the MCP exchange. Falls back to `"default"` if unavailable.
 
-**Source:** `session/SessionManager.java`, `handlers/SessionHandler.java`
+### Session end
+
+A session's state is forgotten when the idle sweep evicts it (24 hours without a call) or, on the streamable transport, as soon as its client ends it with a successful HTTP `DELETE` on `/mcp`; a `DELETE` the transport refuses (an unknown id) forgets nothing. Either way, the session's filters, cache and model-version tracking are dropped, and so are its hold on the model it last acted on and its chosen default model, so another session's `undo` and `redo` are no longer refused with `MODEL_SHARED` on its account. An open batch and pending proposals of the session are not discarded. A call of that session still running when it ends, or a human later approving one of its proposals, records the hold again; that hold then lapses 15 minutes after it was recorded. The legacy `/sse` transport has no such request; a session there stops holding a model 15 minutes after its last call on it.
+
+**Source:** `session/SessionManager.java`, `handlers/SessionHandler.java`, `server/SessionEndHandler.java`
 
 ## MCP Resources
 
@@ -288,7 +396,34 @@ The plugin serves static reference materials as MCP Resources via the `ResourceH
 | `archimate://recipes/technology-deployment` | Technology Deployment Recipe | Nested-deployment recipe — nodes as containers with deployed software/artifacts, wired by network paths |
 | `archimate://recipes/roadmap-migration` | Roadmap / Migration Recipe | Left-to-right plateau-timeline recipe for Implementation & Migration views |
 
-Total resource count: 14.
+**Tool reference (a tool's full text, also served as a resource):**
+
+| URI | Name | Content |
+|-----|------|---------|
+| `archimate://tools/{tool-name}` | Tool reference — {tool-name} | The tool's description and every parameter text in their full form, word for word. One for each of 48 tools; the description names its URI. Nine of them (the long layout and batch tools) serve a shorter description, and the topic holds their full text; the other 39 serve the same text in the tool list. |
+| `archimate://tools/shared-parameters` | Tool reference — shared parameters | The longer form of parameter texts several tools share (`modelId`, `x`/`y`, the style and image parameters). |
+
+A shorter description keeps the tool's purpose, its required parameters and its warnings near its
+start, so an agent that never reads the topic still sees what stops a mistake. Only nine tools have
+one: agents built views less reliably when most tools' texts were shortened.
+
+**Warnings about one `assess-layout` metric are in the reply.** The description of `assess-layout` stays
+within the 16,384 characters Claude Code shows of a tool it loads on demand. What an agent must know
+before the call is there, and so are the warnings without which a zero or clean value misleads. A
+warning about a single metric that matters once the metric has a finding (how to fix it, what its count
+leaves out) is in the reply that reports the finding, as one or two entries that start with the metric's
+field name, such as `noteClipCount: Re-send the note's ...`. It is in `warnings` in a compact reply and
+in `nextSteps` in a full one, and absent when the metric is clean. A reply for `scope: "all-views"`
+carries each once, for the metrics its map reports. Some entries also say what a count leaves out by
+design, such as a note nested in a container; those are seen only when the count is above zero, or in
+the topic. On a read-only server an entry that names a tool the server does not offer is dropped, as
+every such step is. What the count means is therefore an entry of its own, which stays. Where that
+sentence only makes sense next to the remedy, both are dropped: `noteClipCount` and
+`connectionRedundantBendpointCount` have no entry on a read-only server, and
+`offFaceParallelTerminalCount` loses the sentence on how it caps the rating. The topic above has them
+all.
+
+Total resource count: 63 (14 guidance resources and 49 tool-reference topics).
 
 ### Resource Templates
 
@@ -299,6 +434,7 @@ The same URIs are also advertised as MCP resource templates, one per namespace:
 | `archimate://prompts/{name}` | the 4 prompt resources |
 | `archimate://reference/{name}` | the 4 reference resources |
 | `archimate://recipes/{name}` | the 6 recipe resources |
+| `archimate://tools/{name}` | the 49 tool-reference topics |
 
 A URI-template variable matches exactly one path segment, and every resource URI is exactly two
 segments, so these templates expand to the URIs listed above **verbatim** — no URI is renamed and no
@@ -328,7 +464,7 @@ registrations and the resource templates are all derived from one declaration in
 so the two delivery routes cannot drift apart.
 
 **Interim workaround, no rebuild required.** On a client that supports neither resource reads nor
-this tool, dump the 14 resource bodies to local files and reference them as `file://` entries in the
+this tool, dump the resource bodies you need (the 14 guidance resources, and any `archimate://tools/` topic) to local files and reference them as `file://` entries in the
 client's own agent configuration.
 
 ### Loading and Serving
@@ -400,8 +536,10 @@ Each has a kill switch (`-Darchi.mcp.rejectNonUtf8=false`, `-Darchi.mcp.scanBody
 The Jetty handler wrappers are nested **outermost-first**, so a request passes the DoS and security gates before the request-correctness gates:
 
 ```text
-SizeLimit → Origin/Host → Bearer → charset-header → body-UTF-8 → transport servlet
+SizeLimit → Origin/Host → Bearer → charset-header → body-UTF-8 → session-end → transport servlet
 ```
+
+`SessionEndHandler` (innermost) never answers a request itself: it watches for a client ending its streamable session with an HTTP `DELETE` on `/mcp` carrying `Mcp-Session-Id`, and once that response completes with a 2xx it tells the session manager, which forgets the session (see [Session Management](#session-management)). The MCP SDK's transport closes the session but exposes no hook for it, so the end is observed at the HTTP layer.
 
 The DoS gate (`SizeLimitHandler`) is outermost; the security gates (Origin/Host, then Bearer) come next, so an unauthenticated or bad-origin client receives `403`/`401` **before** any body-correctness work; the two charset gates are innermost, just in front of the servlet.
 

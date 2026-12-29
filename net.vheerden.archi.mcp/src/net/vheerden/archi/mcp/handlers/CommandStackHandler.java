@@ -85,9 +85,7 @@ public class CommandStackHandler {
 		Map<String, Object> properties = new LinkedHashMap<>();
 		properties.put("steps", Map.of(
 				"type", "integer",
-				"description", "Number of operations to undo (default: 1). Each step undoes one top-level "
-						+ "CommandStack entry — a bulk-mutate with 10 sub-operations is still ONE undo step. "
-						+ "A count larger than the history undoes what there is, and stops at a change made by hand.",
+				"description", "Number of operations to undo (default: 1). Each step undoes one top-level CommandStack entry — a bulk-mutate with 10 sub-operations is still ONE undo step. A count larger than the history undoes what there is, and stops at a change made by hand.",
 				"minimum", 1));
 
 		McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
@@ -95,19 +93,19 @@ public class CommandStackHandler {
 
 		McpSchema.Tool tool = McpSchema.Tool.builder()
 				.name("undo")
-				.description("[Mutation] Undo the most recent mutation operation(s). Rolls back changes made by "
-						+ "apply-positions, bulk-mutate, auto-route-connections, create-element, etc. "
-						+ "Use `steps` to undo multiple operations in one call (e.g., undo layout + routing "
-						+ "together with steps=2). Standard sequential undo — most recent operation first. "
-						+ "SPECULATIVE EXECUTION: Use undo as a deliberate experimentation strategy — apply "
-						+ "layout or routing, run assess-layout to evaluate the result, then undo if "
-						+ "unsatisfied. This is the recommended way to 'preview' the effect of any mutation. "
-						+ "Undo stops at, and does not cross, a change made by hand in Archi. If an operation "
-						+ "fails while it is undone, the rest of it is still reversed, it leaves the undo "
-						+ "history, and the call fails with MUTATION_FAILED naming what was undone before it "
-						+ "and saying part of it may still be in the model. Refused with "
-						+ "MODEL_SHARED while another session is working on the same model, because Archi keeps "
-						+ "one undo history per model, not per session.")
+				.description("[Mutation] Undo the most recent mutation operation(s)."
+                        + ResourceHandler.toolTopicPointer("undo")
+                        + " Rolls back changes made by apply-positions, bulk-mutate, auto-route-connections, "
+                        + "create-element, etc. Use `steps` to undo multiple operations in one call (e.g., undo layout "
+                        + "+ routing together with steps=2). Standard sequential undo — most recent operation first. "
+                        + "SPECULATIVE EXECUTION: Use undo as a deliberate experimentation strategy — apply layout or "
+                        + "routing, run assess-layout to evaluate the result, then undo if unsatisfied. This is the "
+                        + "recommended way to 'preview' the effect of any mutation. Undo stops at, and does not cross, "
+                        + "a change made by hand in Archi. If an operation fails while it is undone, the rest of it is "
+                        + "still reversed, it leaves the undo history, and the call fails with MUTATION_FAILED naming "
+                        + "what was undone before it and saying part of it may still be in the model. Refused with "
+                        + "MODEL_SHARED while another session is working on the same model, because Archi keeps one "
+                        + "undo history per model, not per session.")
 				.inputSchema(inputSchema)
 				.build();
 

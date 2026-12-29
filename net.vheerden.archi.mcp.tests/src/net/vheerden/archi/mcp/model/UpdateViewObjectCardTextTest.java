@@ -52,6 +52,15 @@ public class UpdateViewObjectCardTextTest {
     }
 
     @Test
+    public void shouldNameTheMove_whenParentViewObjectIdIsDisclosed() {
+        assertEquals("Update parent (move into grp-1) for BusinessActor 'Customer' in view 'Layer View'",
+                UpdateViewObjectCardText.description("BusinessActor", "Customer", VIEW_CLAUSE,
+                        changes("parentViewObjectId", "grp-1")));
+        assertEquals("Parent (move into grp-1) ready for update.",
+                UpdateViewObjectCardText.validationSummary(changes("parentViewObjectId", "grp-1")));
+    }
+
+    @Test
     public void shouldNameLabelExpression_whenOnlyLabelExpressionChanges() {
         String description = UpdateViewObjectCardText.description(
                 "BusinessActor", "Customer", VIEW_CLAUSE, changes("labelExpression", "${name}"));

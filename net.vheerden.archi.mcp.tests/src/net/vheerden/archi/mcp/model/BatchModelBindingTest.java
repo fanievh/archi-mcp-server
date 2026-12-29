@@ -422,6 +422,31 @@ public class BatchModelBindingTest {
         assertEquals(Integer.valueOf(0), dispatcher.getBatchStatus(SESSION).queuedCount());
     }
 
+    @Test
+    public void shouldSettleTheCallOnTheBoundModel_whenCommittingWithNothingQueued() {
+        open(modelB);
+        open(modelA);
+        dispatcher.selection().enter(SESSION, "model-b");
+        try {
+            dispatcher.beginBatch(SESSION, "work", null);
+        } finally {
+            dispatcher.selection().exit();
+        }
+
+        dispatcher.selection().enter(SESSION, null);
+        try {
+            BatchSummaryDto summary = dispatcher.endBatch(SESSION, true);
+
+            assertEquals(0, summary.operationCount());
+            assertNull("only a rollback names the model in the summary", summary.boundModelId());
+            assertEquals("model-b", dispatcher.selection().responseModel().get("id"));
+        } finally {
+            dispatcher.selection().exit();
+        }
+        assertEquals("GUI_ATTACHED", dispatcher.getBatchStatus(SESSION).mode());
+        assertEquals(0, entries(stackA) + entries(stackB));
+    }
+
     // ---- rollback -----------------------------------------------------------------------------
 
     @Test
@@ -441,14 +466,43 @@ public class BatchModelBindingTest {
     }
 
     @Test
-    public void shouldNotNameABoundModel_whenARollbackHasNotDiverged() {
+    public void shouldNameTheBoundModel_whenItIsStillTheActiveOne() {
         dispatcher.beginBatch(SESSION, "work", null);
         createActor("Discarded");
 
         BatchSummaryDto summary = dispatcher.endBatch(SESSION, false);
 
-        assertNull(summary.boundModelId());
-        assertNull(summary.boundModelName());
+        assertEquals("model-a", summary.boundModelId());
+        assertEquals("Model A", summary.boundModelName());
+    }
+
+    @Test
+    public void shouldNameTheBoundModel_whenTheBatchWasBegunOnAnAddressedInactiveModel() {
+        open(modelB);
+        open(modelA);
+        dispatcher.selection().enter(SESSION, "model-b");
+        try {
+            dispatcher.beginBatch(SESSION, "work", null);
+        } finally {
+            dispatcher.selection().exit();
+        }
+
+        BatchSummaryDto summary = dispatcher.endBatch(SESSION, false);
+
+        assertEquals("model-b", summary.boundModelId());
+        assertEquals("Model B", summary.boundModelName());
+    }
+
+    @Test
+    public void shouldKeepTheNameRecordedAtBegin_whenTheClosedModelWasReopenedUnderAnotherName() {
+        dispatcher.beginBatch(SESSION, "work", null);
+        close(modelA);
+        open(newModel("model-a", "Renamed On Disk"));
+
+        BatchSummaryDto summary = dispatcher.endBatch(SESSION, false);
+
+        assertEquals("model-a", summary.boundModelId());
+        assertEquals("Model A", summary.boundModelName());
     }
 
     // ---- closed model -------------------------------------------------------------------------

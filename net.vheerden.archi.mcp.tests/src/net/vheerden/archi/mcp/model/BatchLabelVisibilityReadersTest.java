@@ -224,11 +224,13 @@ public class BatchLabelVisibilityReadersTest {
         AutoRouteArmFixture.Ctx shownByBatch = build(false);
         String reference = applied(shownInModel, LabelOptimizationPass.compute(shownInModel.view, 10, null));
         assertEquals("a label the batch will show is optimized as it is when shown in the model", reference,
-                applied(shownByBatch, LabelOptimizationPass.compute(shownByBatch.view, 10, Map.of(CONN, true))));
+                applied(shownByBatch, LabelOptimizationPass.compute(shownByBatch.view, 10,
+                        new QueuedLabels(Map.of(CONN, true), Map.of()))));
         assertEquals("control: the pass keeps the label at Middle and offsets it East", "position 1, anchor 16",
                 reference);
         assertNull("a label the batch will hide is skipped",
-                LabelOptimizationPass.compute(build(true).view, 10, Map.of(CONN, false)));
+                LabelOptimizationPass.compute(build(true).view, 10,
+                        new QueuedLabels(Map.of(CONN, false), Map.of())));
     }
 
     @Test

@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import net.vheerden.archi.mcp.model.ApprovalQueueListener;
+import net.vheerden.archi.mcp.model.ApprovalResult;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
 import net.vheerden.archi.mcp.response.dto.PendingProposalView;
 import net.vheerden.archi.mcp.server.ApprovalMode;
@@ -154,8 +155,7 @@ public class PendingApprovalsView extends ViewPart
         emptyPanel = buildMessagePanel(root, "✓  No changes waiting",
                 "The agent's changes will appear here for your approval.\n(Approval mode is ON — you're gated.)");
         gateOffPanel = buildMessagePanel(root, "Approval mode is OFF",
-                "The agent's changes apply directly, without review.\n"
-                        + "Turn it on from  MCP Server ▸ Approval Mode  to review changes here.");
+                ApprovalCardModel.GATE_OFF_TEXT);
 
         // Re-acquire the queue listener whenever the server (and its ApprovalService) starts/stops,
         // so the first proposal after a server start is never missed (the view may have opened while
@@ -181,13 +181,13 @@ public class PendingApprovalsView extends ViewPart
 
         approveSafeButton = new Button(headerBar, SWT.PUSH);
         approveSafeButton.setText("Approve all safe (0)");
-        approveSafeButton.setToolTipText("Approve every purely-additive change, oldest first (no deletes).");
+        approveSafeButton.setToolTipText(ApprovalCardModel.APPROVE_SAFE_TOOLTIP);
         approveSafeButton.addListener(SWT.Selection,
                 e -> bulkApprove(ApprovalCardModel.safeApproveOrder(currentCards), false));
 
         approveAllButton = new Button(headerBar, SWT.PUSH);
         approveAllButton.setText("Approve all (0) ⚠");
-        approveAllButton.setToolTipText("Approve every pending change, oldest first (one confirmation).");
+        approveAllButton.setToolTipText(ApprovalCardModel.APPROVE_ALL_TOOLTIP);
         approveAllButton.addListener(SWT.Selection, e -> confirmAndApproveAll());
 
         Button refreshButton = new Button(headerBar, SWT.PUSH);
@@ -201,13 +201,9 @@ public class PendingApprovalsView extends ViewPart
 
     private void confirmAndApproveAll() {
         List<ApprovalCardModel> all = ApprovalCardModel.allApproveOrder(currentCards);
-        int destructive = ApprovalCardModel.destructiveCount(currentCards);
-        String message = destructive > 0
-                ? "Approve all " + all.size() + " pending changes? Includes " + destructive
-                        + (destructive == 1 ? " deletion." : " deletions.")
-                : "Approve all " + all.size() + " pending changes?";
+        String message = ApprovalCardModel.approveAllQuestion(currentCards);
         if (MessageDialog.openConfirm(getSite().getShell(), "Approve all pending changes?", message)) {
-            bulkApprove(all, true);
+            bulkApprove(all, ApprovalCardModel.destructiveCount(all) > 0);
         }
     }
 
@@ -365,7 +361,7 @@ public class PendingApprovalsView extends ViewPart
         // says which one these changes belong to.
         if (card.targetModelText() != null) {
             Label modelLabel = new Label(cardComp, SWT.WRAP);
-            modelLabel.setText(card.targetModelText());
+            modelLabel.setText(ApprovalCardModel.labelText(card.targetModelText()));
             modelLabel.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
         }
 
@@ -435,7 +431,7 @@ public class PendingApprovalsView extends ViewPart
             iconLabel.setToolTipText(ApprovalCardModel.kindLabelForIcon(row.icon())); // kind-name tooltip on the glyph
 
             Label textLabel = new Label(rowComp, SWT.NONE);
-            textLabel.setText(row.text());
+            textLabel.setText(ApprovalCardModel.labelText(row.text()));
             textLabel.setToolTipText(row.text()); // full effect text on hover (truncation-proof)
 
             if (row.destructive()) {
@@ -592,8 +588,8 @@ public class PendingApprovalsView extends ViewPart
             return;
         }
         try {
-            service.approve(card.sessionId(), card.proposalId());
-            setStatus("Approved " + card.proposalId() + ".");
+            ApprovalResult result = service.approve(card.sessionId(), card.proposalId());
+            setStatus(ApprovalCardModel.approvedStatus(card.proposalId(), result == null ? null : result.entity()));
             rebuild();
         } catch (MutationException stale) {
             // Surface the staleness as a plain inline strip; leave the card so the human can Reject it.
@@ -609,8 +605,15 @@ public class PendingApprovalsView extends ViewPart
             relayoutCards();
             // A refusal whose card was not put back loses the strip with the card; the status line keeps it.
             setStatus("Could not approve " + card.proposalId() + ": " + reason);
+        } catch (RuntimeException unexpected) {
+            logger.error("Approving proposal {} failed unexpectedly", card.proposalId(), unexpected);
+            setStatus("Could not approve " + card.proposalId() + ": " + UNEXPECTED_FAILURE);
+            rebuild();
         }
     }
+
+    private static final String UNEXPECTED_FAILURE =
+            "it failed unexpectedly. Check the model in Archi; Archi's log has the details.";
 
     private static String refusalReason(MutationException stale) {
         return (stale.getMessage() != null && !stale.getMessage().isBlank())
@@ -653,10 +656,12 @@ public class PendingApprovalsView extends ViewPart
         int approved = 0;
         String stalledAt = null;
         String stalledReason = null;
+        StringBuilder saved = new StringBuilder();
         for (ApprovalCardModel card : order) {
             try {
-                service.approve(card.sessionId(), card.proposalId());
+                ApprovalResult result = service.approve(card.sessionId(), card.proposalId());
                 approved++;
+                saved.append(ApprovalCardModel.savedText(result == null ? null : result.entity()));
             } catch (MutationException stale) {
                 stalledAt = card.proposalId();
                 // Carry the REAL reason. Single-card approve already renders this message in its stale
@@ -670,18 +675,15 @@ public class PendingApprovalsView extends ViewPart
                         card.proposalId(), stale.getMessage());
                 refusals.record(card.sessionId(), card.proposalId(), refusalReason(stale));
                 break;
+            } catch (RuntimeException unexpected) {
+                logger.error("Bulk approve halted: proposal {} failed unexpectedly", card.proposalId(), unexpected);
+                stalledAt = card.proposalId();
+                stalledReason = UNEXPECTED_FAILURE;
+                break;
             }
         }
-        int remaining = order.size() - approved;
-        if (stalledAt != null) {
-            // Counts first, reason last: the status line is one row and the reason is the part that can
-            // safely truncate, having already been read in full on the card that stayed on screen.
-            setStatus("Approved " + approved + " — " + remaining + " remain. Stopped at " + stalledAt
-                    + ": " + stalledReason);
-        } else {
-            setStatus("Approved " + approved + (includesDestructive ? " (including deletions)." : " safe change"
-                    + (approved == 1 ? "." : "s.")));
-        }
+        setStatus(ApprovalCardModel.bulkStatus(approved, order.size() - approved, includesDestructive,
+                saved.toString(), stalledAt, stalledReason));
         rebuild();
     }
 

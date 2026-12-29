@@ -30,6 +30,19 @@ public class LabelVisibilityReadbackTest {
     // --- merge: a second routing pass in the same call must not lose its hides ---
 
     @Test
+    public void drawnLabelText_shouldUseTheNameTheBatchWillCommit() {
+        IDiagramModelArchimateConnection conn = connection("c1", "reads", true);
+        conn.getArchimateRelationship().setId("r1");
+        assertEquals("writes", LabelVisibilityReadback.drawnLabelText(conn, new QueuedLabels(Map.of(), Map.of("r1", "writes"))));
+        assertEquals("a queued empty name draws nothing", "",
+                LabelVisibilityReadback.drawnLabelText(conn, new QueuedLabels(Map.of(), Map.of("r1", ""))));
+        assertEquals("another relationship's rename does not count", "reads",
+                LabelVisibilityReadback.drawnLabelText(conn, new QueuedLabels(Map.of(), Map.of("r2", "writes"))));
+        assertEquals("a hidden label draws nothing", "", LabelVisibilityReadback.drawnLabelText(conn,
+                new QueuedLabels(Map.of("c1", false), Map.of("r1", "writes"))));
+    }
+
+    @Test
     public void merge_shouldKeepHidesFromBothPasses() {
         // An auto-nudge retry re-routes failed connections and its commands really execute, so a
         // label it hides must still be named. Losing it would hide a label with no trace at all.
@@ -124,8 +137,10 @@ public class LabelVisibilityReadbackTest {
     public void drawnLabelText_shouldBeTheName_onlyWhenTheLabelIsShown() {
         assertEquals("reads", LabelVisibilityReadback.drawnLabelText(connection("c1", "reads", true), null));
         assertEquals("", LabelVisibilityReadback.drawnLabelText(connection("c1", "reads", false), null));
-        assertEquals("", LabelVisibilityReadback.drawnLabelText(connection("c1", "reads", true), Map.of("c1", false)));
-        assertEquals("reads", LabelVisibilityReadback.drawnLabelText(connection("c1", "reads", false), Map.of("c1", true)));
+        assertEquals("", LabelVisibilityReadback.drawnLabelText(connection("c1", "reads", true),
+                new QueuedLabels(Map.of("c1", false), Map.of())));
+        assertEquals("reads", LabelVisibilityReadback.drawnLabelText(connection("c1", "reads", false),
+                new QueuedLabels(Map.of("c1", true), Map.of())));
     }
 
     @Test

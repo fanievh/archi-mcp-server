@@ -12,7 +12,7 @@ class ArrangementDetector {
     /** Result of arrangement detection from existing child positions. */
     record DetectedArrangement(String type, Integer gridColumns) {}
 
-    private static final int TOLERANCE = 2;
+    static final int TOLERANCE = 2;
 
     /**
      * Detects the arrangement pattern (row/column/grid) from existing child positions.

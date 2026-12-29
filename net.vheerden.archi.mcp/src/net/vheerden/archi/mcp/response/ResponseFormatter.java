@@ -4,11 +4,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import net.vheerden.archi.mcp.response.dto.ElementDto;
 
 /**
  * Builds LLM-optimized JSON responses following the standard envelope format.
@@ -287,11 +290,15 @@ public class ResponseFormatter {
      * @param recommendation  human-readable recommendation text
      * @param nextSteps       suggested next actions
      * @param modelVersion    current model version string
+     * @param assumptions     what the figure takes for granted about the reply; the field is left out
+     *                        when there is nothing to state. In the body rather than among the
+     *                        suggestions, because a compact reply drops those
      * @return envelope map ready for JSON serialization
      */
     public Map<String, Object> formatDryRun(int estimatedCount, int estimatedTokens,
                                              String recommendedPreset, String recommendation,
-                                             List<String> nextSteps, String modelVersion) {
+                                             List<String> nextSteps, String modelVersion,
+                                             List<String> assumptions) {
         Map<String, Object> envelope = new LinkedHashMap<>();
 
         Map<String, Object> dryRun = new LinkedHashMap<>();
@@ -299,6 +306,9 @@ public class ResponseFormatter {
         dryRun.put("estimatedTokens", estimatedTokens);
         dryRun.put("recommendedPreset", recommendedPreset);
         dryRun.put("recommendation", recommendation);
+        if (assumptions != null && !assumptions.isEmpty()) {
+            dryRun.put("assumptions", assumptions);
+        }
         envelope.put("dryRun", dryRun);
 
         if (nextSteps != null && !nextSteps.isEmpty()) {
@@ -312,6 +322,35 @@ public class ResponseFormatter {
         envelope.put("_meta", meta);
 
         return envelope;
+    }
+
+    /** As the seven-argument form, for an estimate that takes nothing for granted worth stating. */
+    public Map<String, Object> formatDryRun(int estimatedCount, int estimatedTokens,
+                                             String recommendedPreset, String recommendation,
+                                             List<String> nextSteps, String modelVersion) {
+        return formatDryRun(estimatedCount, estimatedTokens, recommendedPreset, recommendation, nextSteps,
+                modelVersion, null);
+    }
+
+    /**
+     * The characters {@code elements} take as rows of a reply, at this preset and with these fields
+     * excluded, each with the comma that joins it to the next. What a dry run prices elements on.
+     */
+    public int elementChars(List<ElementDto> elements, FieldSelector.FieldPreset preset, Set<String> exclude) {
+        return rowChars((List<?>) FieldSelector.applyFieldSelection(elements, preset, exclude));
+    }
+
+    /** The characters {@code rows} take in a reply, each with the comma that joins it to the next. */
+    public int rowChars(List<?> rows) {
+        int chars = 0;
+        try {
+            for (Object row : rows) {
+                chars += objectMapper.writeValueAsString(row).length() + 1;
+            }
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to serialize response to JSON", e);
+        }
+        return chars;
     }
 
     /**

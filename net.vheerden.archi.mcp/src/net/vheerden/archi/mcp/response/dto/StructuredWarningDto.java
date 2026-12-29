@@ -26,6 +26,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  *                               omitted when empty
  * @param remediationViolatorIds element IDs that triggered the warning; omitted
  *                               when empty
+ * @param requiredHeight         the height in px that would clear the warning; only
+ *                               {@link StructuredWarningCodes#NOTE_HEIGHT_TOO_SMALL}
+ *                               carries it, and every other warning omits it
  */
 public record StructuredWarningDto(
         String code,
@@ -33,11 +36,19 @@ public record StructuredWarningDto(
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
         String remediationTool,
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
-        List<String> remediationViolatorIds) {
+        List<String> remediationViolatorIds,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        Integer requiredHeight) {
 
     /** Compact constructor: null-guard the violator-IDs list. */
     public StructuredWarningDto {
         remediationViolatorIds = remediationViolatorIds != null
                 ? remediationViolatorIds : List.of();
+    }
+
+    /** A warning without a {@code requiredHeight}. */
+    public StructuredWarningDto(String code, String message, String remediationTool,
+            List<String> remediationViolatorIds) {
+        this(code, message, remediationTool, remediationViolatorIds, null);
     }
 }

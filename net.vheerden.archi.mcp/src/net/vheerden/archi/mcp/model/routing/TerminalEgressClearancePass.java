@@ -467,9 +467,9 @@ public class TerminalEgressClearancePass {
      * {@link OffFaceHug} predicate the layout assessor's {@code offFaceParallelTerminalCount} also
      * uses — one rule on both sides, so the two tools name the same hugging connections. The
      * terminal is the route's first (source) or last (target) bendpoint; the next point is its
-     * neighbour, or, on a single-bendpoint route, the other element's centre, which is where the
-     * segment Archi draws after that bendpoint heads. A route with no bendpoints has no terminal to
-     * judge.
+     * neighbour, or, on a single-bendpoint route, the other element's whole-pixel centre, which is
+     * where the segment Archi draws after that bendpoint heads. A route with no bendpoints has no
+     * terminal to judge.
      */
     static boolean terminalHugs(RoutingPipeline.ConnectionEndpoints conn,
                                 List<AbsoluteBendpointDto> path, boolean sourceEnd) {
@@ -486,8 +486,8 @@ public class TerminalEgressClearancePass {
             nextY = next.y();
         } else {
             if (other == null) return false;
-            nextX = other.x() + other.width() / 2.0;
-            nextY = other.y() + other.height() / 2.0;
+            nextX = other.centerX();
+            nextY = other.centerY();
         }
         return isOffFaceParallelStub(term.x(), term.y(), nextX, nextY, elem);
     }

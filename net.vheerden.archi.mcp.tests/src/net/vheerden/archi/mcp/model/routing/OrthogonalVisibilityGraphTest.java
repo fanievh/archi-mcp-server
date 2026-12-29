@@ -669,4 +669,16 @@ public class OrthogonalVisibilityGraphTest {
         assertTrue("Wide perimeter path should have intermediate nodes",
                 widePath.size() > 2);
     }
+
+    /** A node's hash holds an enum's, which differs per JVM, so an order by hash would too. */
+    @Test
+    public void shouldHoldItsNodesInPositionOrder() {
+        OrthogonalVisibilityGraph graph = new OrthogonalVisibilityGraph(10);
+        graph.build(List.of(new RoutingRect(400, 300, 120, 55, "a"), new RoutingRect(40, 30, 120, 55, "b"),
+                new RoutingRect(700, 90, 120, 55, "c")));
+        List<VisNode> nodes = new ArrayList<>(graph.getNodes());
+        List<VisNode> sorted = new ArrayList<>(nodes);
+        sorted.sort((a, b) -> a.x() != b.x() ? Integer.compare(a.x(), b.x()) : Integer.compare(a.y(), b.y()));
+        assertEquals(sorted, nodes);
+    }
 }

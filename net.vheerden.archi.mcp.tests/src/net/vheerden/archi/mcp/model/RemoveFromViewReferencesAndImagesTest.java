@@ -656,7 +656,10 @@ public class RemoveFromViewReferencesAndImagesTest {
         } catch (ModelAccessException e) {
             assertEquals(ErrorCode.VIEW_OBJECT_NOT_FOUND, e.getErrorCode());
             assertEquals(message, e.getMessage());
-            assertTrue(e.getSuggestedCorrection(), e.getSuggestedCorrection().startsWith("A model id"));
+            assertEquals("A model id (relationship or element) is not a view-object id and will not resolve here. "
+                    + "Use get-view-contents to find the VISUAL ids: viewConnectionId / viewObjectId on format=graph "
+                    + "edges / nodes, or viewConnectionId from format=json connections and viewObjectId from "
+                    + "visualMetadata.", e.getSuggestedCorrection());
         }
     }
 

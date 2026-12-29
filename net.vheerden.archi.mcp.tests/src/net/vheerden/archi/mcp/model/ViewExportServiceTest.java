@@ -199,21 +199,83 @@ public class ViewExportServiceTest {
     private static ExportResult invokeRender(String methodName,
             IArchimateDiagramModel diagram, double scale, boolean inline,
             String outputDirectory) throws Exception {
+        if ("renderPng".equals(methodName)) {
+            return invokeRenderPng(diagram, scale, inline, outputDirectory, null);
+        }
         Method m = ViewExportService.class.getDeclaredMethod(methodName,
                 IArchimateDiagramModel.class, double.class, boolean.class, String.class);
         m.setAccessible(true);
         return (ExportResult) m.invoke(null, diagram, scale, inline, outputDirectory);
     }
 
+    /** renderPng with its in-render bounds check. */
+    private static ExportResult invokeRenderPng(IArchimateDiagramModel diagram, double scale, boolean inline,
+            String outputDirectory, java.util.function.Consumer<ContentBounds> check) throws Exception {
+        Method m = ViewExportService.class.getDeclaredMethod("renderPng",
+                IArchimateDiagramModel.class, double.class, boolean.class, String.class,
+                java.util.function.Consumer.class);
+        m.setAccessible(true);
+        return (ExportResult) m.invoke(null, diagram, scale, inline, outputDirectory, check);
+    }
+
     /** Specialised invoker for renderJpg (has the extra int quality parameter). */
     private static ExportResult invokeRenderJpg(IArchimateDiagramModel diagram,
             double scale, int quality, boolean inline, String outputDirectory)
             throws Exception {
+        return invokeRenderJpg(diagram, scale, quality, inline, outputDirectory, null);
+    }
+
+    private static ExportResult invokeRenderJpg(IArchimateDiagramModel diagram, double scale, int quality,
+            boolean inline, String outputDirectory, java.util.function.Consumer<ContentBounds> check)
+            throws Exception {
         Method m = ViewExportService.class.getDeclaredMethod("renderJpg",
                 IArchimateDiagramModel.class, double.class, int.class, boolean.class,
-                String.class);
+                String.class, java.util.function.Consumer.class);
         m.setAccessible(true);
-        return (ExportResult) m.invoke(null, diagram, scale, quality, inline,
-                outputDirectory);
+        return (ExportResult) m.invoke(null, diagram, scale, quality, inline, outputDirectory, check);
+    }
+
+    private static final java.util.function.Consumer<ContentBounds> REFUSE = bounds -> {
+        throw new ModelAccessException("too large", net.vheerden.archi.mcp.response.ErrorCode.INVALID_PARAMETER);
+    };
+
+    /** The cause a refusing in-render check surfaces as, which must be its own refusal, unwrapped. */
+    private static Throwable refusalOf(java.util.concurrent.Callable<?> render) {
+        try {
+            render.call();
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return e.getCause();
+        } catch (Exception e) {
+            return e;
+        }
+        throw new AssertionError("the render was not refused");
+    }
+
+    @Test
+    public void renderPng_shouldHandTheCheckTheViewsContentBounds() throws Exception {
+        java.util.List<ContentBounds> seen = new java.util.ArrayList<>();
+        invokeRenderPng(fixture, 1.0, true, null, seen::add);
+        org.junit.Assert.assertEquals(1, seen.size());
+        org.junit.Assert.assertEquals(ViewContentBounds.of(fixture), seen.get(0));
+    }
+
+    @Test
+    public void renderPng_shouldSurfaceTheInRenderRefusalUnwrapped_andWriteNothing() throws Exception {
+        Throwable refused = refusalOf(() -> invokeRenderPng(fixture, 1.0, false, tempDir.toString(), REFUSE));
+        org.junit.Assert.assertTrue(String.valueOf(refused), refused instanceof ModelAccessException);
+        org.junit.Assert.assertEquals("too large", refused.getMessage());
+        try (var files = Files.list(tempDir)) {
+            org.junit.Assert.assertEquals("nothing rendered", 0, files.count());
+        }
+    }
+
+    @Test
+    public void renderJpg_shouldSurfaceTheInRenderRefusalUnwrapped_andWriteNothing() throws Exception {
+        Throwable refused = refusalOf(() -> invokeRenderJpg(fixture, 1.0, 90, false, tempDir.toString(), REFUSE));
+        org.junit.Assert.assertTrue(String.valueOf(refused), refused instanceof ModelAccessException);
+        org.junit.Assert.assertEquals("too large", refused.getMessage());
+        try (var files = Files.list(tempDir)) {
+            org.junit.Assert.assertEquals("nothing rendered", 0, files.count());
+        }
     }
 }

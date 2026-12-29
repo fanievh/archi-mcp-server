@@ -2,7 +2,6 @@ package net.vheerden.archi.mcp.handlers;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -20,7 +19,8 @@ import net.vheerden.archi.mcp.session.SessionManager;
 /**
  * Opens each tool call's model scope: which session is calling, and which model the call names with
  * {@code modelId}. A call that names a model that is not open, or that is open more than once, is
- * answered with that refusal before its handler runs. Every response then names the model the call
+ * answered with that refusal before its handler runs, as is one that names none while its session's
+ * batch is bound to a model that has closed. Every response then names the model the call
  * acted on and how it was resolved, as {@code _meta.model}.
  */
 final class ModelCallScope implements ToolCallScope {
@@ -30,12 +30,12 @@ final class ModelCallScope implements ToolCallScope {
 
     /**
      * Tools that do not take {@code modelId}: those that touch no model, those acting on state that is
-     * already bound to one (a batch, a proposal), the catalogue itself, and the read-only tools whose
-     * answer does not feed a change. Every other tool, including any added later, takes it.
+     * already bound to one (a batch, a proposal), the catalogue itself, the tool that makes a new model,
+     * and the read-only tools whose answer does not feed a change. Every other tool, including any added later, takes it.
      */
     static final Set<String> NOT_ADDRESSABLE = Set.of(
             "get-guidance", "get-session-filters", "set-session-filter", "get-batch-status",
-            "end-batch", "list-pending-approvals", "get-models",
+            "end-batch", "list-pending-approvals", "get-models", "create-model",
             "detect-hub-elements", "export-view", "get-specialization-usage");
 
     /**
@@ -46,7 +46,7 @@ final class ModelCallScope implements ToolCallScope {
      */
     static final Set<String> IGNORES_MODEL_ID = Set.of(
             "get-guidance", "get-session-filters", "set-session-filter", "get-batch-status",
-            "end-batch", "list-pending-approvals", "get-models");
+            "end-batch", "list-pending-approvals", "get-models", "create-model");
 
     private final ModelSelection selection;
     private final ResponseFormatter formatter;
@@ -71,11 +71,20 @@ final class ModelCallScope implements ToolCallScope {
                     null, "Pass a model id from get-models as modelId, or omit modelId.", null))), true);
         }
         ModelAccessException refusal = selection.enter(sessionId, (String) requested);
+        if (refusal == null && !ignored) {
+            refusal = selection.refuseIfBatchModelClosed(); // never answered from another model instead
+        }
         return refusal == null ? null : HandlerUtils.buildModelAccessError(formatter, refusal);
     }
 
+    /** The JSON kind of a value that is not a usable model id, with its article. */
     private static String describeValue(Object value) {
-        return value instanceof String ? "a blank string" : "a " + value.getClass().getSimpleName().toLowerCase(Locale.ROOT);
+        return value instanceof String ? "a blank string"
+                : value instanceof Number ? "a number"
+                : value instanceof Boolean ? "a boolean"
+                : value instanceof List<?> ? "an array"
+                : value instanceof Map<?, ?> ? "an object"
+                : "a value of another kind";
     }
 
     @Override

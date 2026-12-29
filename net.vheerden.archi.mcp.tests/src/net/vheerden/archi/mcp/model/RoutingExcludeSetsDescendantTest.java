@@ -4,12 +4,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import org.junit.Test;
@@ -55,7 +55,7 @@ public class RoutingExcludeSetsDescendantTest {
     public void descendantIds_returnsTheDirectChildAndTheGrandchild() {
         assertEquals("the walk is transitive downward, not one level deep",
                 Set.of("az", "aurora"),
-                RoutingExcludeSets.descendantIds("region", HIERARCHY));
+                RoutingExcludeSets.subtreeIndex(HIERARCHY).descendantIds("region"));
     }
 
     @Test
@@ -67,7 +67,7 @@ public class RoutingExcludeSetsDescendantTest {
 
         assertEquals("the source's own grandchild is exempt for the same reason the target's is",
                 Set.of("edge", "port"),
-                RoutingExcludeSets.descendantIds("dc", nodes));
+                RoutingExcludeSets.subtreeIndex(nodes).descendantIds("dc"));
     }
 
     @Test
@@ -95,11 +95,11 @@ public class RoutingExcludeSetsDescendantTest {
         // it. The null-parentId nodes in HIERARCHY are what make the second case non-trivial: the
         // walk must not treat "no parent" as "parented by null" and sweep every top-level node in.
         assertTrue("a seed with no node in the list selects nothing",
-                RoutingExcludeSets.descendantIds("no-such-node", HIERARCHY).isEmpty());
+                RoutingExcludeSets.subtreeIndex(HIERARCHY).descendantIds("no-such-node").isEmpty());
         assertTrue("a null seed selects nothing — top-level nodes are not null's children",
-                RoutingExcludeSets.descendantIds(null, HIERARCHY).isEmpty());
+                RoutingExcludeSets.subtreeIndex(HIERARCHY).descendantIds(null).isEmpty());
         assertTrue("an empty node list selects nothing",
-                RoutingExcludeSets.descendantIds("region", List.of()).isEmpty());
+                RoutingExcludeSets.subtreeIndex(List.of()).descendantIds("region").isEmpty());
     }
 
     @Test
@@ -113,7 +113,7 @@ public class RoutingExcludeSetsDescendantTest {
 
         assertEquals("a repeated node entry changes nothing — the result is a set",
                 Set.of("az", "aurora"),
-                RoutingExcludeSets.descendantIds("region", withDuplicate));
+                RoutingExcludeSets.subtreeIndex(withDuplicate).descendantIds("region"));
     }
 
     @Test
@@ -124,7 +124,7 @@ public class RoutingExcludeSetsDescendantTest {
                 node("b", 0, 0, 10, 10, "a"));
 
         assertEquals("a fixed-point walk visits each node once and stops",
-                Set.of("a", "b"), RoutingExcludeSets.descendantIds("a", cyclic));
+                Set.of("a", "b"), RoutingExcludeSets.subtreeIndex(cyclic).descendantIds("a"));
     }
 
     // ------------------------------------------------------------------
@@ -193,39 +193,101 @@ public class RoutingExcludeSetsDescendantTest {
     // One definition of "descendants" in this package, not two.
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // THE INDEX — same sets as the whole-list rescan it replaced, on any node list.
+    // ------------------------------------------------------------------
+
     /**
-     * Guards against a second definition of "descendants" being re-introduced into this package.
-     *
-     * <p><b>What this can and cannot detect, stated precisely.</b> The assessor's walk is now a
-     * one-line delegate to the helper, so today this compares a delegate against its own target and
-     * cannot fail while that delegation stands — it is a <em>regression guard</em>, not evidence
-     * that two independent implementations currently agree. It earned the right to be here in two
-     * steps that a reader cannot see from the source alone, so they are recorded here: it ran green
-     * <em>before</em> the delegation was applied, while the assessor still carried its own separate
-     * body, which is the only moment at which two real implementations could be observed agreeing;
-     * and it was then proved to discriminate by restoring a divergent direct-children-only body in
-     * the assessor, against which it fails with {@code expected:<[az]> but was:<[az, aurora]>}.
-     * Re-introduce a second walk here and this goes red — which is the whole of its job.</p>
+     * The walk the index replaced, frozen here verbatim as the reference: it rescans the whole list
+     * until nothing changes, so it is slow and obviously right. Node lists are generated with
+     * everything a hand-built list may hold — duplicate ids, null ids, parents that do not exist,
+     * self-parents, cycles, and rectangles that do or do not overlap their parent's.
      */
     @Test
-    public void descendantIds_agreesWithTheAssessorsOwnDescendantWalk() throws Exception {
-        List<AssessmentNode> nodes = new ArrayList<>(HIERARCHY);
-        nodes.add(FOREIGN);
-        nodes.add(FAR);
-
-        Method assessorWalk = LayoutQualityAssessor.class
-                .getDeclaredMethod("getDescendantIds", String.class, List.class);
-        assessorWalk.setAccessible(true);
-        LayoutQualityAssessor assessor = new LayoutQualityAssessor();
-
-        for (AssessmentNode seed : nodes) {
-            @SuppressWarnings("unchecked")
-            Set<String> viaAssessor = (Set<String>) assessorWalk.invoke(assessor, seed.id(), nodes);
-            assertEquals("the assessor and the routing exclusion sets must not hold two different"
-                    + " definitions of \"descendants\" — that disagreement is what this story fixed,"
-                    + " seeded at " + seed.id(),
-                    viaAssessor, RoutingExcludeSets.descendantIds(seed.id(), nodes));
+    public void descendantIds_equalsTheFrozenRescan_onAnyNodeList() {
+        Random random = new Random(20261223L);
+        int nonEmpty = 0;
+        for (int round = 0; round < 4000; round++) {
+            int size = random.nextInt(14);
+            List<AssessmentNode> nodes = new ArrayList<>();
+            for (int i = 0; i < size; i++) {
+                nodes.add(node(anyId(random), random.nextInt(60), random.nextInt(60),
+                        random.nextInt(50), random.nextInt(50), anyId(random)));
+            }
+            RoutingExcludeSets.SubtreeIndex index = RoutingExcludeSets.subtreeIndex(nodes);
+            for (String seed : new String[] {null, "ghost", "n0", "n1", "n2", "n3", "n4", "n5", "n6",
+                    "n7"}) {
+                Set<String> expected = frozenRescan(seed, nodes);
+                nonEmpty += expected.isEmpty() ? 0 : 1;
+                assertEquals("round " + round + ", seed " + seed + ", nodes " + nodes,
+                        expected, index.descendantIds(seed));
+            }
         }
+        assertTrue("the generator must produce real subtrees, not only empty answers: " + nonEmpty,
+                nonEmpty > 5000);
+    }
+
+    @Test
+    public void subtreeIds_keepsTheNodeItselfAndADescendantDraggedClear() {
+        List<AssessmentNode> nodes = List.of(REGION, AZ,
+                node("escaped", 2000, 2000, 50, 50, "az"));
+
+        RoutingExcludeSets.SubtreeIndex index = RoutingExcludeSets.subtreeIndex(nodes);
+
+        assertEquals("what travels with a box is decided by containment alone",
+                Set.of("region", "az", "escaped"), index.subtreeIds("region"));
+        assertEquals("while the obstacle exemption still drops the one dragged clear",
+                Set.of("az"), index.descendantIds("region"));
+    }
+
+    @Test
+    public void subtreeIds_terminatesOnACycle() {
+        List<AssessmentNode> cyclic = List.of(
+                node("a", 0, 0, 100, 100, "b"),
+                node("b", 0, 0, 100, 100, "a"));
+
+        assertEquals(Set.of("a", "b"), RoutingExcludeSets.subtreeIndex(cyclic).subtreeIds("a"));
+    }
+
+    private static String anyId(Random random) {
+        int pick = random.nextInt(11);
+        return pick < 8 ? "n" + pick : pick == 8 ? "missing" : null;
+    }
+
+    private static Set<String> frozenRescan(String nodeId, List<AssessmentNode> nodes) {
+        AssessmentNode seed = null;
+        for (AssessmentNode node : nodes) {
+            if (node.id() != null && node.id().equals(nodeId)) {
+                seed = node;
+                break;
+            }
+        }
+        Set<String> visited = new HashSet<>();
+        Set<String> frontier = new HashSet<>();
+        frontier.add(nodeId);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (AssessmentNode node : nodes) {
+                if (node.parentId() != null && frontier.contains(node.parentId())
+                        && visited.add(node.id())) {
+                    frontier.add(node.id());
+                    changed = true;
+                }
+            }
+        }
+        if (seed == null) {
+            return visited;
+        }
+        Set<String> kept = new HashSet<>();
+        for (AssessmentNode node : nodes) {
+            if (visited.contains(node.id()) && OverlapResolver.rectsOverlap(
+                    node.x(), node.y(), node.width(), node.height(),
+                    seed.x(), seed.y(), seed.width(), seed.height())) {
+                kept.add(node.id());
+            }
+        }
+        return kept;
     }
 
     // ------------------------------------------------------------------
@@ -247,8 +309,8 @@ public class RoutingExcludeSetsDescendantTest {
         excludeIds.add(tgtId);
         excludeIds.addAll(RoutingExcludeSets.ancestorIds(srcId, nodeMap));
         excludeIds.addAll(RoutingExcludeSets.ancestorIds(tgtId, nodeMap));
-        excludeIds.addAll(RoutingExcludeSets.descendantIds(srcId, nodes));
-        excludeIds.addAll(RoutingExcludeSets.descendantIds(tgtId, nodes));
+        excludeIds.addAll(RoutingExcludeSets.subtreeIndex(nodes).descendantIds(srcId));
+        excludeIds.addAll(RoutingExcludeSets.subtreeIndex(nodes).descendantIds(tgtId));
 
         Set<String> obstacles = new HashSet<>();
         for (AssessmentNode n : nodes) {

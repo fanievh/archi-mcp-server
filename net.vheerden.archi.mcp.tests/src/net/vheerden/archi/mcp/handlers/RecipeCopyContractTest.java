@@ -9,19 +9,27 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.emf.ecore.EClass;
 import org.junit.Test;
+
+import com.archimatetool.model.IArchimateDiagramModel;
+import com.archimatetool.model.IArchimateElement;
+import com.archimatetool.model.IArchimateFactory;
+import com.archimatetool.model.IArchimatePackage;
+import com.archimatetool.model.IDiagramModelArchimateObject;
+
+import net.vheerden.archi.mcp.RepoFiles;
+import net.vheerden.archi.mcp.model.ViewpointConformance;
 
 /**
  * The recipe-copy pawl.
@@ -65,23 +73,14 @@ import org.junit.Test;
  */
 public class RecipeCopyContractTest {
 
-    /** Shipped guidance bodies, relative to either project directory. */
-    private static final String[] RESOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/resources",
-            "../net.vheerden.archi.mcp/resources",
-    };
+    /** Shipped guidance bodies. */
+    private static final String RESOURCES = "net.vheerden.archi.mcp/resources";
 
     /** Source root of the production plugin, for the cross-artifact citation check. */
-    private static final String[] SOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/src",
-            "../net.vheerden.archi.mcp/src",
-    };
+    private static final String SOURCE = "net.vheerden.archi.mcp/src";
 
     /** Published technical documentation, for the audit-freshness check. */
-    private static final String[] DOC_ROOTS = {
-            "docs",
-            "../docs",
-    };
+    private static final String DOCS = "docs";
 
     /** The committed audit of every relationship the recipe library prescribes. */
     private static final String RELATIONSHIP_AUDIT = "recipe-relationship-audit.md";
@@ -666,7 +665,7 @@ public class RecipeCopyContractTest {
      */
     @Test
     public void shouldNotImplyOwnershipIsAnAssignment_soTheGeneralRuleCannotReseedTheInstances() {
-        String rule = collapse(read(firstResolvable(RESOURCE_ROOTS)
+        String rule = collapse(read(RepoFiles.path(RESOURCES)
                 .resolve("reference").resolve("archimate-view-patterns.md")));
 
         assertTrue("Best-practice rule 4 no longer tells the reader to nest a part rather than draw "
@@ -1358,7 +1357,7 @@ public class RecipeCopyContractTest {
      */
     @Test
     public void shouldAuditEveryRecipePage_soTheCommittedAuditCannotSilentlyGoStale() {
-        String audit = fencedBlock(read(firstResolvable(DOC_ROOTS).resolve(RELATIONSHIP_AUDIT)),
+        String audit = fencedBlock(read(RepoFiles.path(DOCS).resolve(RELATIONSHIP_AUDIT)),
                 "the audit's declared coverage");
 
         Set<String> onDisk = new TreeSet<>();
@@ -1878,6 +1877,75 @@ public class RecipeCopyContractTest {
         return source.replaceAll("(?m)^\\s*\\*\\s?", " ");
     }
 
+    // ---- The viewpoint a recipe names shows what the recipe places ----------------------------
+
+    /** A viewpoint id in a parameter value or on its own, in backticks. */
+    private static final Pattern VIEWPOINT_ID = Pattern.compile("[`\"]([a-z]+(?:_[a-z]+)*)[`\"]");
+
+    /**
+     * Archi greys out an element whose type the view's viewpoint does not include, so a viewpoint the page
+     * names has to include every type the page places for it. The page once named a viewpoint without the
+     * {@code Node} that its whole topology is built from.
+     */
+    @Test
+    public void shouldNameOnlyViewpointsThatShowWhatIsPlaced_onTheDeploymentPage() {
+        String view = section(read(TECHNOLOGY_DEPLOYMENT), "Technology / Deployment View");
+        Set<String> placed = new TreeSet<>();
+        Matcher type = Pattern.compile("`([A-Z][A-Za-z]+)`").matcher(deltaLine(view, "**Element subset:**"));
+        while (type.find()) {
+            placed.add(type.group(1));
+        }
+        assertTrue("the element subset was not read: " + placed,
+                placed.containsAll(Set.of("Node", "Device", "SystemSoftware", "Artifact", "ApplicationComponent")));
+
+        Set<String> named = viewpointsNamedIn(read(TECHNOLOGY_DEPLOYMENT));
+        assertEquals(Set.of("technology", "technology_usage"), named);
+        for (String viewpoint : named) {
+            Set<String> types = new TreeSet<>(placed);
+            if (viewpoint.equals("technology")) {
+                assertTrue("the exception has to be on the page",
+                        view.contains("every type in the subset except `ApplicationComponent`"));
+                types.remove("ApplicationComponent");
+            }
+            assertEquals(viewpoint + " greys out types the page places for it", Set.of(),
+                    greyedOut(viewpoint, types));
+        }
+        assertEquals("the exception is needed", Set.of("ApplicationComponent"), greyedOut("technology", placed));
+    }
+
+    /** The ids on the page that Archi defines as a viewpoint; one it does not define would be no tag at all. */
+    private static Set<String> viewpointsNamedIn(String page) {
+        Set<String> named = new TreeSet<>();
+        for (String line : page.split("\n")) {
+            if (line.contains("`viewpoint") || line.startsWith("## ")) {
+                Matcher id = VIEWPOINT_ID.matcher(line);
+                while (id.find()) {
+                    if (!id.group(1).equals("viewpoint")) {
+                        named.add(id.group(1));
+                    }
+                }
+            }
+        }
+        return named;
+    }
+
+    /** Which of {@code types} Archi greys out on a view with this viewpoint; fails when its list cannot be read. */
+    private static Set<String> greyedOut(String viewpoint, Set<String> types) {
+        IArchimateFactory factory = IArchimateFactory.eINSTANCE;
+        IArchimateDiagramModel view = factory.createArchimateDiagramModel();
+        view.setViewpoint(viewpoint);
+        for (String type : types) {
+            IDiagramModelArchimateObject object = factory.createDiagramModelArchimateObject();
+            object.setId(type);
+            object.setArchimateElement((IArchimateElement) factory.create(
+                    (EClass) IArchimatePackage.eINSTANCE.getEClassifier(type)));
+            view.getChildren().add(object);
+        }
+        ViewpointConformance.Verdict verdict = ViewpointConformance.of(view);
+        assertEquals("Archi's definition of '" + viewpoint + "' has to be read", "checked", verdict.coverage());
+        return new TreeSet<>(verdict.nonConformingIds());
+    }
+
     // ---- Fixtures ---------------------------------------------------------------------------
 
     private static List<Path> recipePages() {
@@ -1895,12 +1963,12 @@ public class RecipeCopyContractTest {
     }
 
     private static Path recipesDir() {
-        return firstResolvable(RESOURCE_ROOTS).resolve("recipes");
+        return RepoFiles.path(RESOURCES).resolve("recipes");
     }
 
     /** Every shipped guidance page, across {@code recipes/}, {@code reference/} and the rest. */
     private static List<Path> guidancePages() {
-        Path root = firstResolvable(RESOURCE_ROOTS);
+        Path root = RepoFiles.path(RESOURCES);
         List<Path> pages = new ArrayList<>();
         try (var stream = Files.walk(root)) {
             stream.filter(p -> p.getFileName().toString().endsWith(".md")).sorted().forEach(pages::add);
@@ -1950,7 +2018,7 @@ public class RecipeCopyContractTest {
     }
 
     private static String readSource(String simpleFileName) {
-        Path root = firstResolvable(SOURCE_ROOTS);
+        Path root = RepoFiles.path(SOURCE);
         try (var stream = Files.walk(root)) {
             Path match = stream.filter(p -> p.getFileName().toString().equals(simpleFileName))
                     .findFirst().orElse(null);
@@ -1960,17 +2028,6 @@ public class RecipeCopyContractTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    private static Path firstResolvable(String[] roots) {
-        for (String candidate : roots) {
-            Path path = Paths.get(candidate);
-            if (Files.isDirectory(path)) {
-                return path;
-            }
-        }
-        throw new AssertionError("None of " + String.join(", ", roots) + " resolved from "
-                + Paths.get("").toAbsolutePath() + " — the scan cannot silently cover nothing");
     }
 
     private static String read(Path file) {

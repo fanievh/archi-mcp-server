@@ -13,7 +13,7 @@ import java.util.stream.Stream;
  * Reads files from the repository checkout, for tests that check what the docs or the source say.
  * The root is found by walking up from the working directory until {@code README.md} and the plugin
  * project sit side by side, so a test reads the same files from the plugin, the tests project or the
- * repo root.
+ * repo root. {@code RepositoryLookupTest} keeps this the only such search in the tests.
  */
 public final class RepoFiles {
 
@@ -34,10 +34,22 @@ public final class RepoFiles {
         throw new AssertionError("Could not locate the repository root from " + Path.of("").toAbsolutePath());
     }
 
+    /**
+     * A file or directory of the checkout, by its repo-relative path. One that is not there fails the
+     * test: a check over a path that has moved would otherwise read nothing and pass.
+     */
+    public static Path path(String relative) {
+        Path path = root().resolve(relative);
+        if (!Files.exists(path)) {
+            throw new AssertionError(relative + " is not in the repository at " + root());
+        }
+        return path;
+    }
+
     /** A file's text, by its repo-relative path. */
     public static String read(String relative) {
         try {
-            return Files.readString(root().resolve(relative), StandardCharsets.UTF_8);
+            return Files.readString(path(relative), StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

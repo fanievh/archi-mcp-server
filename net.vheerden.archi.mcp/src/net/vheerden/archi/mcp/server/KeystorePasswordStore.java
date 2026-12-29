@@ -82,18 +82,49 @@ public final class KeystorePasswordStore {
      *
      * @param password the password to store (must be non-null/non-blank — callers type it or obtain
      *                 it from {@link CertificateGenerator})
-     * @throws KeystorePasswordStoreException if secure storage is unavailable or the write/flush fails
+     * @throws KeystorePasswordStoreException if secure storage is unavailable or the write/flush fails;
+     *         the password stored before is then the one {@link #get()} answers, now and after a restart.
+     *         One that could not be read cannot be put back: until a restart, {@link #get()} then answers
+     *         that there is none
      */
     public static void set(String password) {
         if (password == null || password.isBlank()) {
             throw new IllegalArgumentException("Refusing to store a null/blank keystore password");
         }
+        set(node(), password);
+    }
+
+    /** As {@link #set(String)}, on {@code node}. Package-private seam: tests pass a node that fails. */
+    static void set(ISecurePreferences node, String password) {
+        String before = null;
         try {
-            ISecurePreferences node = node();
+            before = node.get(KEY_KEYSTORE_PASSWORD, null);
+        } catch (StorageException e) {
+            // Not readable, so not usable either. Storing a new one is the way out of that state.
+        }
+        try {
             node.put(KEY_KEYSTORE_PASSWORD, password, /* encrypt */ true);
-            node.flush();
-        } catch (StorageException | IOException e) {
+        } catch (StorageException e) {
             throw new KeystorePasswordStoreException("Failed to persist keystore password to secure storage", e);
+        }
+        try {
+            node.flush();
+        } catch (IOException e) {
+            KeystorePasswordStoreException failed = new KeystorePasswordStoreException(
+                    "Failed to persist keystore password to secure storage", e);
+            // The node still holds the new password in memory: a later read would answer it, and the next
+            // flush of any secret in the shared storage would write it.
+            try {
+                if (before != null) {
+                    node.put(KEY_KEYSTORE_PASSWORD, before, /* encrypt */ true);
+                } else {
+                    node.remove(KEY_KEYSTORE_PASSWORD);
+                }
+            } catch (StorageException undo) {
+                node.remove(KEY_KEYSTORE_PASSWORD);
+                failed.addSuppressed(undo);
+            }
+            throw failed;
         }
     }
 

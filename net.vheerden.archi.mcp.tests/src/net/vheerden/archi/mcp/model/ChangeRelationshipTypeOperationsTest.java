@@ -44,6 +44,7 @@ import com.archimatetool.model.IFolder;
 import com.archimatetool.model.IJunction;
 import com.archimatetool.model.util.ArchimateModelUtils;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.ChangeRelationshipTypeResultDto;
@@ -1042,11 +1043,6 @@ public class ChangeRelationshipTypeOperationsTest {
     }
 
     private static Path repoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve(relative))) {
-            dir = dir.getParent();
-        }
-        assertNotNull("repository root not found above the working directory", dir);
-        return dir.resolve(relative);
+        return RepoFiles.path(relative);
     }
 }

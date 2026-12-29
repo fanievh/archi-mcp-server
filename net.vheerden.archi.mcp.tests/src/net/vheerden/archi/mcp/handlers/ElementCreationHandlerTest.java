@@ -83,9 +83,9 @@ public class ElementCreationHandlerTest {
 
     @Test
     public void createRelationship_descriptionShouldDocumentResponseFields() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "create-relationship".equals(spec.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
         assertTrue("must name sourceName", desc.contains("sourceName"));
         // alreadyExisted is @JsonInclude(NON_DEFAULT): it is ABSENT rather than false on
         // a fresh create, so an agent testing `alreadyExisted == false` never matches.
@@ -103,9 +103,9 @@ public class ElementCreationHandlerTest {
 
     @Test
     public void createView_descriptionShouldDocumentResponseFields() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "create-view".equals(spec.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
         assertTrue("must name folderPath", desc.contains("folderPath"));
         // viewpointType is dropped by DtoMapper when unset/empty.
         assertTrue("must gate viewpointType on a viewpoint having been set",
@@ -131,7 +131,7 @@ public class ElementCreationHandlerTest {
     public void shouldHaveMutationPrefix_inToolDescriptions() {
         registry.getToolSpecifications().forEach(spec -> {
             assertTrue(spec.tool().name() + " description should start with [Mutation]",
-                    spec.tool().description().startsWith("[Mutation]"));
+                    net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()).startsWith("[Mutation]"));
         });
     }
 
@@ -711,7 +711,7 @@ public class ElementCreationHandlerTest {
     public void shouldHaveMutationPrefix_inCloneViewDescription() {
         boolean found = registry.getToolSpecifications().stream()
                 .filter(spec -> "clone-view".equals(spec.tool().name()))
-                .anyMatch(spec -> spec.tool().description().startsWith("[Mutation]"));
+                .anyMatch(spec -> net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()).startsWith("[Mutation]"));
         assertTrue("clone-view description should start with [Mutation]", found);
     }
 
@@ -719,7 +719,7 @@ public class ElementCreationHandlerTest {
     public void shouldSayWhenABatchedCloneCopiesItsSource_inCloneViewDescription() {
         String description = registry.getToolSpecifications().stream()
                 .filter(spec -> "clone-view".equals(spec.tool().name()))
-                .map(spec -> spec.tool().description())
+                .map(spec -> net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()))
                 .findFirst().orElseThrow();
         assertTrue(description, description.contains("Inside a batch, the clone copies the source view as "
                 + "the batch's earlier operations leave it, when the batch commits; if one of them removed "
@@ -734,7 +734,7 @@ public class ElementCreationHandlerTest {
     public void shouldSayACloneCopiesViewReferencesAndImages_inCloneViewDescription() {
         String description = registry.getToolSpecifications().stream()
                 .filter(spec -> "clone-view".equals(spec.tool().name()))
-                .map(spec -> spec.tool().description())
+                .map(spec -> net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()))
                 .findFirst().orElseThrow();
         assertTrue(description, description.contains("Creates a new view with identical element positions, "
                 + "connection routing, groups, notes, view references, images, and styling."));
@@ -749,7 +749,7 @@ public class ElementCreationHandlerTest {
     public void shouldSayACopiedAnchorFollowsTheCopiedTarget_inCloneViewDescription() {
         String description = registry.getToolSpecifications().stream()
                 .filter(spec -> "clone-view".equals(spec.tool().name()))
-                .map(spec -> spec.tool().description())
+                .map(spec -> net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()))
                 .findFirst().orElseThrow();
         assertTrue(description, description.contains("An object anchored to another is anchored to that "
                 + "object's copy."));
@@ -759,7 +759,7 @@ public class ElementCreationHandlerTest {
     public void shouldSayACloneCanCopyAViewTheBatchCreates_inCloneViewDescription() {
         String description = registry.getToolSpecifications().stream()
                 .filter(spec -> "clone-view".equals(spec.tool().name()))
-                .map(spec -> spec.tool().description())
+                .map(spec -> net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()))
                 .findFirst().orElseThrow();
         assertTrue(description, description.contains("The source may be a view an earlier operation of the "
                 + "same batch creates, another clone included: the clone copies it as it is when the batch "

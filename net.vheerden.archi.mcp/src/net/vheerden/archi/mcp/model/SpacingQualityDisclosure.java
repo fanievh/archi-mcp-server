@@ -1,6 +1,7 @@
 package net.vheerden.archi.mcp.model;
 
 import java.util.List;
+import java.util.Map;
 
 import net.vheerden.archi.mcp.response.dto.AssessLayoutResultDto;
 import net.vheerden.archi.mcp.response.dto.StructuredWarningCodes;
@@ -68,6 +69,33 @@ public final class SpacingQualityDisclosure {
             AssessLayoutResultDto before, AssessLayoutResultDto after) {
         return RatingRegressionDisclosure.warnings(
                 StructuredWarningCodes.SPACING_RATING_REGRESSED, tool, APPLIED_TAIL, before, after);
+    }
+
+    /**
+     * The tail for a run awaiting approval, read by the human holding the card. The trial that measured
+     * it was undone, so there is nothing to undo and no tool of the agent's discards it.
+     */
+    private static final String AWAITING_APPROVAL_TAIL =
+            "Nothing has been applied: this run is waiting on the human's approval, so undo is not "
+                    + "the remedy here and would revert whichever command is actually on top of "
+                    + "the stack. Reject the proposal to discard it, or approve it and re-run "
+                    + "assess-layout to see what landed.";
+
+    /**
+     * The disclosure for a run that awaits approval. {@code after} is the trial's own measurement, so
+     * unlike a queued run the comparison is real; only the remedy differs.
+     */
+    public static List<StructuredWarningDto> warningsForProposal(String tool,
+            AssessLayoutResultDto before, AssessLayoutResultDto after) {
+        return RatingRegressionDisclosure.warnings(StructuredWarningCodes.SPACING_RATING_REGRESSED, tool,
+                AWAITING_APPROVAL_TAIL, "", before, after);
+    }
+
+    /** Puts the rating before the run, and a regression if there is one, on its approval card. */
+    static void putOnCard(Map<String, Object> proposedChanges, String tool,
+            AssessLayoutResultDto before, AssessLayoutResultDto after) {
+        RatingRegressionDisclosure.putDisclosure(proposedChanges, StructuredWarningCodes.SPACING_RATING_REGRESSED,
+                before.overallRating(), warningsForProposal(tool, before, after));
     }
 
     /**

@@ -22,6 +22,38 @@ public class CrossingMinimizerTest {
         minimizer = new CrossingMinimizer();
     }
 
+    @Test
+    public void shouldLeaveAFixedGroupInItsOrder_andCountTheCrossingsThatRemain() {
+        // A and B cross twice over; either one alone can undo it. C crosses B in an order only C or B
+        // could mend, and both are fixed.
+        CrossingMinimizer.GroupInfo a = column("gA", 50, "A1", "A2", "A3");
+        CrossingMinimizer.GroupInfo b = column("gB", 300, "B1", "B2", "B3");
+        CrossingMinimizer.GroupInfo c = column("gC", 550, "third1", "third2", "third3");
+        List<CrossingMinimizer.InterGroupEdge> edges = List.of(
+                new CrossingMinimizer.InterGroupEdge("A1", "gA", "B3", "gB"),
+                new CrossingMinimizer.InterGroupEdge("A3", "gA", "B1", "gB"),
+                new CrossingMinimizer.InterGroupEdge("B1", "gB", "third2", "gC"),
+                new CrossingMinimizer.InterGroupEdge("B2", "gB", "third1", "gC"));
+
+        CrossingMinimizer.OptimizationResult result = minimizer.optimize(
+                List.of(a, b, c), edges, false, java.util.Set.of("gB", "gC"));
+
+        assertEquals(List.of("gA"), result.reorderedGroups());
+        assertEquals(2, result.crossingsBefore());
+        assertEquals("the crossing between the fixed groups is still counted", 1, result.crossingsAfter());
+        List<String> order = result.newOrderByGroup().get("gA");
+        assertEquals(result.crossingsAfter(), minimizer.countStraightLineCrossings(
+                List.of(column("gA", 50, order.toArray(new String[0])), b, c), edges));
+    }
+
+    private static CrossingMinimizer.GroupInfo column(String id, int x, String... elements) {
+        List<int[]> centers = new java.util.ArrayList<>();
+        for (int i = 0; i < elements.length; i++) {
+            centers.add(new int[] {x, 50 + i * 100});
+        }
+        return new CrossingMinimizer.GroupInfo(id, List.of(elements), centers);
+    }
+
     // ---- Task 4.1: Two groups with known optimal ordering ----
 
     @Test

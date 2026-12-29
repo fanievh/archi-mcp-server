@@ -2,12 +2,7 @@ package net.vheerden.archi.mcp.handlers;
 
 import static org.junit.Assert.*;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.BaseTestAccessor;
 import net.vheerden.archi.mcp.model.ModelAccessException;
 import net.vheerden.archi.mcp.model.MutationDispatcher;
@@ -114,8 +110,8 @@ public class ViewHandlerTest {
         handler.registerTools();
 
         McpSchema.Tool tool = findToolSpec("get-views").tool();
-        assertNotNull(tool.description());
-        assertTrue(tool.description().contains("views"));
+        assertNotNull(net.vheerden.archi.mcp.registry.PublishedText.of(tool));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("views"));
     }
 
     // ---- Success Path Tests ----
@@ -1112,17 +1108,27 @@ public class ViewHandlerTest {
         // relationship arrays are deduplicated by concept id and the visual arrays are not. Its
         // groups, notes and images arrays are null, so those three terms contribute nothing.
         //
-        //   standard: 2*250 + 1*185 + 2*205 + 2*640 + 280 = 2655 chars -> 664 tokens
-        //   minimal : 2* 80 + 1* 55 + 2*205 + 2*640 + 280 = 2185 chars -> 547 tokens
-        //   full    : 2*250 + 1*365 + 2*205 + 2*640 + 280 = 2835 chars -> 709 tokens
+        //   standard: elements + 1*185 + 2*205 + 2*640 + 280
+        //   minimal : elements + 1* 55 + 2*205 + 2*640 + 280
+        //   full    : elements + 1*365 + 2*205 + 2*640 + 280
         //
-        // The element width is the same at standard and full, so only the relationship half
+        // The element rows are the same at standard and full, so only the relationship half
         // separates those two.
         Map<String, Object> viewArg = new HashMap<>();
         viewArg.put("viewId", "view-1");
-        assertEquals(547, dryRunTokens("get-view-contents", viewArg, "minimal"));
-        assertEquals(664, dryRunTokens("get-view-contents", viewArg, "standard"));
-        assertEquals(709, dryRunTokens("get-view-contents", viewArg, "full"));
+        assertEquals(tokens("view-1", "minimal", 55 + 2 * 205 + 2 * 640),
+                dryRunTokens("get-view-contents", viewArg, "minimal"));
+        assertEquals(tokens("view-1", "standard", 185 + 2 * 205 + 2 * 640),
+                dryRunTokens("get-view-contents", viewArg, "standard"));
+        assertEquals(tokens("view-1", "full", 365 + 2 * 205 + 2 * 640),
+                dryRunTokens("get-view-contents", viewArg, "full"));
+    }
+
+    /** The estimate for a view: its element rows as served, {@code otherChars} for the rest, and the envelope. */
+    private int tokens(String viewId, String preset, int otherChars) {
+        int elements = formatter.elementChars(new StubAccessor(true).getViewContents(viewId).orElseThrow().elements(),
+                FieldSelector.FieldPreset.fromString(preset).orElseThrow(), null);
+        return (elements + otherChars + 280 + 3) / 4;
     }
 
     /**
@@ -1142,13 +1148,14 @@ public class ViewHandlerTest {
         viewArg.put("viewId", "view-decorated");
         // 1 element, no relationships, 1 node row, no connections, and one row in each of the
         // three arrays that are null on every other view here:
-        //   1*250 + 1*205 + 1*435 + 1*430 + 1*345 + 280 = 1945 chars -> 487 tokens
-        assertEquals(487, dryRunTokens("get-view-contents", viewArg, "standard"));
+        //   elements + 1*205 + 1*435 + 1*430 + 1*345 + 280
+        assertEquals(tokens("view-decorated", "standard", 205 + 435 + 430 + 345),
+                dryRunTokens("get-view-contents", viewArg, "standard"));
 
         Map<String, Object> excluded = new HashMap<>(viewArg);
         excluded.put("exclude", List.of("groups", "notes", "images"));
-        // 1*250 + 1*205 + 280 = 735 chars -> 184 tokens
-        assertEquals(184, dryRunTokens("get-view-contents", excluded, "standard"));
+        assertEquals(tokens("view-decorated", "standard", 205),
+                dryRunTokens("get-view-contents", excluded, "standard"));
     }
 
     /**
@@ -1169,8 +1176,9 @@ public class ViewHandlerTest {
         Map<String, Object> excluded = new HashMap<>(viewArg);
         excluded.put("exclude", List.of("visualMetadata", "connections"));
 
-        // Both visual arrays gone: 2*250 + 1*185 + 280 = 965 chars -> 242 tokens.
-        assertEquals(242, dryRunTokens("get-view-contents", excluded, "standard"));
+        // Both visual arrays gone.
+        assertEquals(tokens("view-1", "standard", 185),
+                dryRunTokens("get-view-contents", excluded, "standard"));
         assertTrue("excluding the two visual arrays must reduce the estimate",
                 dryRunTokens("get-view-contents", excluded, "standard")
                         < dryRunTokens("get-view-contents", viewArg, "standard"));
@@ -1178,13 +1186,13 @@ public class ViewHandlerTest {
         // And one at a time, so a fix that honours the parameter only when both are named fails.
         Map<String, Object> nodesOnly = new HashMap<>(viewArg);
         nodesOnly.put("exclude", List.of("visualMetadata"));
-        // 2*250 + 1*185 + 2*640 + 280 = 2245 chars -> 562 tokens.
-        assertEquals(562, dryRunTokens("get-view-contents", nodesOnly, "standard"));
+        assertEquals(tokens("view-1", "standard", 185 + 2 * 640),
+                dryRunTokens("get-view-contents", nodesOnly, "standard"));
 
         Map<String, Object> connectionsOnly = new HashMap<>(viewArg);
         connectionsOnly.put("exclude", List.of("connections"));
-        // 2*250 + 1*185 + 2*205 + 280 = 1375 chars -> 344 tokens.
-        assertEquals(344, dryRunTokens("get-view-contents", connectionsOnly, "standard"));
+        assertEquals(tokens("view-1", "standard", 185 + 2 * 205),
+                dryRunTokens("get-view-contents", connectionsOnly, "standard"));
     }
 
     /**
@@ -1765,7 +1773,7 @@ public class ViewHandlerTest {
         handler.registerTools();
 
         McpSchema.Tool tool = findToolSpec("update-view").tool();
-        assertTrue(tool.description().startsWith("[Mutation]"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).startsWith("[Mutation]"));
         Map<String, Object> properties = tool.inputSchema().properties();
         assertTrue(properties.containsKey("viewId"));
         assertTrue(properties.containsKey("name"));
@@ -2567,7 +2575,7 @@ public class ViewHandlerTest {
     @Test
     public void shouldQualifyTheProjectionSentence_inTheToolDescription() {
         new ViewHandler(new StubAccessor(true), formatter, registry, null).registerTools();
-        String description = findToolSpec("get-view-contents").tool().description();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(findToolSpec("get-view-contents").tool());
 
         assertTrue("The get-view-contents description no longer coordinates 'fields' and 'exclude' "
                 + "at all, so this pin is guarding prose that has moved. Re-point it — do not "
@@ -2607,7 +2615,7 @@ public class ViewHandlerTest {
     @Test
     public void shouldKeepTheExcludeExample_inTheToolDescription() {
         new ViewHandler(new StubAccessor(true), formatter, registry, null).registerTools();
-        String description = findToolSpec("get-view-contents").tool().description();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(findToolSpec("get-view-contents").tool());
 
         assertTrue("The get-view-contents description no longer coordinates 'fields' and 'exclude' "
                 + "at all, so this pin is guarding prose that has moved. Re-point it — do not "
@@ -2687,7 +2695,7 @@ public class ViewHandlerTest {
         String fieldsDescription = enumeratingSentence(
                 propertyDescriptionOf("get-view-contents", "fields"), "returned in full at every preset");
         String description = enumeratingSentence(
-                findToolSpec("get-view-contents").tool().description(), "come back whole at every");
+                net.vheerden.archi.mcp.registry.PublishedText.of(findToolSpec("get-view-contents").tool()), "come back whole at every");
         String integrationGuide = enumeratingSentence(readRepoFile("docs/mcp-integration.md"),
                 "go in whole at every preset");
         String jsonRow = tableRowContaining(sectionOf(readViewPatternsPage(),
@@ -2736,17 +2744,7 @@ public class ViewHandlerTest {
     }
 
     private static String readRepoFile(String repoPath) {
-        for (Path path : new Path[] {Paths.get(repoPath), Paths.get("..", repoPath)}) {
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError(repoPath + " resolved from neither the working directory nor its "
-                + "parent (cwd " + Paths.get("").toAbsolutePath() + ")");
+        return RepoFiles.read(repoPath);
     }
 
     /** A view holding the given rows in {@code array} and every other list empty. */
@@ -2816,7 +2814,7 @@ public class ViewHandlerTest {
     /** Description plus every input-schema property description — all of what a client is served. */
     private String servedSurfaceOf(String toolName) {
         McpSchema.Tool tool = findToolSpec(toolName).tool();
-        StringBuilder surface = new StringBuilder(tool.description());
+        StringBuilder surface = new StringBuilder(net.vheerden.archi.mcp.registry.PublishedText.of(tool));
         Map<String, Object> props = tool.inputSchema() == null ? null : tool.inputSchema().properties();
         if (props != null) {
             for (Object value : props.values()) {
@@ -2835,7 +2833,7 @@ public class ViewHandlerTest {
                     + "property — if the preset was removed this check should go with it, not pass "
                     + "vacuously on its absence.");
         }
-        return schemaDescriptionOf(prop);
+        return net.vheerden.archi.mcp.registry.PublishedText.withTopic(toolName, schemaDescriptionOf(prop));
     }
 
     @SuppressWarnings("unchecked")
@@ -2893,26 +2891,8 @@ public class ViewHandlerTest {
         return next < 0 ? page.substring(start) : page.substring(start, next);
     }
 
-    private static final String[] VIEW_PATTERNS_CANDIDATES = {
-            "net.vheerden.archi.mcp/resources/reference/archimate-view-patterns.md",
-            "../net.vheerden.archi.mcp/resources/reference/archimate-view-patterns.md",
-    };
-
     private static String readViewPatternsPage() {
-        for (String candidate : VIEW_PATTERNS_CANDIDATES) {
-            Path path = Paths.get(candidate);
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("archimate-view-patterns.md resolved from none of "
-                + String.join(", ", VIEW_PATTERNS_CANDIDATES) + " (cwd "
-                + Paths.get("").toAbsolutePath() + ") — this pin cannot silently pass over a file "
-                + "it never read.");
+        return RepoFiles.read("net.vheerden.archi.mcp/resources/reference/archimate-view-patterns.md");
     }
 
 }

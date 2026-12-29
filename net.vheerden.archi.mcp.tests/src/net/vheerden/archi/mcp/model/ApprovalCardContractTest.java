@@ -21,6 +21,8 @@ import java.util.regex.Pattern;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * The contract that stops the next approval card being born silent.
  *
@@ -703,18 +705,6 @@ public class ApprovalCardContractTest {
      * failure mode for a ratchet is to quietly stop ratcheting.</p>
      */
     private static Path locateRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the repository checkout so it can read the accessor source and the "
-                + "committed registry; running it from elsewhere would silently disable the "
-                + "approval-card contract.");
+        return RepoFiles.path(relative);
     }
 }

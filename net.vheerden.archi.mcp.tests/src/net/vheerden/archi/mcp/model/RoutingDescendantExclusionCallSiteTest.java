@@ -233,22 +233,17 @@ public class RoutingDescendantExclusionCallSiteTest {
      * the optimizer's only possible reason to move it is the grandchild.
      *
      * <p><b>The geometry here is load-bearing and its margin is thin — measure before you edit
-     * it.</b> Source centre is (460, 400) and target centre (1160, 402), so the straight
-     * source-to-target midpoint is x≈810, which is just <em>past</em> the grandchild's right edge at
-     * x=800. What puts the grandchild under the label is the label <em>rectangle</em>, whose width
-     * comes from the relationship name — deliberately long for exactly that reason. Shorten that
-     * name, or move any of these four boxes, and the label can clear the grandchild entirely, at
-     * which point both label pins pass for the trivial reason that there is nothing under the label
-     * at all and stop discriminating the defect they exist for.
+     * it.</b> Both centres are at y 400, so the connection is drawn and routed straight from the source's
+     * right edge (x 920) to the target's left (x 1100), and its Middle label is centred on x 1010. The label is
+     * drawn 207 px wide for this name, x 907..1114, and reaches 10 px onto the grandchild, whose right edge is
+     * x 917. Shorten the name, or
+     * move any of these four boxes, and the label can clear the grandchild, at which point both label pins
+     * pass for the trivial reason that there is nothing under the label and stop discriminating the defect
+     * they exist for.
      *
-     * <p>The source's width and the name's length are load-bearing too. The label also sits on its
-     * own source (the optimizer scores the render-calibrated box, 302 px wide for this 27-character
-     * name: x 659..961 against the source's 0..920), and a Label Offset is drawn half the label's
-     * width plus 5 px East: 156 px, to x 815..1117, which still leaves 105 x 20 / 6040 = 0.35 of it
-     * on the source, over the 0.30 bar. A 38-character name (420 px) left 0.25 after the same lift,
-     * under the bar, and so did a 900 px wide source with the old name; either way the pass wrote an
-     * East offset for that own-endpoint bleed and returned a result for a reason that has nothing to
-     * do with the grandchild.
+     * <p>The label also reaches 13 px onto its own source and its own target, under a tenth of its area each
+     * and so under every own-endpoint bar. The grandchild is therefore the only thing that could make the
+     * pass move it.</p>
      *
      * <p>That this fixture <em>does</em> discriminate is measured, not assumed: against the
      * pre-fix code the two pins it feeds failed with {@code labelsOptimized} = 1 and a non-null
@@ -265,19 +260,18 @@ public class RoutingDescendantExclusionCallSiteTest {
 
         IArchimateRelationship assoc = factory.createAssociationRelationship();
         assoc.setId("rel-host-remote");
-        assoc.setName("a deliberately long caption");
+        assoc.setName("a deliberately long caption for this");
         assoc.connect(host, remote);
         model.getFolder(FolderType.RELATIONS).getElements().add(assoc);
 
         stubModelManager.setModels(List.of(model));
         accessor = createAccessorWithTestDispatcher(model);
 
-        // Source spans the left half; its grandchild sits on the right edge, under the midpoint of
-        // the source-centre -> target-centre segment.
+        // Source spans the left half; its grandchild sits at its right edge, under the label's left end.
         String hostId = place("node-host", 0, 200, 920, 400, null);
-        String innerId = place("node-inner", 50, 50, 800, 300, hostId);
-        grandchildViewObjectId = place("node-deep", 550, 100, 200, 100, innerId);
-        place("node-remote", 1100, 375, 120, 55, null);
+        String innerId = place("node-inner", 50, 50, 868, 300, hostId);
+        grandchildViewObjectId = place("node-deep", 665, 152, 202, 48, innerId);
+        place("node-remote", 1100, 372, 120, 56, null);
 
         return connectAndReturnConnectionId();
     }

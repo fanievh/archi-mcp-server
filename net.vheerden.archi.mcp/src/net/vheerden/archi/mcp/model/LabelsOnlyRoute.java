@@ -68,7 +68,7 @@ final class LabelsOnlyRoute {
         }
 
         LabelOptimizationPass.LabelsOnlyResult result = LabelOptimizationPass.computeLabelsOnly(
-                view, TRIALS, dispatcher.queuedLabelVisibilityOfCall());
+                view, TRIALS, dispatcher.queuedLabelsOfCall());
         NonNotifyingCompoundCommand compound = result.compound();
         // Distinct connections: a position and an offset on one connection count once.
         int labelsOptimized = LabelOffsetSupport.countOptimizedLabels(compound);

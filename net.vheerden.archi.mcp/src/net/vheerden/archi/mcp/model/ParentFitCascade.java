@@ -60,7 +60,8 @@ final class ParentFitCascade {
      * @param childW              child width
      * @param childH              child height
      * @param padding             padding allowance between child edge and parent edge
-     * @param virtualGroupBounds  accumulated group bounds [x, y, w, h] keyed by group ID;
+     * @param virtualGroupBounds  accumulated group bounds [x, y, w, h] keyed by group ID, followed
+     *                            by the origin shift this pass has applied once there is one;
      *                            checked before EMF bounds, updated on resize
      * @param groupResizeCommands consolidated resize commands keyed by group ID; one per group
      * @param bulkPendingParents  the in-flight bulk pass's {@code id → destined parent} map, or null
@@ -101,21 +102,26 @@ final class ParentFitCascade {
             int requiredHeight = childNewY + childH + padding;
             int newWidth = Math.max(parentW, requiredWidth);
             int newHeight = Math.max(parentH, requiredHeight);
-            int newX = parentX;
-            int newY = parentY;
 
-            // Expand left/top if child has negative position within parent
-            if (childNewX < 0) {
-                newX += childNewX - padding;
-                newWidth += -(childNewX - padding);
-            }
-            if (childNewY < 0) {
-                newY += childNewY - padding;
-                newHeight += -(childNewY - padding);
+            // Expand left/top if child has negative position within parent. The children are not
+            // re-based onto the shifted origin, so every child of the pass states its need from the
+            // same place and the group owes only the largest: what an earlier child of this pass
+            // already shifted it by counts toward this one's need.
+            int shiftedX = originShift(vBounds, SHIFT_X);
+            int shiftedY = originShift(vBounds, SHIFT_Y);
+            int excessX = childNewX < 0 ? Math.max(0, padding - childNewX - shiftedX) : 0;
+            int excessY = childNewY < 0 ? Math.max(0, padding - childNewY - shiftedY) : 0;
+            int newX = parentX - excessX;
+            int newY = parentY - excessY;
+            newWidth += excessX;
+            newHeight += excessY;
+            if (newX == parentX && newY == parentY && newWidth == parentW && newHeight == parentH) {
+                return; // an earlier child of this pass already made the room this one needs
             }
 
             // Store accumulated bounds and consolidated command (one per group)
-            virtualGroupBounds.put(groupId, new int[]{newX, newY, newWidth, newHeight});
+            virtualGroupBounds.put(groupId, new int[]{newX, newY, newWidth, newHeight,
+                    shiftedX + excessX, shiftedY + excessY});
             groupResizeCommands.put(groupId, new UpdateViewObjectCommand(parentGroup,
                     newX, newY, newWidth, newHeight));
             logger.debug("Auto-nudge: resized parent group {} to ({},{}) {}x{}",
@@ -269,6 +275,31 @@ final class ParentFitCascade {
                     bounds.getWidth(), bounds.getHeight(), padding,
                     virtualGroupBounds, groupResizeCommands, bulkPendingParents, queuedParents);
         }
+    }
+
+    /**
+     * Slots after [x, y, w, h] in a working map's entry: how far left and up this pass has already
+     * shifted the group. Only an entry this cascade wrote carries them; {@link
+     * AnchorResolver#seedPending} drops them, so a later pass starts from the shifted rectangle
+     * with nothing owed, as a separate call reading the model would.
+     */
+    private static final int SHIFT_X = 4;
+    private static final int SHIFT_Y = 5;
+
+    private static int originShift(int[] bounds, int slot) {
+        return (bounds != null && bounds.length > slot) ? bounds[slot] : 0;
+    }
+
+    /**
+     * The working-map entry for a group whose rectangle a mutation of the pass has just set. A shift
+     * {@code previous} records still holds on an axis whose origin did not change; on one the
+     * mutation placed itself, the group starts afresh.
+     */
+    static int[] keepingShift(int[] previous, int x, int y, int w, int h) {
+        int shiftX = (previous != null && previous[0] == x) ? originShift(previous, SHIFT_X) : 0;
+        int shiftY = (previous != null && previous[1] == y) ? originShift(previous, SHIFT_Y) : 0;
+        return (shiftX == 0 && shiftY == 0) ? new int[] {x, y, w, h}
+                : new int[] {x, y, w, h, shiftX, shiftY};
     }
 
     /** Read-only zero displacement, shared by every unmoved object {@link #fitAll} measures. */

@@ -77,7 +77,8 @@ public class TerminalFaceMarginCoverageHandoffTest {
     }
 
     private int m4(AssessmentConnection conn) {
-        return assessor.countConnectionEdgeCoincidence(List.of(conn), nodes(), false).count();
+        return assessor.countConnectionEdgeCoincidence(List.of(conn), nodes(), false,
+                nodes().stream().collect(java.util.stream.Collectors.toMap(AssessmentNode::id, n -> n))).count();
     }
 
     private int offFace(AssessmentConnection conn) {

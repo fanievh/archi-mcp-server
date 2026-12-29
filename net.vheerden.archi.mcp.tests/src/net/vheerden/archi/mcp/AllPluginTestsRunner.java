@@ -32,16 +32,17 @@ import java.util.List;
  * ({@code AllPluginTestsRunnerTest} fails if a class using one of the skip idioms it names is not
  * listed here). Results are written to {@code plugin_test_results.txt} in
  * {@code java.io.tmpdir} (on macOS a per-user {@code /var/folders/.../T/}, not {@code /tmp}). A class
- * that ran no tests, or in which ANY test was assumption-skipped, is reported as a FAIL: under this
- * runtime a skip means the class fell back to its off-OSGi path, which is exactly what this runner
- * exists to rule out.</p>
+ * that ran no tests, or in which any test not marked {@link OffOsgiOnly} was assumption-skipped, is
+ * reported as a FAIL: under this runtime such a skip means the class fell back to its off-OSGi path,
+ * which is exactly what this runner exists to rule out. A marked test covers behaviour that exists only
+ * outside OSGi, so its skip is expected here: it is listed under the class and does not fail it.</p>
  *
  * <p><strong>Launch arguments.</strong> The secure-storage round trips ({@code BearerTokenStoreTest},
  * {@code KeystorePasswordStoreTest}) run only when the launch names its own throwaway store; without it
  * they are assumption-skipped, so those two classes FAIL here. Program arguments:
  * {@code -eclipse.keyring ${workspace_loc}/../junit-workspace/secure_storage} (cleared with the workspace
  * before each run) and {@code -eclipse.password <file holding a dummy password>}. Each skip's message is
- * printed under its class's FAIL line.</p>
+ * printed under its class's result line.</p>
  *
  * <p><strong>Staleness is now non-fatal.</strong> Class names are resolved per-class at run time, so
  * a deleted/renamed test no longer throws {@code ExceptionInInitializerError} and kills the whole
@@ -88,6 +89,7 @@ public class AllPluginTestsRunner {
         "net.vheerden.archi.mcp.model.ArchiModelAccessorImplTest",
         "net.vheerden.archi.mcp.model.BatchQueuedParentContainerTest",
         "net.vheerden.archi.mcp.model.BulkInsideOpenBatchErrorTest",
+        "net.vheerden.archi.mcp.model.BulkResponseSizeTest",
         "net.vheerden.archi.mcp.model.ClearViewCommandTest",
         "net.vheerden.archi.mcp.model.CreateElementCommandTest",
         "net.vheerden.archi.mcp.model.CreateRelationshipCommandTest",
@@ -123,6 +125,7 @@ public class AllPluginTestsRunner {
         "net.vheerden.archi.mcp.model.ImagePathArchiveValidationTest",
         "net.vheerden.archi.mcp.model.ViewExportServiceTest",
         "net.vheerden.archi.mcp.server.McpServerManagerTest",
+        "net.vheerden.archi.mcp.ui.AskBeforeSavingEditorTest",
         "net.vheerden.archi.mcp.ui.McpPreferenceInitializerTest",
     };
 
@@ -154,26 +157,10 @@ public class AllPluginTestsRunner {
                     List<Failure> skips = new ArrayList<>();
                     Result result = runClass(testClass, skips);
                     totalTests += result.getRunCount();
-                    int skipped = result.getAssumptionFailureCount();
-                    totalSkipped += skipped;
-                    String counts = result.getRunCount() + " tests, " + skipped + " skipped, "
-                            + result.getIgnoreCount() + " ignored";
-                    // JUnit 4 counts an assumption-failed test as run and successful, so a class that
-                    // silently fell back to skipping (e.g. no OSGi) would otherwise read as a pass.
-                    String notRun = notRunReason(result.getRunCount(), skipped, result.getIgnoreCount());
-                    if (result.wasSuccessful() && notRun != null) {
-                        pw.println("FAIL  " + name + " (" + counts + ") - " + notRun);
-                        printSkips(pw, skips);
-                        failCount++;
-                    } else if (result.wasSuccessful()) {
-                        pw.println("PASS  " + name + " (" + counts + ")");
+                    totalSkipped += result.getAssumptionFailureCount();
+                    if (report(pw, name, result, skips)) {
                         passCount++;
                     } else {
-                        pw.println("FAIL  " + name + " (" + counts + ", fail=" + result.getFailureCount() + ")");
-                        for (Failure f : result.getFailures()) {
-                            pw.println("  -> " + f.getTestHeader() + ": " + f.getMessage());
-                        }
-                        printSkips(pw, skips);
                         failCount++;
                     }
                 } catch (Exception e) {
@@ -211,6 +198,42 @@ public class AllPluginTestsRunner {
         return core.run(testClass);
     }
 
+    /**
+     * Writes one class's result line, its failures and every one of its skips.
+     *
+     * @return whether the class passed
+     */
+    static boolean report(PrintWriter pw, String name, Result result, List<Failure> skips) {
+        int skipped = result.getAssumptionFailureCount();
+        String counts = result.getRunCount() + " tests, " + skipped + " skipped, "
+                + result.getIgnoreCount() + " ignored";
+        if (!result.wasSuccessful()) {
+            pw.println("FAIL  " + name + " (" + counts + ", fail=" + result.getFailureCount() + ")");
+            for (Failure f : result.getFailures()) {
+                pw.println("  -> " + f.getTestHeader() + ": " + f.getMessage());
+            }
+            printSkips(pw, skips);
+            return false;
+        }
+        // JUnit 4 counts an assumption-failed test as run and successful, so a class that
+        // silently fell back to skipping (e.g. no OSGi) would otherwise read as a pass. A skip the test
+        // itself declares is expected here, so it is listed below but not held against the class.
+        int undeclared = (int) skips.stream().filter(skip -> !isDeclared(skip)).count();
+        String notRun = notRunReason(result.getRunCount(), undeclared, result.getIgnoreCount());
+        pw.println(notRun == null ? "PASS  " + name + " (" + counts + ")"
+                : "FAIL  " + name + " (" + counts + ") - " + notRun);
+        printSkips(pw, skips);
+        return notRun == null;
+    }
+
+    /**
+     * Whether the skipped test carries {@link OffOsgiOnly}. Read from the skip's own description, so a
+     * class-level assumption, whose description is the class, is never a declared one.
+     */
+    private static boolean isDeclared(Failure skip) {
+        return skip.getDescription().getAnnotation(OffOsgiOnly.class) != null;
+    }
+
     private static void printSkips(PrintWriter pw, List<Failure> skips) {
         for (Failure f : skips) {
             pw.println("  skip -> " + f.getTestHeader() + ": " + f.getMessage());
@@ -219,9 +242,10 @@ public class AllPluginTestsRunner {
 
     /**
      * Why a successful class still did not really run, or {@code null} when it did. Under the full
-     * PDE runtime nothing should assumption-skip, so ANY skip fails the class: one real test must not
-     * hide siblings that fell back to their off-OSGi skip. {@code skipped} counts a class-level
-     * ({@code @BeforeClass}) assumption once, with zero tests run.
+     * PDE runtime only a test marked {@link OffOsgiOnly} should assumption-skip, so ANY other skip fails
+     * the class: one real test must not hide siblings that fell back to their off-OSGi skip.
+     * {@code skipped} counts those undeclared skips, a class-level ({@code @BeforeClass}) assumption
+     * once, with zero tests run.
      */
     static String notRunReason(int run, int skipped, int ignored) {
         if (run == 0 && skipped > 0) {

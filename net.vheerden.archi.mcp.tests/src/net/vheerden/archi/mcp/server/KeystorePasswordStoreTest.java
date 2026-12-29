@@ -2,7 +2,13 @@ package net.vheerden.archi.mcp.server;
 
 import static org.junit.Assert.*;
 
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.eclipse.equinox.security.storage.ISecurePreferences;
+import org.eclipse.equinox.security.storage.StorageException;
 import org.junit.Test;
 
 /**
@@ -33,6 +39,68 @@ public class KeystorePasswordStoreTest {
     @Test(expected = IllegalArgumentException.class)
     public void shouldRejectBlank_whenSetting() {
         KeystorePasswordStore.set("   ");
+    }
+
+    // ---- Headless: a flush that fails must not leave the new password in memory (a fake node) ----
+
+    @Test
+    public void shouldAnswerThePreviousPassword_whenTheFlushFails() {
+        Map<String, String> held = new HashMap<>(Map.of(KeystorePasswordStore.KEY_KEYSTORE_PASSWORD, "before"));
+        assertSetFails(node(held, false, true));
+        assertEquals("before", held.get(KeystorePasswordStore.KEY_KEYSTORE_PASSWORD));
+    }
+
+    @Test
+    public void shouldHoldNoPassword_whenThereWasNoneAndTheFlushFails() {
+        Map<String, String> held = new HashMap<>();
+        assertSetFails(node(held, false, true));
+        assertEquals(Map.of(), held);
+    }
+
+    /** Storing a new password is the way out when the old one cannot be read. */
+    @Test
+    public void shouldStoreThePassword_whenThePreviousOneCannotBeRead() {
+        Map<String, String> held = new HashMap<>(Map.of(KeystorePasswordStore.KEY_KEYSTORE_PASSWORD, "unreadable"));
+        KeystorePasswordStore.set(node(held, true, false), SAMPLE);
+        assertEquals(SAMPLE, held.get(KeystorePasswordStore.KEY_KEYSTORE_PASSWORD));
+    }
+
+    private static void assertSetFails(ISecurePreferences node) {
+        try {
+            KeystorePasswordStore.set(node, SAMPLE);
+            fail("a failed flush must be reported");
+        } catch (KeystorePasswordStore.KeystorePasswordStoreException e) {
+            assertFalse("the message must not carry the password", String.valueOf(e.getMessage()).contains(SAMPLE));
+        }
+    }
+
+    /** A secure-storage node over {@code held}, in memory only. */
+    private static ISecurePreferences node(Map<String, String> held, boolean unreadable, boolean flushFails) {
+        return (ISecurePreferences) Proxy.newProxyInstance(KeystorePasswordStoreTest.class.getClassLoader(),
+                new Class<?>[] {ISecurePreferences.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "get" -> {
+                        if (unreadable) {
+                            throw new StorageException(StorageException.DECRYPTION_ERROR, "unreadable");
+                        }
+                        yield held.getOrDefault(args[0], (String) args[1]);
+                    }
+                    case "put" -> {
+                        assertEquals("a password is always stored encrypted", Boolean.TRUE, args[2]);
+                        held.put((String) args[0], (String) args[1]);
+                        yield null;
+                    }
+                    case "remove" -> {
+                        held.remove(args[0]);
+                        yield null;
+                    }
+                    case "flush" -> {
+                        if (flushFails) {
+                            throw new IOException("disk full");
+                        }
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
     }
 
     // ---- PDE (AllPluginTestsRunner, isolated keyring): secure-storage round-trip ----

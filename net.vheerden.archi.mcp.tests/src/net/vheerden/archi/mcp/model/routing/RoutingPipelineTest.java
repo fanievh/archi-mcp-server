@@ -852,15 +852,15 @@ public class RoutingPipelineTest {
         // A neighbouring label is an obstacle to this one, so a neighbour's text alone decides where
         // the visible label goes. An empty text is no label: the caller blanks a hidden label so that
         // a label Archi does not draw cannot push a drawn one aside. Neither route depends on labels.
-        // The neighbour's line runs at x 630, clear of the visible Middle label (x 340..620), and Archi
+        // The neighbour's line runs at x 630, clear of the visible Middle label (x 407..554), and Archi
         // centres its Middle label on (630, 319), 8 px above the visible line, so neither label lies on
         // the other's line; the neighbour's line is the longer, so its label is placed first.
         List<RoutingRect> nodes = neighbourNodes();
 
         RoutingResult blank = routeNeighbours(nodes, "");
-        // 18 characters render 204 px wide, x 528..732, y 309..329: on the visible Middle label
-        // (y 317..337) and clear of its Source slot (x 74..354).
-        RoutingResult named = routeNeighbours(nodes, "settles the ledger");
+        // This text is scored 209 px wide, x 526..735, y 312..327: on the visible Middle label
+        // (y 320..335) and clear of its Source slot (x 74..221).
+        RoutingResult named = routeNeighbours(nodes, "settles the quarterly ledger nightly");
 
         assertEquals("the routes do not depend on the neighbour's text", blank.routed(), named.routed());
         assertNull("beside an unlabelled neighbour the visible label stays put",
@@ -871,10 +871,10 @@ public class RoutingPipelineTest {
 
     @Test
     public void shouldMoveTheNeighbourInstead_whenItsOwnLabelRendersOntoABox() {
-        // 86 characters render 939 px wide, x 161..1100: onto n3, one of the visible connection's boxes,
+        // This text is scored 577 px wide, x 342..919: onto n3 (x 900), one of the visible connection's boxes,
         // so the optimizer moves the neighbour's label to Source and the visible label stays put.
         RoutingResult named = routeNeighbours(neighbourNodes(),
-                "settles the quarterly ledger nightly across every region of the bank, every single day");
+                "settles the quarterly ledger nightly across every region of the bank, every single day of the year");
 
         assertEquals(Map.of("neighbour", 0), named.optimalPositions());
     }
@@ -7874,21 +7874,20 @@ public class RoutingPipelineTest {
     }
 
     @Test
-    public void buildConnectionRoutingOrder_shouldTieBreakByConnectionId() {
-        // Same Manhattan distance (100), different IDs
+    public void buildConnectionRoutingOrder_shouldTieBreakByPosition_neverById() {
+        // Same Manhattan distance (100): the lower source goes first, whatever the IDs say
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
-                new RoutingPipeline.ConnectionEndpoints("conn-zebra",
+                new RoutingPipeline.ConnectionEndpoints("conn-alpha",
                         new RoutingRect(0, 0, 50, 50, "s1"), new RoutingRect(100, 0, 50, 50, "t1"),
                         List.of(), null, 0, List.of()),
-                new RoutingPipeline.ConnectionEndpoints("conn-alpha",
-                        new RoutingRect(0, 0, 50, 50, "s2"), new RoutingRect(100, 0, 50, 50, "t2"),
+                new RoutingPipeline.ConnectionEndpoints("conn-zebra",
+                        new RoutingRect(0, 200, 50, 50, "s2"), new RoutingRect(100, 200, 50, 50, "t2"),
                         List.of(), null, 0, List.of()));
 
         Integer[] order = RoutingPipeline.buildConnectionRoutingOrder(connections);
 
-        // Alphabetical: "conn-alpha" (idx 1) before "conn-zebra" (idx 0)
-        assertEquals("Alpha first (alphabetical tie-break)", Integer.valueOf(1), order[0]);
-        assertEquals("Zebra second", Integer.valueOf(0), order[1]);
+        assertEquals("The lower source first", Integer.valueOf(1), order[0]);
+        assertEquals("The upper source second", Integer.valueOf(0), order[1]);
     }
 
     @Test
@@ -8020,6 +8019,9 @@ public class RoutingPipelineTest {
 
     /** BE→RelMgr baseline-HEAD horizontal-run y-coordinate (the forbidden perimeter detour). */
     private static final int BE_RELMGR_BASELINE_DETOUR_Y = 1054;
+
+    /** Where the same connection runs with channel nudging off, now that ids no longer order the batch. */
+    private static final int BE_RELMGR_INTERIOR_Y = 570;
 
     /**
      * View 7 widened connection descriptor — maps each of the 22 viewConnectionIds
@@ -8213,70 +8215,27 @@ public class RoutingPipelineTest {
     // --- BE→RelMgr baseline fidelity check (semantic assertion) ---
 
     /**
-     * Asserts that {@link RoutingPipeline#routeAllConnections} run against the
-     * full 22-connection View 7 widened fixture reproduces the pathological y=1054
-     * perimeter detour for the BE→RelMgr connection at HEAD. This is the fidelity gate
-     * for the fixture — if the live model's routing behaviour drifts from what the
-     * fixture captured, this test surfaces the drift.
+     * The full 22-connection fixture with channel nudging off: BE→RelMgr runs through the interior at y≈570.
      *
-     * <p><b>Why full-view:</b> the y=1054 detour is a global-route-set interaction
-     * pathology, not a per-connection A* result. A single-connection call produces a
-     * clean y=188 interior route (empirically verified 2026-04-13 evening, pre-fixture-
-     * expansion). The detour only appears when all 22 connections are routed as a
-     * batch with corridor-occupancy tracking and ordering. This test therefore
-     * uses the full batch under the same exclusion contract as the live
-     * {@code computeAutoRoutePass} call site.
-     *
-     * <p><b>Assertion shape:</b> semantic.
-     * The test checks for a horizontal run inside a loose band around y=1054 spanning
-     * approximately the expected perimeter x-range. Coordinate-equality assertions are
-     * deliberately avoided to survive router tie-break jitter.
-     *
-     * <p>Calls {@code routeAllConnections} with {@code enableChannelNudging=false} so the
-     * test asserts the true pre-nudge HEAD baseline, unaffected by the Stage 4.7o
-     * channel nudging pass.
+     * <p>Up to v1.10 the same call sent it round the view at y={@value #BE_RELMGR_BASELINE_DETOUR_Y}. Equal
+     * distances were then routed in the order of their ids; they are now routed by position, and this route no
+     * longer finds the interior occupied. The path is an interaction of the whole batch, so a change here means
+     * that the routing order, the occupancy costs or the fixture moved. Rated with the same assessor before and
+     * after, every metric of the view keeps its rating; its crossings (22 here, 23 with nudging) lie inside the
+     * range the old order gave over 20 sets of random ids (14 to 22, and 16 to 25).</p>
      */
     @Test
-    public void routeAllConnections_shouldReproduceBaselineDetour_atHead() {
-        List<RoutingPipeline.ConnectionEndpoints> connections = v7WidenedFullBatch();
-        List<RoutingRect> allObstacles = v7WidenedAllObstacles();
-        Map<String, java.util.Set<String>> labelExcludeSets = v7WidenedLabelExcludeSets();
-
-        // Re-bless: the fixture captures the earlier HEAD baseline,
-        // where BE→RelMgr falls into the y=1054 perimeter detour under corridor
-        // occupancy + ordering alone. Afterwards, the default routing run invokes
-        // Stage 4.7o channel nudging and produces a centred interior route (BE→RelMgr
-        // at y=702 under the unit-test obstacles) — which is the semantic centring
-        // result, but no longer the earlier "baseline" this fidelity test asserts.
-        // Disabling channel nudging restores the true HEAD baseline and keeps the
-        // fidelity gate meaningful against future fixture drift.
+    public void routeAllConnections_shouldKeepBeToRelMgrInTheInterior_withoutChannelNudging() {
         RoutingResult routingResult = pipeline.routeAllConnections(
-                connections, allObstacles, labelExcludeSets,
+                v7WidenedFullBatch(), v7WidenedAllObstacles(), v7WidenedLabelExcludeSets(),
                 RoutingPipeline.DEFAULT_SNAP_THRESHOLD, false);
-        Map<String, List<AbsoluteBendpointDto>> routed = routingResult.routed();
 
-        List<AbsoluteBendpointDto> beToRelMgrPath = routed.get(BE_RELMGR_CONNECTION_ID);
-        assertNotNull("BE→RelMgr connection (" + BE_RELMGR_CONNECTION_ID
-                + ") should be routed in the full 22-connection batch", beToRelMgrPath);
-        assertFalse("Routed path should have intermediate bendpoints", beToRelMgrPath.isEmpty());
-
-        // Semantic assertion: a horizontal run exists somewhere near y=1054 (the captured
-        // baseline detour) spanning the expected perimeter x-span. Band width = ±10px to
-        // absorb router determinism wobble. The perimeter detour's horizontal run is at
-        // roughly x∈[1805, 2233]; we require the run to cover [1810, 2228] for ≤5px slack
-        // at each end to absorb any pipeline post-processing trimming.
-        boolean foundBaselineRun = hasHorizontalRunInside(
-                beToRelMgrPath,
-                BE_RELMGR_BASELINE_DETOUR_Y - 10,
-                BE_RELMGR_BASELINE_DETOUR_Y + 10,
-                1810, 2228);
-        assertTrue(
-                "BE→RelMgr must reproduce the baseline y≈" + BE_RELMGR_BASELINE_DETOUR_Y
-                        + " perimeter detour at HEAD under the full 22-connection batch — "
-                        + "fixture fidelity gate. Actual BE→RelMgr path: " + beToRelMgrPath
-                        + ". If this fails against unchanged code, the fixture has drifted "
-                        + "and must be re-captured from a live MCP session.",
-                foundBaselineRun);
+        List<AbsoluteBendpointDto> beToRelMgrPath = routingResult.routed().get(BE_RELMGR_CONNECTION_ID);
+        assertNotNull("BE→RelMgr should be routed in the full batch", beToRelMgrPath);
+        assertTrue("BE→RelMgr must run through the interior near y=" + BE_RELMGR_INTERIOR_Y
+                        + " with nudging off. Actual path: " + beToRelMgrPath,
+                hasHorizontalRunInside(beToRelMgrPath,
+                        BE_RELMGR_INTERIOR_Y - 10, BE_RELMGR_INTERIOR_Y + 10, 1810, 2228));
     }
 
     // --- BE→RelMgr non-regression (hard gate) ---
@@ -8421,9 +8380,9 @@ public class RoutingPipelineTest {
 
     /**
      * I3 — enableChannelNudging=false gate. Proves the flag actually gates the
-     * pass: when false, BE→RelMgr falls back to the y=1054 perimeter detour
-     * (earlier baseline); when true, it does not. Establishes that the flag
-     * is the only difference between the two paths.
+     * pass: when false, BE→RelMgr keeps the route the search gave it; when true,
+     * the pass moves it. Establishes that the flag is the only difference
+     * between the two paths.
      */
     @Test
     public void routeAllConnections_shouldSkipChannelNudging_whenEnableChannelNudgingFalse() {
@@ -8446,14 +8405,13 @@ public class RoutingPipelineTest {
                 onResult.routed().get(BE_RELMGR_CONNECTION_ID);
         assertNotNull(beOnPath);
 
-        // Flag=false must reproduce the baseline y=1054 perimeter detour.
         assertTrue(
-                "Flag=false: BE→RelMgr must reproduce the pre-B69-B baseline y=1054 detour. "
-                        + "Actual path: " + beOffPath,
+                "Flag=false: BE→RelMgr must run un-nudged near y=" + BE_RELMGR_INTERIOR_Y + ". Actual path: "
+                        + beOffPath,
                 hasHorizontalRunInside(
                         beOffPath,
-                        BE_RELMGR_BASELINE_DETOUR_Y - 10,
-                        BE_RELMGR_BASELINE_DETOUR_Y + 10,
+                        BE_RELMGR_INTERIOR_Y - 10,
+                        BE_RELMGR_INTERIOR_Y + 10,
                         1810, 2228));
 
         // Flag=true must NOT reproduce the baseline detour (the same path as I2).

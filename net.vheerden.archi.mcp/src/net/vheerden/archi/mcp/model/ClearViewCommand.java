@@ -18,14 +18,15 @@ import com.archimatetool.model.IDiagramModelContainer;
 
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.ClearViewResultDto;
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
 
 /**
  * GEF Command that removes all children and connections from a view.
  *
  * <p>On execute, snapshots all children and their indices (for z-order restore),
  * collects all unique connections, disconnects connections, then removes all
- * children. On undo, re-adds children at original indices and reconnects all
- * connections.</p>
+ * children. On undo, re-adds children at original indices and reconnects every
+ * connection at the place it held in both of its ends' lists.</p>
  *
  * <p>State is captured once on first {@code execute()} and reused on subsequent
  * {@code redo()} calls, making the command resilient to partial undo failure.</p>
@@ -34,12 +35,14 @@ import net.vheerden.archi.mcp.response.dto.ClearViewResultDto;
  * {@code CommandStack.execute()} through {@link MutationDispatcher}.
  * Direct invocation of {@code execute()} bypasses undo tracking.</p>
  */
-public class ClearViewCommand extends Command {
+public class ClearViewCommand extends Command implements RecordsWhatItTook {
 
     private final IDiagramModelContainer view;
     private List<IDiagramModelObject> removedChildren;
     private List<IDiagramModelConnection> removedConnections;
+    private Map<IDiagramModelConnection, int[]> connectionSlots;
     private List<Integer> originalIndices;
+    private OperationFactsDto taken;
 
     /**
      * Creates a command to clear all children and connections from a view.
@@ -115,6 +118,14 @@ public class ClearViewCommand extends Command {
                 collectConnectionsRecursive(child, uniqueConnections);
             }
             removedConnections = new ArrayList<>(uniqueConnections);
+            connectionSlots = ViewRemoval.slots(removedConnections);
+            // Every connection on the view goes, those joined to another connection included.
+            int connections = 0;
+            for (java.util.Iterator<?> it = view.eAllContents(); it.hasNext();) {
+                connections += it.next() instanceof IDiagramModelConnection ? 1 : 0;
+            }
+            taken = OperationFactsDto.cleared(removedChildren.size(), connections, (int) removedChildren.stream()
+                    .filter(child -> !(child instanceof IDiagramModelArchimateObject)).count());
         }
 
         // Disconnect all connections first
@@ -151,9 +162,7 @@ public class ClearViewCommand extends Command {
         }
 
         // Reconnect all connections
-        for (IDiagramModelConnection conn : removedConnections) {
-            conn.reconnect();
-        }
+        ViewRemoval.reconnectInPlace(connectionSlots);
     }
 
     /**
@@ -187,4 +196,9 @@ public class ClearViewCommand extends Command {
 
     /** Package-visible for testing. */
     List<Integer> getOriginalIndices() { return originalIndices; }
+
+    @Override
+    public OperationFactsDto taken() {
+        return taken;
+    }
 }

@@ -19,6 +19,7 @@ import java.util.stream.Stream;
 import org.junit.Test;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.HandlerRegistrar;
 import net.vheerden.archi.mcp.handlers.SearchHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
@@ -203,44 +204,6 @@ public class AutoLayoutUndoRemedyScopeTest {
         }
     }
 
-    /**
-     * The now-dead sibling must stay dead.
-     *
-     * <p>{@code putRatingDisclosure} writes the arm-blind message, applied tail and all, onto an
-     * approval card. Both quality loops were moved off it onto
-     * {@code putProposedRatingDisclosure}, leaving it reachable only from tests — and a method that
-     * still compiles, still works, and still does the wrong thing is exactly what a later
-     * refactor reaches for. Rewiring a card onto it would put "the layout and routes were applied
-     * anyway" back in front of a human who has not approved anything, and no probe above would
-     * notice, because the surfaces they scan would all still be correct.</p>
-     *
-     * <p>It is not deleted because the spacing family's own approval-card test drives it directly
-     * and that test is required to stay green, so removing it would mean editing a test this
-     * change is explicitly forbidden from touching.</p>
-     */
-    @Test
-    public void theArmBlindCardWriterMustHaveNoProductionCallers() {
-        List<String> callers = new ArrayList<>();
-        for (Path file : shippedTextFiles()) {
-            if (!file.toString().endsWith(".java")) {
-                continue;
-            }
-            String text = readAt(file);
-            for (String line : text.split("\n", -1)) {
-                if (line.contains("putRatingDisclosure(")
-                        && !line.contains("public static void putRatingDisclosure")) {
-                    callers.add(file + " -> " + line.trim());
-                }
-            }
-        }
-
-        assertTrue("putRatingDisclosure writes the arm-blind applied tail onto an approval card. "
-                        + "It has no production callers and must keep none — use "
-                        + "putProposedRatingDisclosure, which rescopes the remedy to an arm where "
-                        + "nothing has been applied yet. Found: " + callers,
-                callers.isEmpty());
-    }
-
     private static boolean isSpacingFamily(String lower) {
         return lower.contains("spacing");
     }
@@ -350,7 +313,7 @@ public class AutoLayoutUndoRemedyScopeTest {
     // ---- surfaces -----------------------------------------------------------------------------
 
     private static String servedDescription() {
-        return servedTool().description();
+        return net.vheerden.archi.mcp.registry.PublishedText.of(servedTool());
     }
 
     /**
@@ -366,7 +329,7 @@ public class AutoLayoutUndoRemedyScopeTest {
             throw new AssertionError(TOOL + " no longer serves a targetRating property; re-point "
                     + "this anchor at whatever now carries the quality-target guidance.");
         }
-        return String.valueOf(((Map<String, Object>) property).get("description"));
+        return net.vheerden.archi.mcp.registry.PublishedText.withTopic(TOOL, ((Map<String, Object>) property).get("description"));
     }
 
     private static McpSchema.Tool servedTool() {
@@ -436,16 +399,6 @@ public class AutoLayoutUndoRemedyScopeTest {
     }
 
     private static Path locate(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.path(relative);
     }
 }

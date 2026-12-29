@@ -1,14 +1,18 @@
 package net.vheerden.archi.mcp.model;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.emf.ecore.EObject;
 
 import com.archimatetool.model.IArchimateElement;
 import com.archimatetool.model.IConnectable;
+import com.archimatetool.model.IDiagramModel;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
 import com.archimatetool.model.IDiagramModelConnection;
@@ -18,6 +22,9 @@ import com.archimatetool.model.IDiagramModelImage;
 import com.archimatetool.model.IDiagramModelNote;
 import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.IDiagramModelReference;
+
+import net.vheerden.archi.mcp.response.dto.RemoveFromViewResultDto;
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
 
 /**
  * What taking one object or connection off a view takes with it, and how a removal names what it
@@ -33,6 +40,93 @@ import com.archimatetool.model.IDiagramModelReference;
 final class ViewRemoval {
 
     private ViewRemoval() {
+    }
+
+    /**
+     * What removing {@code removed} takes, one list per kind: every view object nested inside it,
+     * and every connection {@link #cascade} names. A kind with nothing in it is null, so it is left
+     * out of the reply.
+     */
+    static RemoveFromViewResultDto result(IDiagramModelObject removed, String type) {
+        List<String> objects = new ArrayList<>();
+        if (removed instanceof IDiagramModelContainer container) {
+            descendants(container, objects);
+        }
+        List<String> connections = cascade(removed).stream().map(IDiagramModelConnection::getId).toList();
+        return new RemoveFromViewResultDto(removed.getId(), type, connections.isEmpty() ? null : connections,
+                objects.isEmpty() ? null : objects);
+    }
+
+    private static void descendants(IDiagramModelContainer container, List<String> into) {
+        for (IDiagramModelObject child : container.getChildren()) {
+            into.add(child.getId());
+            if (child instanceof IDiagramModelContainer nested) {
+                descendants(nested, into);
+            }
+        }
+    }
+
+    /**
+     * What removing {@code removed} takes, read before the first disconnect: the connections of
+     * {@code cascade} still joined to an end, and everything nested in the object. Nothing when the
+     * object is off its view already, because what went then went with whatever took it off.
+     *
+     * @param holder what {@code removed} is taken out of; null when it is out already
+     * @param slots  {@link #slots} of at least {@code cascade}
+     */
+    static OperationFactsDto taken(IConnectable removed, EObject holder,
+            List<? extends IDiagramModelConnection> cascade, Map<IDiagramModelConnection, int[]> slots) {
+        EObject top = holder;
+        while (top != null && !(top instanceof IDiagramModel)) {
+            top = top.eContainer();
+        }
+        if (top == null) {
+            return OperationFactsDto.cascaded(null, null);
+        }
+        List<String> objects = new ArrayList<>();
+        if (removed instanceof IDiagramModelContainer container) {
+            descendants(container, objects);
+        }
+        return OperationFactsDto.cascaded(objects, cascade.stream()
+                .filter(connection -> slots.get(connection)[0] >= 0 || slots.get(connection)[1] >= 0)
+                .map(IDiagramModelConnection::getId).toList());
+    }
+
+    /**
+     * Where each connection sits in its source's outgoing list and its target's incoming list,
+     * read before a removal disconnects it, so an undo can put it back there rather than at the end.
+     */
+    static Map<IDiagramModelConnection, int[]> slots(List<? extends IDiagramModelConnection> connections) {
+        Map<IDiagramModelConnection, int[]> slots = new IdentityHashMap<>();
+        for (IDiagramModelConnection connection : connections) {
+            slots.put(connection, new int[] {
+                    connection.getSource() == null ? -1 : connection.getSource().getSourceConnections().indexOf(connection),
+                    connection.getTarget() == null ? -1 : connection.getTarget().getTargetConnections().indexOf(connection)});
+        }
+        return slots;
+    }
+
+    /**
+     * Reconnects every connection {@link #slots} read, then moves each back to the place it held in
+     * both of its ends' lists. Lowest place first, so each move lands among neighbours already back.
+     */
+    static void reconnectInPlace(Map<IDiagramModelConnection, int[]> slots) {
+        slots.keySet().forEach(IDiagramModelConnection::reconnect);
+        for (int end = 0; end < 2; end++) {
+            int side = end;
+            List<IDiagramModelConnection> ordered = new ArrayList<>(slots.keySet());
+            ordered.sort(Comparator.comparingInt(connection -> slots.get(connection)[side]));
+            for (IDiagramModelConnection connection : ordered) {
+                IConnectable owner = side == 0 ? connection.getSource() : connection.getTarget();
+                int place = slots.get(connection)[side];
+                if (owner == null || place < 0) {
+                    continue;
+                }
+                org.eclipse.emf.common.util.EList<IDiagramModelConnection> list =
+                        side == 0 ? owner.getSourceConnections() : owner.getTargetConnections();
+                list.move(Math.min(place, list.size() - 1), connection);
+            }
+        }
     }
 
     /**

@@ -126,7 +126,6 @@ public class ModelQueryHandler {
                         + "relationship type distribution, and layer distribution. "
                         + "This is the FIRST tool to call when exploring a new model — "
                         + "it provides the statistics needed to plan an efficient exploration strategy. "
-                        + "The response includes model-size-aware nextSteps suggestions. "
                         + "The result also carries approvalMode — the human-owned approval gate in "
                         + "Archi. While it is true, a mutation is NOT applied when you call it: the "
                         + "response returns the tool's normal result under result.preview with a "
@@ -345,13 +344,11 @@ public class ModelQueryHandler {
 
         Map<String, Object> fieldsProp = new LinkedHashMap<>();
         fieldsProp.put("type", "string");
-        fieldsProp.put("description", "Field verbosity preset for element data. "
-                + "'minimal' returns only id and name. "
-                + "'standard' (default) returns id, name, type, layer, documentation, properties. "
-                + "An element reports documentation and properties only when it has "
-                + "them, so an absent field means the element carries nothing there "
-                + "rather than that it was left out. "
-                + "'full' returns all available fields.");
+        fieldsProp.put("description",
+                "Field verbosity preset for element data. 'minimal' returns only id and name. 'standard' "
+                + "(default) returns id, name, type, layer, documentation, properties. An element reports "
+                + "documentation and properties only when it has them, so an absent field means the element "
+                + "carries nothing there rather than that it was left out. 'full' returns all available fields.");
         fieldsProp.put("enum", List.of("minimal", "standard", "full"));
         properties.put("fields", fieldsProp);
 
@@ -360,31 +357,30 @@ public class ModelQueryHandler {
         Map<String, Object> excludeItemsDef = new LinkedHashMap<>();
         excludeItemsDef.put("type", "string");
         excludeProp.put("items", excludeItemsDef);
-        excludeProp.put("description", "Fields to exclude from element data. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, layer, type, "
-                + "viewpointType, folderPath, visualMetadata. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("element data", FieldSelector.ELEMENT_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         // Neither is required — handler validates that exactly one of id/ids is provided
+        properties.put(PropertyKeys.KEY, PropertyKeys.parameter());
+
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
                 "object", properties, null, null, null, null);
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("get-element")
-                .description("[Query] Retrieve ArchiMate element(s) by ID. Use 'id' for a single element "
-                        + "or 'ids' for batch retrieval of multiple elements in one call. "
-                        + "Use 'fields' to control response verbosity and 'exclude' to omit specific fields. "
-                        + "Get element IDs from search-elements or get-view-contents. "
-                        + "Response includes specialization field showing the element's primary specialization name (null if none). "
-                        + "Related: get-relationships (explore connections), get-view-contents (see in diagrams).")
+                .description("[Query] Retrieve ArchiMate element(s) by ID."
+                        + ResourceHandler.toolTopicPointer("get-element")
+                        + " Use 'id' for a single element or 'ids' for batch retrieval of multiple elements in one "
+                        + "call. Use 'fields' to control response verbosity and 'exclude' to omit specific fields. Get "
+                        + "element IDs from search-elements or get-view-contents. Response includes specialization "
+                        + "field showing the element's primary specialization name (null if none). Related: "
+                        + "get-relationships (explore connections), get-view-contents (see in diagrams).")
                 .inputSchema(inputSchema)
                 .build();
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(tool)
-                .callHandler(this::handleGetElement)
+                .callHandler(PropertyKeys.filtering(this::handleGetElement, formatter))
                 .build();
     }
 
@@ -416,29 +412,7 @@ public class ModelQueryHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = args.get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
-                }
+                excludeParam = ToolArguments.excludeFields(args, FieldSelector.ELEMENT_EXCLUDE_FIELDS);
             }
 
             // Extract session context
@@ -758,20 +732,18 @@ public class ModelQueryHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("update-model")
-                .description("[Mutation] Update the loaded ArchiMate model's own metadata — "
-                        + "name, purpose, and custom properties. At least one of name, purpose, "
-                        + "or properties must be provided. Optional: name (new display name, "
-                        + "rejected if empty), purpose (new free-text description, or empty "
-                        + "string to clear), properties (object with key-value pairs; set value "
-                        + "to null to remove a property). Only provided fields are modified; "
-                        + "omitted fields remain unchanged. The model's free-text field IS the "
-                        + "purpose — Archi has no separate model-level documentation API; "
-                        + "set the purpose field for descriptive model context. If a property "
-                        + "key appears multiple times on the model, only the first occurrence "
-                        + "is updated, and the response DTO may show the last value for that key "
-                        + "(mirrors update-view's multi-key warning). "
-                        + "Related: get-model-info (read counterpart — includes name, purpose, "
-                        + "properties plus element/relationship counts and distributions).")
+                .description("[Mutation] Update the loaded ArchiMate model's own metadata — name, purpose, and custom "
+                        + "properties."
+                        + ResourceHandler.toolTopicPointer("update-model")
+                        + " At least one of name, purpose, or properties must be provided. Optional: name (new display "
+                        + "name, rejected if empty), purpose (new free-text description, or empty string to clear), "
+                        + "properties (object with key-value pairs; set value to null to remove a property). Only "
+                        + "provided fields are modified; omitted fields remain unchanged. The model's free-text field "
+                        + "IS the purpose — Archi has no separate model-level documentation API; set the purpose field "
+                        + "for descriptive model context. If a property key appears multiple times on the model, only "
+                        + "the first occurrence is updated, and the response DTO may show the last value for that key "
+                        + "(mirrors update-view's multi-key warning). Related: get-model-info (read counterpart — "
+                        + "includes name, purpose, properties plus element/relationship counts and distributions).")
                 .inputSchema(inputSchema)
                 .build();
 

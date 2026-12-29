@@ -40,6 +40,7 @@ import com.archimatetool.model.IFolder;
 import com.archimatetool.model.IIdentifier;
 import com.archimatetool.model.util.ArchimateResourceFactory;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.dto.AddToViewResultDto;
 import net.vheerden.archi.mcp.response.dto.BatchSummaryDto;
 import net.vheerden.archi.mcp.response.dto.BulkMutationResult;
@@ -479,12 +480,7 @@ public class ConceptGoneBeforeCommitTest {
     }
 
     private static Path repoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        while (dir != null && !Files.exists(dir.resolve(relative))) {
-            dir = dir.getParent();
-        }
-        assertNotNull("repository root not found above the working directory", dir);
-        return dir.resolve(relative);
+        return RepoFiles.path(relative);
     }
 
     private static Command plain(Command command) {

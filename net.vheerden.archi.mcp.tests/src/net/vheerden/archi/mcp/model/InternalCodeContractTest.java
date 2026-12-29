@@ -20,6 +20,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Cross-tree contract test for the public-repo rule: <em>no internal project-management code may
  * appear in source — in code, comments, log strings or tool descriptions.</em>
@@ -1165,17 +1167,7 @@ public class InternalCodeContractTest {
      * quietly stop ratcheting.</p>
      */
     private static Path locateRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.path(relative);
     }
 
     private record SourceLine(Path file, int number, String text) { }

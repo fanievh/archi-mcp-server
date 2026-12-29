@@ -17,6 +17,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param columnsUsed          columns used for grid arrangement, null for row/column
  * @param resizedElements      every object whose SIZE this call changed, with the rectangle it
  *                             landed at
+ * @param movedObjects         every object this call placed, children included, with the rectangle
+ *                             it landed at: what {@code elementsRepositioned} and
+ *                             {@code childrenRepositioned} count. After them, the objects anchored to
+ *                             one of these that moved with it, which neither count includes
+ * @param structuredWarnings   where such an anchored object ended badly: past the edge of its
+ *                             container, on another object or off the canvas; absent when none did
  *
  * <p>{@code elementsRepositioned} and {@code resizedElements} describe different things. The first
  * counts the top-level elements this call placed — moved or not, resized or not. The second names
@@ -34,7 +40,28 @@ public record LayoutFlatViewResultDto(
 		String categoryField,
 		List<String> categories,
 		Integer columnsUsed,
-		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> resizedElements) {
+		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> resizedElements,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> movedObjects,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<StructuredWarningDto> structuredWarnings) {
+
+	/** The 10-field shape, before the reply said where an anchored object ended badly. */
+	public LayoutFlatViewResultDto(
+			String viewId, String arrangement, int elementsRepositioned,
+			int childrenRepositioned, String sortBy, String categoryField,
+			List<String> categories, Integer columnsUsed, List<MovedViewObjectDto> resizedElements,
+			List<MovedViewObjectDto> movedObjects) {
+		this(viewId, arrangement, elementsRepositioned, childrenRepositioned, sortBy,
+				categoryField, categories, columnsUsed, resizedElements, movedObjects, List.of());
+	}
+
+	/** The 9-field shape, before the reply named every object it placed. */
+	public LayoutFlatViewResultDto(
+			String viewId, String arrangement, int elementsRepositioned,
+			int childrenRepositioned, String sortBy, String categoryField,
+			List<String> categories, Integer columnsUsed, List<MovedViewObjectDto> resizedElements) {
+		this(viewId, arrangement, elementsRepositioned, childrenRepositioned, sortBy,
+				categoryField, categories, columnsUsed, resizedElements, List.of());
+	}
 
 	/**
 	 * Constructor matching the prior 8-field shape. Delegates with an empty
@@ -52,5 +79,7 @@ public record LayoutFlatViewResultDto(
 	/** Never null: the canonical constructor normalizes a null list to empty. */
 	public LayoutFlatViewResultDto {
 		resizedElements = resizedElements != null ? resizedElements : List.of();
+		movedObjects = movedObjects != null ? movedObjects : List.of();
+		structuredWarnings = structuredWarnings != null ? structuredWarnings : List.of();
 	}
 }

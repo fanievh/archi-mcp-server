@@ -134,7 +134,7 @@ public class RoutingLabelWritesFollowTheRouteTest {
         CapturedViewHarness.addBox(c, "lft", "ApplicationComponent", null, 340, 380, 40, 95);
         CapturedViewHarness.addBox(c, "rgt", "ApplicationComponent", null, 540, 380, 40, 95);
         CapturedViewHarness.addBox(c, "s", "ApplicationComponent", null, 420, 0, 120, 55);
-        return named(c, "a medium label");
+        return named(c, "hands over the settled batch");
     }
 
     /** A source above a target, the run between them flanked by two wide boxes 40 px apart. */

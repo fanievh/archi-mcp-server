@@ -1,6 +1,7 @@
 package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -80,7 +81,7 @@ public class LabelFrameRatingImpactTest {
     private record ViewOutcome(int labelOverlapCount, String rating, String labelCoverage) {}
 
     private record Measurement(ViewOutcome beforeFix, ViewOutcome afterFix,
-                               int labelledConnections, int labelledAndBent) {}
+                               int labelledConnections, int labelledAndBent, boolean picksDiffer) {}
 
     // ---------------------------------------------------------------- the two frames
 
@@ -185,7 +186,7 @@ public class LabelFrameRatingImpactTest {
         }
 
         if (endpoints.isEmpty()) {
-            return new Measurement(null, null, 0, 0);
+            return new Measurement(null, null, 0, 0, false);
         }
 
         Map<String, Set<String>> excludeSets = new LinkedHashMap<>();
@@ -207,7 +208,7 @@ public class LabelFrameRatingImpactTest {
         return new Measurement(
                 score(view, nodes, labelled, byId, chosenBefore),
                 score(view, nodes, labelled, byId, chosenAfter),
-                labelled.size(), labelledAndBent);
+                labelled.size(), labelledAndBent, !chosenBefore.equals(chosenAfter));
     }
 
     /** Scores one set of chosen label positions over the unchanged assessed polyline. */
@@ -248,6 +249,10 @@ public class LabelFrameRatingImpactTest {
      * path, the optimiser steers one label of retail-bank-application-collaboration off a line that is not
      * where Archi draws it, and onto a real overlap: that view improves again (one overlap to none), the
      * other five are unchanged.
+     *
+     * <p>Re-measured when a label with another line close by was moved to a slot with room: on the displaced path the
+     * label that landed on an overlap is moved again, off it. All six measure the same either way, so what the frame
+     * changes is pinned on the picks ({@link #shouldHaveNoLabelOverlap_onTheTwoViewsCarryingBentLabelledConnections}).
      */
     @Test
     public void shouldDegradeNoView() throws IOException {
@@ -282,8 +287,8 @@ public class LabelFrameRatingImpactTest {
             else unchanged++;
         }
 
-        assertEquals("views whose label overlaps improve", 1, improved);
-        assertEquals("views left unchanged", 5, unchanged);
+        assertEquals("views whose label overlaps improve", 0, improved);
+        assertEquals("views left unchanged", 6, unchanged);
     }
 
     /**
@@ -304,17 +309,27 @@ public class LabelFrameRatingImpactTest {
      * that view measures, before the fix, one overlap, a good rating and partial label coverage (that label
      * lands on a segment too short to carry it). retail-bank-drifted-anchors and every number after the fix
      * did not move.
+     *
+     * <p>Re-measured when the label box was sized as Archi draws it, about half as wide: that overlap was with
+     * the estimate's empty tail, so before the fix that view measures none and an excellent rating, its label
+     * coverage still partial. On retail-bank-drifted-anchors the narrower label is put, on the displaced path, on
+     * a real overlap, which the fix removes. The numbers after the fix did not move.
+     *
+     * <p>Re-measured when a label with another line close by was moved to a slot with room: on the displaced path both
+     * views then measure none, excellent and checked, as after the fix. The frame still decides where the labels go,
+     * so the picks themselves are compared.
      */
     @Test
     public void shouldHaveNoLabelOverlap_onTheTwoViewsCarryingBentLabelledConnections()
             throws IOException {
         Map<String, ViewOutcome> before = Map.of(
-                "retail-bank-application-collaboration", new ViewOutcome(1, "good", "partial"),
+                "retail-bank-application-collaboration", new ViewOutcome(0, "excellent", "checked"),
                 "retail-bank-drifted-anchors", new ViewOutcome(0, "excellent", "checked"));
         for (String view : List.of("retail-bank-application-collaboration",
                                    "retail-bank-drifted-anchors")) {
             Measurement m = measure(view);
             assertEquals(view + ": before the fix", before.get(view), m.beforeFix());
+            assertTrue(view + ": the frame still changes a pick", m.picksDiffer());
             assertEquals(view + ": overlaps after the fix", 0, m.afterFix().labelOverlapCount());
             // With the overlaps gone nothing else holds these labelled connections down: their
             // bent ends sit level with their element faces, where Archi draws a perpendicular stub,
@@ -325,6 +340,33 @@ public class LabelFrameRatingImpactTest {
             // on the segment Archi draws it on, no label lands on a segment too short to carry it.
             assertEquals(view + ": coverage after", "checked", m.afterFix().labelCoverage());
         }
+    }
+
+    /**
+     * The pass itself, over one bent labelled line far from the canvas origin, with a box where its label is
+     * drawn. The label has to leave the box, which the pass sees only when it reads the line where Archi draws
+     * it: the raw offsets put the line thousands of pixels away, where nothing is in its way. Everything above
+     * calls the reconstruction itself, so none of it notices a pass that stopped calling it.
+     */
+    @Test
+    public void shouldMoveALabelOffTheBoxOnIt_whenTheViewIsFarFromTheOrigin() {
+        CapturedViewHarness.Ctx c = CapturedViewHarness.newView();
+        CapturedViewHarness.addBox(c, "source", "ApplicationComponent", null, 3000, 3000, 120, 55);
+        CapturedViewHarness.addBox(c, "target", "ApplicationComponent", null, 4000, 3000, 120, 55);
+        CapturedViewHarness.addBox(c, "on-the-label", "ApplicationComponent", null, 3460, 3360, 200, 80);
+        CapturedViewHarness.connect(c, "line", "source", "target");
+        IDiagramModelArchimateConnection line = (IDiagramModelArchimateConnection)
+                CapturedViewHarness.object(c, "source").getSourceConnections().get(0);
+        line.getArchimateRelationship().setName("serves");
+        line.setTextPosition(LABEL_AT_MIDDLE_OF_PATH);
+        List<AbsoluteBendpointDto> drawn =
+                List.of(new AbsoluteBendpointDto(3060, 3400), new AbsoluteBendpointDto(4060, 3400));
+        ConnectionResponseBuilder.applyBendpointsToConnection(line,
+                ConnectionResponseBuilder.convertAbsoluteToRelative(drawn, 3060, 3027, 4060, 3027));
+
+        assertEquals("the pass reads the line where Archi draws it", List.of(drawn),
+                LabelOptimizationPass.buildInput(c.view, null).batchPaths());
+        assertNotNull("the label leaves the box it is drawn on", LabelOptimizationPass.compute(c.view, 10, null));
     }
 
     /**
@@ -352,6 +394,7 @@ public class LabelFrameRatingImpactTest {
             boolean moved = m.afterFix().labelOverlapCount() != m.beforeFix().labelOverlapCount();
             if (m.labelledAndBent() == 0) {
                 assertEquals(view + ": a view with no bent labelled connection does not move", false, moved);
+                assertEquals(view + ": nor does any pick", false, m.picksDiffer());
             }
         }
     }

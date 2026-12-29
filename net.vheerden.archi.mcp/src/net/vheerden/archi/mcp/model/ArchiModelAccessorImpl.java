@@ -80,6 +80,7 @@ import net.vheerden.archi.mcp.model.routing.LabelPolicy;
 import net.vheerden.archi.mcp.model.routing.MoveRecommendation;
 import net.vheerden.archi.mcp.model.routing.RoutingPipeline;
 import net.vheerden.archi.mcp.model.routing.RoutingResult;
+import net.vheerden.archi.mcp.model.routing.WrittenRoutes;
 import net.vheerden.archi.mcp.model.routing.VisibilityGraphRouter;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.StringSimilarity;
@@ -277,7 +278,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     ArchiModelAccessorImpl(IEditorModelManager modelManager, MutationDispatcher dispatcher) {
         this.modelManager = modelManager;
         this.mutationDispatcher = dispatcher != null ? dispatcher : new MutationDispatcher(() -> this.activeModel);
-        this.mutationDispatcher.setOpenModels(modelManager::getModels, modelManager::isModelDirty);
+        this.mutationDispatcher.setOpenModels(modelManager);
         this.mutationDispatcher.setOnImmediateDispatchCallback(this::bumpVersion);
         this.modelManager.addPropertyChangeListener(this);
         detectActiveModel();
@@ -315,6 +316,18 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     /** Advances the version of the model this call acts on (outside a tool call, the active one). */
     private void bumpVersion() {
         versions.bump(mutationDispatcher.selection().peekModelForCall(activeModel));
+    }
+
+    /** Dispatches or queues {@code prepared}; a write that ran replies with what the model now holds. */
+    private <T> MutationResult<T> dispatchReported(String sessionId, PreparedMutation<T> prepared, String description) {
+        EffectiveReadback.Before<T> before = EffectiveReadback.before(isQueuedCall(sessionId) ? null
+                : requireAndCaptureModel(), prepared);
+        Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(), description);
+        if (batchSeq != null) {
+            return new MutationResult<>(prepared.entity(), batchSeq);
+        }
+        bumpVersion();
+        return new MutationResult<>(before.after(), null);
     }
 
     // ---- Query methods ----
@@ -964,6 +977,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         Command cmd = new CreateProfileCommand(profile, model);
         // Read the name back off the profile the command will store, not off the request.
         Map<String, Object> dto = buildProfileMap(profile.getName(), canonicalConceptType, layer, true, imagePath);
+        if (imagePath != null) ImageHelper.putIconSizeWarning(dto, model, imagePath);
         return new PreparedMutation<>(cmd, dto, profile.getId(), profile);
     }
 
@@ -1000,12 +1014,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Create specialization: " + name);
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Create specialization: " + name);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1131,6 +1140,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         Command cmd = new UpdateProfileCommand(profile, validatedNewName, imagePathChange);
         Map<String, Object> dto = buildProfileMap(effectiveName, canonicalConceptType,
                 layer, null, effectiveImagePath);
+        if (imagePath != null) ImageHelper.putIconSizeWarning(dto, model, imagePath);
 
         // Re-key the bulk cache so subsequent ops can find this profile under its new name. The
         // IProfile object's actual name remains the old name until UpdateProfileCommand executes
@@ -1205,12 +1215,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    description);
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, description);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1368,12 +1373,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Delete specialization: " + name);
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Delete specialization: " + name);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1679,14 +1679,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Create " + type + ": " + name);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Create " + type + ": " + name);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1750,14 +1743,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Create " + type + ": " + sourceId + " → " + targetId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Create " + type + ": " + sourceId + " → " + targetId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1793,14 +1779,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Create view: " + name);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Create view: " + name);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1833,14 +1812,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Clone view: " + newName);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Clone view: " + newName);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1883,23 +1855,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Update element: " + id);
-
-            if (batchSeq == null) {
-                bumpVersion();
+            if (isQueuedCall(sessionId)) { // the preview is the element as the commit leaves it
+                IArchimateElement element = (IArchimateElement) prepared.rawObject();
+                prepared = new PreparedMutation<>(prepared.command(), QueuedUpdatePreview.element(element, name,
+                        documentation, properties, assignedProfileName(sessionId, specialization, element)),
+                        prepared.entityId(), element);
             }
-
-            // Re-read element state after command execution (the DTO from prepare
-            // captures pre-update values since UpdateElementCommand applies in execute())
-            ElementDto entity;
-            if (batchSeq == null && prepared.rawObject() instanceof IArchimateElement elem) {
-                entity = DtoMapper.convertToElementDto(elem);
-            } else {
-                entity = prepared.entity();
-            }
-
-            return new MutationResult<>(entity, batchSeq);
+            return dispatchReported(sessionId, prepared, "Update element: " + id);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -1942,22 +1904,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Update relationship: " + id);
-
-            if (batchSeq == null) {
-                bumpVersion();
+            if (isQueuedCall(sessionId)) { // the preview is the relationship as the commit leaves it
+                IArchimateRelationship rel = (IArchimateRelationship) prepared.rawObject();
+                prepared = new PreparedMutation<>(prepared.command(), QueuedUpdatePreview.relationship(rel, name,
+                        documentation, properties, assignedProfileName(sessionId, specialization, rel), attrs),
+                        prepared.entityId(), rel);
             }
-
-            // Re-read relationship state after command execution
-            RelationshipDto entity;
-            if (batchSeq == null && prepared.rawObject() instanceof IArchimateRelationship rel) {
-                entity = DtoMapper.convertToRelationshipDto(rel, true);
-            } else {
-                entity = prepared.entity();
-            }
-
-            return new MutationResult<>(entity, batchSeq);
+            return dispatchReported(sessionId, prepared, "Update relationship: " + id);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2017,22 +1970,14 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Update view: " + id);
-
-            if (batchSeq == null) {
-                bumpVersion();
+            if (isQueuedCall(sessionId)) { // the preview is the view as the commit leaves it
+                IArchimateDiagramModel view = (IArchimateDiagramModel) prepared.rawObject();
+                prepared = new PreparedMutation<>(prepared.command(), QueuedUpdatePreview.view(view,
+                        prepared.entity().folderPath(), InputValidation.reject(name, "name"),
+                        "".equals(viewpoint) ? null : viewpoint, "".equals(viewpoint), documentation, properties,
+                        resolveConnectionRouterType(connectionRouterType)), prepared.entityId(), view);
             }
-
-            // Re-read view state after command execution
-            ViewDto entity;
-            if (batchSeq == null && prepared.rawObject() instanceof IArchimateDiagramModel view) {
-                entity = DtoMapper.buildViewDto(view);
-            } else {
-                entity = prepared.entity();
-            }
-
-            return new MutationResult<>(entity, batchSeq);
+            return dispatchReported(sessionId, prepared, "Update view: " + id);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2115,7 +2060,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
     @Override
     public ExportResult exportView(String viewId, String format, double scale, int quality,
-            boolean inline, String outputDirectory) {
+            boolean inline, String outputDirectory, java.util.function.Consumer<ContentBounds> rasterBoundsCheck) {
         logger.info("Exporting view: viewId={}, format={}, scale={}, quality={}, inline={}, outputDirectory={}",
                 CallerText.logged(viewId), CallerText.logged(format), scale, quality, inline, CallerText.logged(outputDirectory));
         IArchimateModel model = requireAndCaptureModel();
@@ -2131,10 +2076,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
 
             if ("png".equals(format)) {
-                return ViewExportService.renderPng(diagramModel, scale, inline, outputDirectory);
+                return ViewExportService.renderPng(diagramModel, scale, inline, outputDirectory, rasterBoundsCheck);
             } else if ("jpg".equals(format)) {
-                return ViewExportService.renderJpg(diagramModel, scale, quality, inline,
-                        outputDirectory);
+                return ViewExportService.renderJpg(diagramModel, scale, quality, inline, outputDirectory, rasterBoundsCheck);
             } else if ("svg".equals(format)) {
                 return ViewExportService.renderSvg(diagramModel, scale, inline, outputDirectory);
             } else if ("pdf".equals(format)) {
@@ -2163,7 +2107,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     public MutationResult<AddToViewResultDto> addToView(String sessionId, String viewId,
             String elementId, Integer x, Integer y, Integer width, Integer height,
             boolean autoConnect, String parentViewObjectId, StylingParams styling,
-            ImageParams imageParams) {
+            ImageParams imageParams, String labelExpression, boolean sizedFromName) {
         logger.info("Adding element to view: viewId={}, elementId={}, autoConnect={}, parentViewObjectId={}",
                 CallerText.logged(viewId), CallerText.logged(elementId), autoConnect, CallerText.logged(parentViewObjectId));
         IArchimateModel model = mutationDispatcher.admit(sessionId, "add-to-view", requireAndCaptureModel());
@@ -2172,7 +2116,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     sessionId, viewId, elementId, x, y, width, height, autoConnect, parentViewObjectId,
                     mutationDispatcher.queuedParentContainer(sessionId, parentViewObjectId), styling, imageParams,
                     mutationDispatcher.queuedCreatedView(sessionId, viewId),
-                    mutationDispatcher.queuedCreatedElement(sessionId, elementId), autoConnect ? StagedViewState.of(mutationDispatcher, sessionId, null) : null);
+                    mutationDispatcher.queuedCreatedElement(sessionId, elementId), autoConnect || sizedFromName ? StagedViewState.of(mutationDispatcher, sessionId, null) : null, labelExpression, sizedFromName);
 
             // Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -2185,27 +2129,21 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 proposedChanges.put("elementId", elementId);
                 ProposalBuilder.putBounds(proposedChanges, x, y, width, height);
                 proposedChanges.put("autoConnect", autoConnect);
-                ProposalBuilder.putIfPresent(proposedChanges, "parentViewObjectId", parentViewObjectId);
+                ProposalBuilder.putIfPresent(proposedChanges, "parentViewObjectId", parentViewObjectId, "labelExpression", labelExpression,
+                        "sizedFromName", sizedFromName ? Boolean.TRUE : null);
                 ProposalBuilder.putContainerVisuals(proposedChanges, styling, imageParams);
                 String validationSummary = AutoConnectSkip.discloseOnCard(proposedChanges, prepared.entity());
                 ProposalContext ctx = storeAsProposal(sessionId, "add-to-view",
                         () -> prepareAddToView(sessionId, viewId, elementId, x, y, width, height, autoConnect,
                                 parentViewObjectId, mutationDispatcher.queuedParentContainer(sessionId, parentViewObjectId), styling, imageParams,
                                 mutationDispatcher.queuedCreatedView(sessionId, viewId),
-                                mutationDispatcher.queuedCreatedElement(sessionId, elementId), autoConnect ? StagedViewState.of(mutationDispatcher, sessionId, null) : null),
+                                mutationDispatcher.queuedCreatedElement(sessionId, elementId), autoConnect || sizedFromName ? StagedViewState.of(mutationDispatcher, sessionId, null) : null, labelExpression, sizedFromName),
                         targetIds(viewId, elementId), prepared.entity(), description,
                         null, proposedChanges, validationSummary);
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Add element to view: " + elementId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Add element to view: " + elementId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2247,14 +2185,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    label.isBlank() ? "Add an untitled group to view" : "Add group to view: " + label);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, label.isBlank() ? "Add an untitled group to view" : "Add group to view: " + label);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2298,14 +2229,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Add note to view");
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Add note to view");
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2349,14 +2273,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Add view reference to view");
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Add view reference to view");
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2402,14 +2319,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Add image to view");
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Add image to view");
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2473,14 +2383,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Add connection to view: " + relationshipId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Add connection to view: " + relationshipId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2497,17 +2400,18 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     @Override
     public MutationResult<ViewObjectDto> updateViewObject(String sessionId, String viewObjectId,
             Integer x, Integer y, Integer width, Integer height, String text,
-            StylingParams styling, ImageParams imageParams, String labelExpression, String anchorTarget, String anchorEdge, Integer anchorDx, Integer anchorDy) {
+            StylingParams styling, ImageParams imageParams, String labelExpression, String anchorTarget, String anchorEdge, Integer anchorDx, Integer anchorDy, String parentViewObjectId) {
         logger.info("Updating view object: viewObjectId={}, text={}, labelExpression={}",
                 CallerText.logged(viewObjectId), text != null ? "provided" : "null",
                 labelExpression != null ? "provided" : "null");
         IArchimateModel model = mutationDispatcher.admit(sessionId, "update-view-object", requireAndCaptureModel());
         try {
+            ReparentViewObjectCommand.refuseQueued(parentViewObjectId, isQueuedCall(sessionId));
             PreparedMutation<ViewObjectDto> prepared = prepareUpdateViewObject(
                     viewObjectId, x, y, width, height, text, styling, imageParams, labelExpression, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)),
                     anchorTarget, anchorEdge, anchorDx, anchorDy,
                     mutationDispatcher.queuedViewObject(sessionId, viewObjectId), mutationDispatcher.queuedViewObject(sessionId, anchorTarget),
-                    mutationDispatcher.queuedParents(sessionId), mutationDispatcher.queuedBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId), null, null);
+                    mutationDispatcher.queuedParents(sessionId), mutationDispatcher.queuedBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId), null, null, parentViewObjectId, true);
 
             // Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -2521,28 +2425,21 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 Map<String, Object> proposedChanges = new LinkedHashMap<>();
                 ProposalBuilder.putBounds(proposedChanges, x, y, width, height);
                 ProposalBuilder.putIfPresent(proposedChanges, "text", text, "labelExpression", labelExpression,
-                        "anchorTarget", anchorTarget, "anchorEdge", anchorEdge, "anchorDx", anchorDx, "anchorDy", anchorDy);
+                        "anchorTarget", anchorTarget, "anchorEdge", anchorEdge, "anchorDx", anchorDx, "anchorDy", anchorDy, "parentViewObjectId", ReparentViewObjectCommand.moves(model, viewObjectId, parentViewObjectId) ? parentViewObjectId : null);
                 ProposalBuilder.putVisuals(proposedChanges, styling, imageParams);
                 String description = UpdateViewObjectCardText.description(elementType, elementName, viewClause, proposedChanges);
                 ProposalContext ctx = storeAsProposal(sessionId, "update-view-object",
-                        () -> prepareUpdateViewObject(viewObjectId, x, y, width, height, text,
+                        () -> ReparentViewObjectCommand.refuseQueued(parentViewObjectId, isQueuedCall(sessionId), () -> prepareUpdateViewObject(viewObjectId, x, y, width, height, text,
                                 styling, imageParams, labelExpression, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)),
                                 anchorTarget, anchorEdge, anchorDx, anchorDy,
                                 mutationDispatcher.queuedViewObject(sessionId, viewObjectId), mutationDispatcher.queuedViewObject(sessionId, anchorTarget),
-                                mutationDispatcher.queuedParents(sessionId), mutationDispatcher.queuedBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId), null, null),
+                                mutationDispatcher.queuedParents(sessionId), mutationDispatcher.queuedBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId), null, null, parentViewObjectId, true)),
                         targetIds(viewObjectId), prepared.entity(), description,
                         null, proposedChanges, UpdateViewObjectCardText.validationSummary(proposedChanges));
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Update view object bounds: " + viewObjectId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Update view object bounds: " + viewObjectId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2605,14 +2502,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Update connection bendpoints: " + viewConnectionId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Update connection bendpoints: " + viewConnectionId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2639,13 +2529,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 // name the view (this tool carries viewId). The name is spliced after the
                 // "from view" token (before the cascade clause); unresolvable view degrades to bare.
                 String viewClause = viewNameClause(resolveViewName(model, viewId));
-                int cascadeCount = "viewObject".equals(dto.removedObjectType())
-                        && dto.cascadeRemovedConnectionIds() != null
-                        ? dto.cascadeRemovedConnectionIds().size() : 0;
+                String cascade = dto.cascadeCounts();
                 description = "Remove " + ViewRemoval.subject(ArchimateModelUtils.getObjectByID(model, viewObjectId))
-                        + " from view" + viewClause
-                        + (cascadeCount > 0 ? " (and " + cascadeCount + " attached connection"
-                        + (cascadeCount > 1 ? "s" : "") + ")" : "");
+                        + " from view" + viewClause + (cascade.isEmpty() ? "" : " (and " + cascade + ")");
                 Map<String, Object> proposedChanges = new LinkedHashMap<>();
                 proposedChanges.put("viewId", viewId);
                 proposedChanges.put("viewObjectId", viewObjectId);
@@ -2657,14 +2543,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Remove from view: " + viewObjectId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Remove from view: " + viewObjectId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2702,14 +2581,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Clear view: " + viewId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Clear view: " + viewId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -2727,7 +2599,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * apply-positions call. Prevents resource exhaustion from oversized payloads
      * while accommodating any realistic view layout.
      */
-    static final int MAX_LAYOUT_OPERATIONS = 10000;
+    static final int MAX_LAYOUT_OPERATIONS = LayoutOperationLimit.MAX_LAYOUT_OPERATIONS;
 
     @Override
     public MutationResult<ApplyViewLayoutResultDto> applyViewLayout(
@@ -2760,34 +2632,37 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // Validate total entry count does not exceed safety limit
             int totalEntries = (hasPositions ? positions.size() : 0)
                     + (hasConnections ? connections.size() : 0);
-            if (totalEntries > MAX_LAYOUT_OPERATIONS) {
-                throw new ModelAccessException(
-                        "Layout operation count (" + totalEntries
-                                + ") exceeds maximum (" + MAX_LAYOUT_OPERATIONS + ")",
-                        ErrorCode.INVALID_PARAMETER);
-            }
+            LayoutOperationLimit.require(totalEntries);
 
             // Phase 1: Validate all entries and build commands (Jetty thread). Both walks run to
             // completion rather than unwinding at the first bad entry: a caller replaying a saved
             // layout onto a rebuilt view has every id stale, and refusing one at a time costs it
             // one whole round-trip per defect on a payload that may carry ten thousand of them.
             List<Command> commands = new ArrayList<>();
-            Map<String, int[]> passBounds = sameBatchBounds(sessionId); Map<String, IDiagramModelContainer> qParents = mutationDispatcher.queuedParents(sessionId); Map<String, int[]> qBounds = mutationDispatcher.queuedBounds(sessionId); Map<String, String[]> qAnchors = mutationDispatcher.queuedAnchors(sessionId); Map<String, Command> passFitCommands = new LinkedHashMap<>(); // one map for the whole call, so entry i+1 fits a shared group against what entry i decided rather than its pre-call size. All four are read ONCE: every projection walks the whole command queue under the session lock, nothing dispatches until Phase 2 so none can change mid-loop, and this loop runs up to MAX_LAYOUT_OPERATIONS times
+            Map<String, int[]> passBounds = sameBatchBounds(sessionId); Map<String, IDiagramModelContainer> qParents = mutationDispatcher.queuedParents(sessionId); Map<String, int[]> qBounds = mutationDispatcher.queuedBounds(sessionId); QueuedAnchors qAnchors = mutationDispatcher.queuedAnchors(sessionId); Map<String, Command> passFitCommands = new LinkedHashMap<>(); // one map for the whole call, so entry i+1 fits a shared group against what entry i decided rather than its pre-call size. All four are read ONCE: every projection walks the whole command queue under the session lock, nothing dispatches until Phase 2 so none can change mid-loop, and this loop runs up to MAX_LAYOUT_OPERATIONS times
             int positionCount = 0;
             int connectionCount = 0;
             LayoutValidationFailures failures = new LayoutValidationFailures();
+            DispatchArm arm = DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId));
+            Map<String, List<StructuredWarningDto>> heightWarnings = new LinkedHashMap<>(); // by note, so a repeated entry's last height is the one judged
 
             if (hasPositions) {
+                Map<String, Integer> lastEntryFor = new HashMap<>(); // an object's anchored followers move once, to where its last entry leaves it
+                for (int i = 0; i < positions.size(); i++) lastEntryFor.put(positions.get(i).viewObjectId(), i);
                 for (int i = 0; i < positions.size(); i++) {
                     ViewPositionSpec pos = positions.get(i);
                     try {
                         PreparedMutation<ViewObjectDto> prepared =
                                 prepareUpdateViewObject(pos.viewObjectId(),
                                         pos.x(), pos.y(), pos.width(), pos.height(),
-                                        null, null, null, null, null, null, null, null, null, // no text/styling/image/labelExpression/arm/anchor for layout
+                                        null, null, null, null, arm, null, null, null, null, // no text/styling/image/labelExpression/anchor for layout; with none of those and the pass's own fit map, the one warning an entry can carry is its note height
                                         mutationDispatcher.queuedViewObject(sessionId, pos.viewObjectId()), null, qParents,
-                                        qBounds, qAnchors, passBounds, passFitCommands); // the anchor slot alone stays null: this tool extracts no anchor params
+                                        qBounds, qAnchors, passBounds, passFitCommands, null, lastEntryFor.get(pos.viewObjectId()) == i); // the anchor slot alone stays null: this tool extracts no anchor params
                         commands.add(prepared.command());
+                        // Only an entry with a height judges one; a later entry that only moves the note keeps the
+                        // earlier warning, and a width alone re-fits it, so none is due. Note heights only.
+                        if (pos.height() != null) heightWarnings.put(pos.viewObjectId(), prepared.entity().structuredWarnings().stream().filter(w -> StructuredWarningCodes.NOTE_HEIGHT_TOO_SMALL.equals(w.code())).toList());
+                        else if (pos.width() != null) heightWarnings.remove(pos.viewObjectId());
                         positionCount++;
                     } catch (ModelAccessException e) {
                         failures.recordPosition(i, pos.viewObjectId(), e);
@@ -2845,7 +2720,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
             ApplyViewLayoutResultDto dto = new ApplyViewLayoutResultDto(
                     viewId, positionCount, connectionCount,
-                    commands.size());
+                    commands.size(), heightWarnings.values().stream().flatMap(List::stream).toList(),
+                    AnchorResolver.projectMoves(AnchorResolver.lastPlacements(compound), resolveViewOrThrow(model,
+                            viewId, mutationDispatcher.queuedCreatedView(sessionId, viewId))));
 
             // Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -2918,7 +2795,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // leave it. Collected BEFORE the degenerate short-circuit because a lone object can carry a
         // self-referencing connection, which that path must count rather than assert away as zero.
         List<AssessmentConnection> connections = AssessmentCollector.collectAssessmentConnections(
-                diagramModel, nodes, mutationDispatcher.queuedLabelVisibilityOfCall());
+                diagramModel, nodes, mutationDispatcher.queuedLabelsOfCall());
 
         ViewpointConformance.Verdict viewpoint = ViewpointConformance.of(diagramModel);
         if (nodes.size() <= 1) {
@@ -2983,7 +2860,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 result.vAxisParallelGapNarrow25Count(), result.hAxisParallelGapNarrow25Count(),
                 mapParallelGapDetail(result.parallelConnectionGapDetail()), Math.round(result.hubNeighbourClearanceMin() * 100.0) / 100.0,
                 // Coverage declaration (registry-driven); then connection-through-note/image + redundant-bendpoint + non-orthogonal-interior-segment + container-fill==child (informational)
-                result.coverage(), result.connectionThroughNoteCount(), emptyToNull(result.connectionThroughNoteDescriptions()), result.connectionRedundantBendpointCount(), emptyToNull(result.connectionRedundantBendpointDescriptions()), result.nonOrthogonalInteriorSegmentCount(), emptyToNull(result.nonOrthogonalInteriorSegmentDescriptions()), result.containerFillEqualsChildCount(), emptyToNull(result.containerFillEqualsChildDescriptions()), result.connectionGrazesVisualCount(), emptyToNull(result.connectionGrazesVisualDescriptions()), result.labelOnNoteCount(), emptyToNull(result.labelOnNoteDescriptions()), result.labelOnGroupCount(), emptyToNull(result.labelOnGroupDescriptions()), result.edgeCoincidenceGrazedElementCount(), result.offFaceParallelTerminalCount(), emptyToNull(result.offFaceParallelTerminalDescriptions()), result.coincidentFacePortCount(), emptyToNull(result.coincidentFacePortDescriptions()), result.ownIconOverLabelCount(), emptyToNull(result.ownIconOverLabelDescriptions()), result.cousinOverlapCount(), emptyToNull(result.cousinOverlaps()), result.boundaryViolationCount(), result.anchorDriftCount(), emptyToNull(result.anchorDriftDescriptions()), result.lateralJogReversalCount(), emptyToNull(result.lateralJogReversalDescriptions()), result.zeroBendpointNonOrthogonalTerminalCount(), result.routedNonOrthogonalTerminalCount(), emptyToNullHubs(HubDataCollector.unmetHubPreconditions(diagramModel)), LayoutQualityAssessor.contextualPartialDimensions(result.coverage()), result.crossElementPassThroughCount(), result.labelOnForeignLineCount(), emptyToNull(result.labelOnForeignLineDescriptions()), result.ownEndpointPassThroughCount(), viewpoint.count(), result.noteOnNoteOverlapCount(), emptyToNull(result.noteOnNoteOverlapDescriptions()));
+                result.coverage(), result.connectionThroughNoteCount(), emptyToNull(result.connectionThroughNoteDescriptions()), result.connectionRedundantBendpointCount(), emptyToNull(result.connectionRedundantBendpointDescriptions()), result.nonOrthogonalInteriorSegmentCount(), emptyToNull(result.nonOrthogonalInteriorSegmentDescriptions()), result.containerFillEqualsChildCount(), emptyToNull(result.containerFillEqualsChildDescriptions()), result.connectionGrazesVisualCount(), emptyToNull(result.connectionGrazesVisualDescriptions()), result.labelOnNoteCount(), emptyToNull(result.labelOnNoteDescriptions()), result.labelOnGroupCount(), emptyToNull(result.labelOnGroupDescriptions()), result.edgeCoincidenceGrazedElementCount(), result.offFaceParallelTerminalCount(), emptyToNull(result.offFaceParallelTerminalDescriptions()), result.coincidentFacePortCount(), emptyToNull(result.coincidentFacePortDescriptions()), result.ownIconOverLabelCount(), emptyToNull(result.ownIconOverLabelDescriptions()), result.cousinOverlapCount(), emptyToNull(result.cousinOverlaps()), result.boundaryViolationCount(), result.anchorDriftCount(), emptyToNull(result.anchorDriftDescriptions()), result.lateralJogReversalCount(), emptyToNull(result.lateralJogReversalDescriptions()), result.zeroBendpointNonOrthogonalTerminalCount(), result.routedNonOrthogonalTerminalCount(), emptyToNullHubs(HubDataCollector.unmetHubPreconditions(diagramModel)), LayoutQualityAssessor.contextualPartialDimensions(result.coverage()), result.crossElementPassThroughCount(), result.labelOnForeignLineCount(), emptyToNull(result.labelOnForeignLineDescriptions()), result.ownEndpointPassThroughCount(), viewpoint.count(), result.noteOnNoteOverlapCount(), emptyToNull(result.noteOnNoteOverlapDescriptions()), result.labelLineClearanceMin(), result.crampedLabelCount(), emptyToNull(result.crampedLabelDescriptions()), result.labelLineClearances(), result.connectionThroughTitleCount(), emptyToNull(result.connectionThroughTitleDescriptions()));
     }
 
     /**
@@ -3242,6 +3119,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         Map<String, int[]> passFitSeed = new LinkedHashMap<>(passObjectBounds);
         Map<String, Command> passFitCommands = new LinkedHashMap<>();
         Map<String, Command> passAnchorMoves = new LinkedHashMap<>();
+        StagedViewState staged = StagedViewState.of(mutationDispatcher, sessionId, null);
 
         List<PreparedMutation<ViewObjectDto>> mutations = new ArrayList<>();
         List<ResizeElementsResultDto.ResizedElement> resizedList = new ArrayList<>();
@@ -3250,8 +3128,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         // Pass 1: Size leaf elements using ElementSizer
         for (IDiagramModelArchimateObject leaf : leafElements) {
-            String elName = leaf.getArchimateConcept() != null
-                    ? leaf.getArchimateConcept().getName() : "";
+            String elName = staged.nameOf(leaf);
             if (TopLevelGroupTargets.isGroupingZone(leaf)) {
                 // A Grouping is a zone, not a label-bearing element. Holding no children, there is
                 // nothing to grow it around, and the only thing left to size it to would be its own
@@ -3270,10 +3147,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             } else if (wrapFit) {
                 // Wrap-fit: keep the existing width, grow height (only) so the label wraps and fits.
                 // Grow-only — never shrink a box below its current height.
-                int[] wf = ElementSizer.computeWrapFitDimensions(elName, oldW);
-                computed = new int[] { oldW, Math.max(oldH, wf[1]) };
+                int[] wf = ElementSizer.computeWrapFitDimensions(elName, oldW, staged.fontOf(leaf));
+                computed = DrawnTitle.fitted(leaf, staged, oldW, Math.max(oldH, wf[1]), DrawnTitle.Grow.HEIGHT);
             } else {
-                computed = ElementSizer.computeAutoSize(elName);
+                computed = ElementSizer.computeAutoSize(elName, staged.fontOf(leaf));
+                computed = DrawnTitle.fitted(leaf, staged, computed[0], computed[1], DrawnTitle.Grow.BOTH);
             }
 
             computedSizes.put(leaf.getId(), computed);
@@ -3281,6 +3159,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             if (computed[0] != oldW || computed[1] != oldH) {
                 PreparedMutation<ViewObjectDto> pm = prepareUpdateViewObjectDirect(
                         sessionId, leaf, null, null, computed[0], computed[1], null, null, null, null, passObjectBounds, passFitBounds, passFitCommands, passAnchorMoves);
+                UpdateViewObjectCommand.sizedByLayout(pm.command());
                 mutations.add(pm);
                 resizedList.add(new ResizeElementsResultDto.ResizedElement(
                         leaf.getId(), elName, oldW, oldH, computed[0], computed[1]));
@@ -3294,11 +3173,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // (else branch) that preserves each parent's WIDTH so the dense grid does not shift horizontally.
         if (!wrapFit) {
         for (IDiagramModelArchimateObject parent : parentElements) {
-            String parentName = parent.getArchimateConcept() != null
-                    ? parent.getArchimateConcept().getName() : "";
+            String parentName = staged.nameOf(parent);
 
             // Get auto-size for the parent's own label
-            int[] labelSize = ElementSizer.computeAutoSize(parentName);
+            int[] labelSize = ElementSizer.computeAutoSize(parentName, staged.fontOf(parent));
             int labelWidth = labelSize[0];
 
             // Compute children bounding box using computed sizes (not stale bounds)
@@ -3327,11 +3205,17 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     + 2 * CONTAINMENT_PADDING_SIDE;
             newWidth = Math.max(newWidth,
                     zone ? parent.getBounds().getWidth() : ElementSizer.DEFAULT_WIDTH);
+            newWidth = zone ? newWidth : DrawnTitle.widthForWords(parent, staged, newWidth);
 
             // Step 2: Compute dynamic label height based on actual text wrapping. A zone reserves
             // NO band: its name renders in a corner tab, so a band would both move the children
             // their author placed and grow the zone on account of its own name.
-            int dynamicLabelTop = zone ? 0 : ElementSizer.computeLabelHeight(parentName, newWidth);
+            int topmost = minChildY;
+            int lowest = childMaxBottom;
+            int dynamicLabelTop = zone ? 0 : DrawnTitle.nameBand(parent, staged, newWidth,
+                    ElementSizer.computeLabelHeight(parentName, newWidth, staged.fontOf(parent)),
+                    band -> Math.max(parent.getBounds().getHeight(),
+                            band + lowest + Math.max(0, band - topmost) + CONTAINMENT_PADDING_BOTTOM));
 
             // Step 3: Shift children down if topmost child overlaps label area
             if (!zone && children != null && !children.isEmpty() && minChildY < dynamicLabelTop) {
@@ -3355,12 +3239,15 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             int oldW = bounds.getWidth();
             int oldH = bounds.getHeight();
             newHeight = Math.max(newHeight, oldH);
+            newHeight = zone ? newHeight
+                    : DrawnTitle.fitted(parent, staged, newWidth, newHeight, DrawnTitle.Grow.HEIGHT)[1];
 
             computedSizes.put(parent.getId(), new int[] { newWidth, newHeight });
 
             if (newWidth != oldW || newHeight != oldH) {
                 PreparedMutation<ViewObjectDto> pm = prepareUpdateViewObjectDirect(
                         sessionId, parent, null, null, newWidth, newHeight, null, null, null, null, passObjectBounds, passFitBounds, passFitCommands, passAnchorMoves);
+                UpdateViewObjectCommand.sizedByLayout(pm.command());
                 mutations.add(pm);
                 resizedList.add(new ResizeElementsResultDto.ResizedElement(
                         parent.getId(), parentName, oldW, oldH, newWidth, newHeight));
@@ -3391,8 +3278,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             List<IDiagramModelArchimateObject> wrapFitAncestorList = new ArrayList<>(wrapFitAncestors);
             wrapFitAncestorList.sort((a, b) -> Integer.compare(TopLevelGroupTargets.nestingDepth(b), TopLevelGroupTargets.nestingDepth(a)));
             for (IDiagramModelArchimateObject parent : wrapFitAncestorList) {
-                String parentName = parent.getArchimateConcept() != null
-                        ? parent.getArchimateConcept().getName() : "";
+                String parentName = staged.nameOf(parent);
                 IBounds bounds = parent.getBounds();
                 int oldW = bounds.getWidth();
                 int oldH = bounds.getHeight();
@@ -3410,11 +3296,14 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
                 // Grow-only, height-only, width preserved.
                 int newHeight = Math.max(oldH, childMaxBottom + CONTAINMENT_PADDING_BOTTOM);
+                newHeight = !parentElements.contains(parent) || TopLevelGroupTargets.isGroupingZone(parent) ? newHeight
+                        : DrawnTitle.fitted(parent, staged, oldW, newHeight, DrawnTitle.Grow.HEIGHT)[1];
                 computedSizes.put(parent.getId(), new int[] { oldW, newHeight });
 
                 if (newHeight != oldH) {
                     PreparedMutation<ViewObjectDto> pm = prepareUpdateViewObjectDirect(
                             sessionId, parent, null, null, null, newHeight, null, null, null, null, passObjectBounds, passFitBounds, passFitCommands, passAnchorMoves);
+                    UpdateViewObjectCommand.sizedByLayout(pm.command());
                     mutations.add(pm);
                     resizedList.add(new ResizeElementsResultDto.ResizedElement(
                             parent.getId(), parentName, oldW, oldH, oldW, newHeight));
@@ -3430,7 +3319,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // be taken back. It must also happen BEFORE the compound is assembled below — a resize added
         // after that point is reported to the caller and never executed.
         ParentFitCascade.fitDisplaced(passAnchorMoves, DEFAULT_GROUP_PADDING,
-                passFitBounds, passFitCommands, bulkPendingParents.get(), null);
+                passFitBounds, passFitCommands, bulkPendingParents.get(), mutationDispatcher.queuedParents(sessionId));
 
         ResizeElementsResultDto dto = new ResizeElementsResultDto(
                 viewId, resizedList.size(), unchangedCount, resizedList,
@@ -3489,19 +3378,19 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         // Collect all archimate view objects and count connections per viewObjectId
         Map<String, Integer> connectionCounts = new HashMap<>();
-        Map<String, IDiagramModelArchimateObject> viewObjectMap = new HashMap<>();
+        Map<String, IDiagramModelArchimateObject> viewObjectMap = new LinkedHashMap<>(); // in view order
         Map<String, Integer> maxLabelWidths = new HashMap<>();
-        int totalConnections = HubDataCollector.collect(diagramModel, connectionCounts, viewObjectMap, maxLabelWidths, mutationDispatcher.queuedLabelVisibilityOfCall());
+        int totalConnections = HubDataCollector.collect(diagramModel, connectionCounts, viewObjectMap, maxLabelWidths, mutationDispatcher.queuedLabelsOfCall());
 
         // Count total elements on view (including zero-connection ones)
         int totalElements = viewObjectMap.size();
 
-        // Filter to elements with at least 1 connection, sort descending (stable tie-break by viewObjectId)
-        List<HubElementEntryDto> entries = connectionCounts.entrySet().stream()
-                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
-                        .thenComparing(Map.Entry::getKey))
-                .map(entry -> {
-                    IDiagramModelArchimateObject obj = viewObjectMap.get(entry.getKey());
+        // Filter to elements with at least 1 connection, sort descending. A tie stays in view order, never
+        // by id: the spacing tools enlarge the first entry, and Archi's ids are random.
+        List<HubElementEntryDto> entries = viewObjectMap.values().stream()
+                .filter(obj -> connectionCounts.containsKey(obj.getId()))
+                .sorted(Comparator.comparing(obj -> connectionCounts.get(obj.getId()), Comparator.reverseOrder()))
+                .map(obj -> {
                     IArchimateElement element = obj.getArchimateElement();
                     IBounds bounds = obj.getBounds();
                     return new HubElementEntryDto(
@@ -3509,10 +3398,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             element.getId(),
                             element.getName(),
                             element.eClass().getName(),
-                            entry.getValue(),
+                            connectionCounts.get(obj.getId()),
                             bounds.getWidth(),
                             bounds.getHeight(),
-                            maxLabelWidths.getOrDefault(entry.getKey(), 0));
+                            maxLabelWidths.getOrDefault(obj.getId(), 0));
                 })
                 .collect(Collectors.toList());
 
@@ -3693,14 +3582,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 }
                 List<AssessmentConnection> assessmentConns =
                         AssessmentCollector.collectAssessmentConnections(diagramModel, nodes);
-                List<List<double[]>> beforePaths = new ArrayList<>();
-                for (AssessmentConnection ac : assessmentConns) {
-                    if (targetIds.contains(ac.id())) {
-                        beforePaths.add(ac.pathPoints());
-                        if (ac.pathPoints().size() > 2) { inputWasRouted = true; }
-                    }
-                }
-                crossingsBefore = LayoutQualityAssessor.countPathCrossings(beforePaths);
+                List<AssessmentConnection> targeted =
+                        assessmentConns.stream().filter(ac -> targetIds.contains(ac.id())).toList();
+                inputWasRouted = targeted.stream().anyMatch(ac -> ac.pathPoints().size() > 2);
+                crossingsBefore = LayoutQualityAssessor.countEdgeCrossings(targeted, nodes);
 
                 // Pre-route validation: detect stacked elements sharing identical positions
                 AutoRouteWarnings.emitStackedElements(nodes, model, warnings);
@@ -3731,7 +3616,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 straightLineCrossings = routeResult.straightLineCrossings;
                 hiddenLabelIds = LabelVisibilityReadback.excludeQueuedHides(
                         routeResult.hiddenLabelIds, mutationDispatcher.queuedLabelVisibility(sessionId));
-                AutoRouteWarnings.emitEgressOutcome(routeResult.egress, mutationDispatcher.armFor(sessionId), warnings, structuredWarnings);
+                List<net.vheerden.archi.mcp.model.routing.EgressOutcome> egressPasses = new ArrayList<>(List.of(routeResult.egress));
 
                 // 6b. Auto-nudge: apply move recommendations and re-route
                 // Ignored when force=true (force already applies all routes) or clear strategy
@@ -3885,6 +3770,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             hiddenLabelIds = LabelVisibilityReadback.merge(
                                     hiddenLabelIds, reRouteResult.hiddenLabelIds);
                             failedConnections = reRouteResult.failedConnections;
+                            egressPasses.add(reRouteResult.egress);
                             moveRecommendations = screen.screen(reRouteResult.moveRecommendations, cumulativeDeltas);
                             // Merge re-routed paths for crossing delta
                             routeResult.routedPaths.putAll(reRouteResult.routedPaths);
@@ -4019,6 +3905,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             mutationDispatcher.armFor(sessionId), warnings, structuredWarnings);
 
                 }
+                AutoRouteWarnings.emitEgressOutcomes(egressPasses, mutationDispatcher.armFor(sessionId), warnings, structuredWarnings);
 
                 // AFTER autoNudge, never before it: the nudge merges freshly-routed paths, rewrites
                 // bendpoints whose endpoints moved, and re-collects nodes. See the emitter's docs.
@@ -4273,8 +4160,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         node.name(), node.labelTextWidth(),
                         // The note-overflow and image-overlap detection fields are informational and unused on
                         // this routing-only nudge path, so leave them at the 0.0 sentinel; isJunction, fillColor,
-                        // isContainer, textAlignment and textPosition ARE carried (a nudge moves a box, it does not restyle it).
-                        node.imagePath(), node.imagePosition(), 0.0, 0.0, 0.0, node.isJunction(), node.fillColor(), node.isContainer(), node.textAlignment(), node.textPosition()));
+                        // isContainer, textAlignment, textPosition and title ARE carried (a nudge moves a box, it does not restyle it).
+                        node.imagePath(), node.imagePosition(), 0.0, 0.0, 0.0, node.isJunction(), node.fillColor(), node.isContainer(), node.textAlignment(), node.textPosition(), node.title()));
             } else {
                 adjusted.add(node);
             }
@@ -4348,8 +4235,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         node.name(), node.labelTextWidth(),
                         // The note-overflow and image-overlap detection fields are informational and unused on
                         // this routing-only nudge path, so leave them at the 0.0 sentinel; isJunction, fillColor,
-                        // isContainer, textAlignment and textPosition ARE carried (a nudge moves a box, it does not restyle it).
-                        node.imagePath(), node.imagePosition(), 0.0, 0.0, 0.0, node.isJunction(), node.fillColor(), node.isContainer(), node.textAlignment(), node.textPosition()));
+                        // isContainer, textAlignment, textPosition and title ARE carried (a nudge moves a box, it does not restyle it).
+                        node.imagePath(), node.imagePosition(), 0.0, 0.0, 0.0, node.isJunction(), node.fillColor(), node.isContainer(), node.textAlignment(), node.textPosition(), node.title()));
             } else {
                 adjusted.add(node);
             }
@@ -4390,11 +4277,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     @Override
     public MutationResult<AutoLayoutAndRouteResultDto> autoLayoutAndRoute(
             String sessionId, String viewId, String mode,
-            String direction, int spacing, String targetRating, String labelPolicy) {
+            String direction, int spacing, String targetRating, String labelPolicy,
+            Boolean keepArrangements) {
         LabelPolicy resolvedLabelPolicy = requireLabelPolicy(labelPolicy);
         String effectiveMode = (mode != null) ? mode.toLowerCase(java.util.Locale.ROOT) : "auto";
-        logger.info("Auto-layout-and-route: viewId={}, mode={}, direction={}, spacing={}, targetRating={}",
-                CallerText.logged(viewId), CallerText.logged(effectiveMode), CallerText.logged(direction), spacing, CallerText.logged(targetRating));
+        logger.info("Auto-layout-and-route: viewId={}, mode={}, direction={}, spacing={}, targetRating={}, keepArrangements={}",
+                CallerText.logged(viewId), CallerText.logged(effectiveMode), CallerText.logged(direction), spacing, CallerText.logged(targetRating), keepArrangements);
+        KeptArrangements.requireGroupedMode(keepArrangements, effectiveMode);
         IArchimateModel model = mutationDispatcher.admit(sessionId, "auto-layout-and-route", requireAndCaptureModel());
 
         try {
@@ -4407,8 +4296,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
             // 2. Route based on mode
             if ("grouped".equals(effectiveMode)) {
-                return executeGroupedMode(sessionId, viewId, direction, resolvedLabelPolicy,
-                        spacing, targetRating, model, diagramModel);
+                return executeGroupedMode(sessionId, viewId, direction, resolvedLabelPolicy, spacing, targetRating, model,
+                        diagramModel, KeptArrangements.asRequested(keepArrangements, diagramModel, sameBatchBounds(sessionId)));
             }
 
             // Auto mode (ELK) — original behavior
@@ -4463,12 +4352,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         ElkLayoutPassResult pass = computeElkLayoutPass(
                 sessionId, viewId, direction, spacing, model, diagramModel, nodes, edges);
 
-        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withLayoutOverNotes(new AutoLayoutAndRouteResultDto(
+        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withLayoutOverNotes(AutoRouteWarnings.withEgress(new AutoLayoutAndRouteResultDto(
                 viewId,
                 direction != null ? direction.toUpperCase(java.util.Locale.ROOT) : "DOWN",
                 spacing > 0 ? spacing : 50,
                 pass.positionCount, pass.routedCount,
-                pass.routerTypeSwitched, pass.compound.size()), diagramModel, pass.compound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
+                pass.routerTypeSwitched, pass.compound.size()).withMovedObjects(
+                        AnchoredFollowers.report(pass.compound, diagramModel, pass.followers, null)), null, DispatchArm.APPLIED), diagramModel, pass.compound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
 
         // Approval gate
         if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -4523,7 +4413,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         AssessLayoutResultDto preCallAssessment = assessLayout(viewId);
 
         // Track best result across iterations
-        NonNotifyingCompoundCommand bestCompound = null;
+        NonNotifyingCompoundCommand bestCompound = null; ElkLayoutPassResult bestPass = null; OptimizeGroupOrderPassResult bestReorder = null;
         String bestRating = "not-applicable";
         int bestScore = Integer.MAX_VALUE; // tier-weighted score (lower is better) — see QualityTargetTermination.tierWeightedScore()
         int bestPositionCount = 0;
@@ -4531,6 +4421,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         int bestLabelsOptimized = 0;
         List<String> bestHiddenLabelIds = List.of();
         List<String> bestSelfConnectionIds = List.of();
+        net.vheerden.archi.mcp.model.routing.EgressOutcome bestEgress = null;
         boolean bestRouterTypeSwitched = false;
         int bestSpacing = effectiveBaseSpacing;
         AssessLayoutResultDto bestAssessment = null;
@@ -4597,7 +4488,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 undoCount++;
 
                 // optimize-group-order pass (grouped views only)
-                optimizeResult = computeOptimizeGroupOrderPass(diagramModel, model, direction);
+                optimizeResult = computeOptimizeGroupOrderPass(diagramModel, model, direction, false, KeptArrangements.NONE, pass.compound, pass.followers);
                 if (optimizeResult != null) {
                     mutationDispatcher.dispatchImmediate(optimizeResult.compound);
                     undoCount++;
@@ -4647,6 +4538,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     NestedLayoutOperations.appendAll(mergedCompound, routeResult.compound);
                 }
                 bestCompound = mergedCompound;
+                bestPass = pass; bestReorder = optimizeResult;
                 bestRating = rating;
                 bestScore = score;
                 bestPositionCount = (pass != null ? pass.positionCount : 0)
@@ -4658,6 +4550,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         routeResult != null ? routeResult.hiddenLabelIds : List.of(),
                         mutationDispatcher.queuedLabelVisibility(sessionId));
                 bestSelfConnectionIds = AutoRoutePassResult.selfConnectionIdsOf(routeResult);
+                bestEgress = AutoRoutePassResult.egressOf(routeResult);
                 bestRouterTypeSwitched = (pass != null && pass.routerTypeSwitched);
                 bestSpacing = currentSpacing;
                 bestAssessment = assessment;
@@ -4747,7 +4640,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 bestCompound.size(), 0, bestLabelsOptimized, labelFallbackTrials,
                 targetRating, bestRating,
                 iterationsPerformed, bestAssessment, null, bestHiddenLabelIds,
-                terminationReason, preCallAssessment, List.of()), bestSelfConnectionIds, diagramModel, bestCompound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
+                terminationReason, preCallAssessment, List.of()).withMovedObjects(AnchoredFollowers.report(bestCompound, diagramModel,
+                        bestPass == null ? null : bestPass.followers, bestReorder == null ? null : bestReorder.followers)), bestSelfConnectionIds, bestEgress, diagramModel, bestCompound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
 
         // Approval gate (edge case #4: applies to final iteration only)
         if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -4805,15 +4699,34 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         /** Each leaf the descent re-sized, RAW: a later pass can still supersede its rectangle. */
         final Map<String, Command> resizedLeaves;
         final boolean depthCapHit;
+        final AnchoredFollowers followers;
 
         GroupedLayoutPassResult(NonNotifyingCompoundCommand compound, int elementsRepositioned,
                 int groupsArranged, List<MovedViewObjectDto> nestedContainersFitted,
-                Map<String, Command> resizedLeaves, boolean depthCapHit) {
+                Map<String, Command> resizedLeaves, boolean depthCapHit, AnchoredFollowers followers) {
+            this.followers = followers;
             this.compound = compound;
             this.elementsRepositioned = elementsRepositioned;
             this.groupsArranged = groupsArranged;
             this.nestedContainersFitted = nestedContainersFitted; this.resizedLeaves = resizedLeaves;
             this.depthCapHit = depthCapHit;
+        }
+
+        /** This pass with its containers re-read from {@code landed}, the compound that is dispatched. */
+        GroupedLayoutPassResult landedIn(NonNotifyingCompoundCommand landed, List<MovedViewObjectDto> leaves,
+                IDiagramModelContainer root, Map<String, int[]> pending) {
+            return new GroupedLayoutPassResult(compound, elementsRepositioned, groupsArranged,
+                    AnchorResolver.containersAsLanded(nestedContainersFitted, leaves, landed, root, pending), resizedLeaves,
+                    depthCapHit, followers);
+        }
+
+        /** Merges this pass, then the reorder that ran on top of it when there was one, into {@code merged}. */
+        static void merge(NonNotifyingCompoundCommand merged, GroupedLayoutPassResult layout,
+                OptimizeGroupOrderPassResult reorder) {
+            if (layout != null) NestedLayoutOperations.appendAll(merged, layout.compound);
+            if (reorder == null) return;
+            if (layout != null) layout.followers.dropSuperseded(merged, reorder.followers);
+            NestedLayoutOperations.appendAll(merged, reorder.compound);
         }
     }
 
@@ -4824,7 +4737,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     private MutationResult<AutoLayoutAndRouteResultDto> executeGroupedMode(
             String sessionId, String viewId, String direction, LabelPolicy labelPolicy, int spacing,
             String targetRating, IArchimateModel model,
-            IArchimateDiagramModel diagramModel) {
+            IArchimateDiagramModel diagramModel, KeptArrangements kept) {
 
         // Flat-view guard: check for populated top-level containers of either kind
         List<IDiagramModelObject> topLevelGroups =
@@ -4848,12 +4761,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         if (targetRating == null) {
             // Single-pass grouped mode
             return executeGroupedSinglePass(sessionId, viewId, effectiveDirection,
-                    effectiveSpacing, model, diagramModel, topLevelGroups, labelPolicy);
+                    effectiveSpacing, model, diagramModel, topLevelGroups, labelPolicy, kept);
         }
 
         // Quality target iteration loop for grouped mode
         return executeGroupedQualityTargetLoop(sessionId, viewId, effectiveDirection,
-                effectiveSpacing, targetRating, model, diagramModel, topLevelGroups, labelPolicy);
+                effectiveSpacing, targetRating, model, diagramModel, topLevelGroups, labelPolicy, kept);
     }
 
     /** Maximum retries for arrange-groups gap enforcement within a single layout pass. */
@@ -4870,7 +4783,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     private GroupedLayoutPassResult computeGroupedLayoutPass(
             String viewId, String direction, int intraGroupSpacing, int interGroupSpacing,
             IArchimateModel model, IArchimateDiagramModel diagramModel,
-            List<IDiagramModelObject> topLevelGroups) {
+            List<IDiagramModelObject> topLevelGroups, KeptArrangements kept) {
 
         NonNotifyingCompoundCommand compound =
                 new NonNotifyingCompoundCommand("Grouped Layout (mode=grouped)");
@@ -4894,6 +4807,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         Map<String, int[]> virtualGroupBounds = new HashMap<>();
         Map<String, Command> fittedContainers = new LinkedHashMap<>(), resizedLeaves = new LinkedHashMap<>();
         boolean depthCapHit = false;
+        StagedViewState names = mutationDispatcher.stagedViewOfCall();
+        // What the open batch has queued: the size of each object this pass does not size itself.
+        Map<String, int[]> pending = mutationDispatcher.queuedBoundsOfCall();
 
         for (IDiagramModelObject group : topLevelGroups) {
             // A container holding nothing but notes has nothing to arrange.
@@ -4904,7 +4820,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // not cosmetic.
             NestedLayoutOperations.NestedLayoutResult nested =
                     NestedLayoutOperations.buildGroupedLayoutCommands(group,
-                            intraGroupSpacing, resolvedPadding, direction);
+                            intraGroupSpacing, resolvedPadding, direction, kept, names, pending);
             nested.commands().forEach(compound::add);
             elementsRepositioned += nested.elementsRepositioned();
             fittedContainers.putAll(nested.fittedContainers()); resizedLeaves.putAll(nested.resizedLeaves());
@@ -4961,12 +4877,20 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 if (g != null) orderedGroups.add(g);
             }
 
-            // Classify qualifying
-            // standalone top-level elements + assign each to an inter-group gap.
-            // mode='grouped' parity with the user-facing arrangeGroups path.
+            // The groups' sizes along the axis, the fitted ones where the descent fitted them.
+            boolean rowLane = "row".equals(arrangement);
+            List<int[]> groupDimsList = new ArrayList<>();
+            for (IDiagramModelObject g : orderedGroups) {
+                groupDimsList.add(AnchorResolver.effectiveDims(g, virtualGroupBounds.get(g.getId()), pending));
+            }
+
+            // Classify qualifying standalone top-level elements, as arrange-groups does, then any other loose
+            // element the arranged groups would cover and that reaches two of them; assign each to a gap.
             List<ArrangeGroupsStandaloneLane.QualifyingStandaloneElement> qualifyingElements =
-                    ArrangeGroupsStandaloneLane.classify(
-                            diagramModel.getChildren(), orderedGroups);
+                    ArrangeGroupsStandaloneLane.withCoveredLooseElements(
+                            ArrangeGroupsStandaloneLane.classify(diagramModel.getChildren(), orderedGroups),
+                            diagramModel.getChildren(), orderedGroups, groupDimsList, interGroupSpacing, rowLane,
+                            pending);
             Map<Integer, List<ArrangeGroupsStandaloneLane.QualifyingStandaloneElement>>
                     gapAssignments = ArrangeGroupsStandaloneLane.assignToGaps(
                             qualifyingElements, orderedGroups);
@@ -4987,64 +4911,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             retry, MAX_ARRANGE_GAP_RETRIES, currentInterGroupSpacing);
                 }
 
-                // Compute arrange positions using virtual bounds (post-resize dimensions)
-                int arrangeStartX = ContainerArrangement.ORIGIN;
-                int arrangeStartY = ContainerArrangement.ORIGIN;
-                List<int[]> positions;
-
-                // Lane sizes per retry (depend on currentInterGroupSpacing).
-                boolean rowLane = "row".equals(arrangement);
-                List<Integer> laneSizes;
-                if (!gapAssignments.isEmpty()) {
-                    laneSizes = ArrangeGroupsStandaloneLane.computeLaneSizes(
-                            gapAssignments, orderedGroups.size(),
-                            currentInterGroupSpacing, rowLane);
-                } else {
-                    laneSizes = java.util.Collections.emptyList();
-                }
-
-                int nOrdered = orderedGroups.size();
-                if (rowLane) {
-                    positions = new ArrayList<>();
-                    int curX = arrangeStartX;
-                    for (int i = 0; i < nOrdered; i++) {
-                        IDiagramModelObject g = orderedGroups.get(i);
-                        int[] vb = virtualGroupBounds.get(g.getId());
-                        int w = (vb != null) ? vb[0] : g.getBounds().getWidth();
-                        positions.add(new int[]{curX, arrangeStartY});
-                        curX += w;
-                        if (i < nOrdered - 1) {
-                            int laneSize = (i < laneSizes.size()) ? laneSizes.get(i) : 0;
-                            curX += (laneSize > 0) ? laneSize : currentInterGroupSpacing;
-                        }
-                    }
-                } else {
-                    positions = new ArrayList<>();
-                    int curY = arrangeStartY;
-                    for (int i = 0; i < nOrdered; i++) {
-                        IDiagramModelObject g = orderedGroups.get(i);
-                        int[] vb = virtualGroupBounds.get(g.getId());
-                        int h = (vb != null) ? vb[1] : g.getBounds().getHeight();
-                        positions.add(new int[]{arrangeStartX, curY});
-                        curY += h;
-                        if (i < nOrdered - 1) {
-                            int laneSize = (i < laneSizes.size()) ? laneSizes.get(i) : 0;
-                            curY += (laneSize > 0) ? laneSize : currentInterGroupSpacing;
-                        }
-                    }
-                }
-
-                // Build arrange commands using virtual bounds for dimensions
-                List<int[]> groupDimsList = new ArrayList<>();
+                // Compute arrange positions using virtual bounds (post-resize dimensions); lane sizes per
+                // retry, since they depend on currentInterGroupSpacing.
+                List<int[]> positions = ArrangeGroupsStandaloneLane.linearPositions(groupDimsList,
+                        ArrangeGroupsStandaloneLane.computeLaneSizes(gapAssignments, orderedGroups.size(),
+                                currentInterGroupSpacing, rowLane, pending),
+                        currentInterGroupSpacing, rowLane);
                 for (int i = 0; i < orderedGroups.size(); i++) {
-                    IDiagramModelObject g = orderedGroups.get(i);
-                    int[] vb = virtualGroupBounds.get(g.getId());
-                    int w = (vb != null) ? vb[0] : g.getBounds().getWidth();
-                    int h = (vb != null) ? vb[1] : g.getBounds().getHeight();
                     int[] pos = positions.get(i);
-                    compound.add(new UpdateViewObjectCommand(g,
-                            pos[0], pos[1], w, h));
-                    groupDimsList.add(new int[]{w, h});
+                    int[] dim = groupDimsList.get(i);
+                    compound.add(new UpdateViewObjectCommand(orderedGroups.get(i), pos[0], pos[1], dim[0], dim[1]));
                 }
                 groupsArranged = orderedGroups.size();
 
@@ -5055,7 +4931,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             ArrangeGroupsStandaloneLane.placeQualifiers(
                                     gapAssignments, orderedGroups.size(),
                                     positions, groupDimsList,
-                                    currentInterGroupSpacing, rowLane);
+                                    currentInterGroupSpacing, rowLane, pending);
                     for (ArrangeGroupsStandaloneLane.QualifierPlacement p : placements) {
                         compound.add(new UpdateViewObjectCommand(p.element(),
                                 p.x(), p.y(), p.width(), p.height()));
@@ -5065,12 +4941,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 // Step 3: Validate group gaps (no overlaps)
                 List<int[]> groupRects = new ArrayList<>();
                 for (int i = 0; i < orderedGroups.size(); i++) {
-                    IDiagramModelObject g = orderedGroups.get(i);
-                    int[] vb = virtualGroupBounds.get(g.getId());
-                    int w = (vb != null) ? vb[0] : g.getBounds().getWidth();
-                    int h = (vb != null) ? vb[1] : g.getBounds().getHeight();
                     int[] pos = positions.get(i);
-                    groupRects.add(new int[]{pos[0], pos[1], w, h});
+                    int[] dim = groupDimsList.get(i);
+                    groupRects.add(new int[]{pos[0], pos[1], dim[0], dim[1]});
                 }
 
                 if (GroupLayoutCalculator.validateGroupGaps(groupRects)) {
@@ -5085,8 +4958,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
         }
 
+        AnchoredFollowers followers = AnchoredFollowers.append(compound, diagramModel, null, AnchoredFollowers.NONE,
+                pending, mutationDispatcher.queuedAnchorsOfCall());
         return new GroupedLayoutPassResult(compound, elementsRepositioned, groupsArranged,
-                AnchorResolver.projectMoves(fittedContainers, diagramModel), resizedLeaves, depthCapHit);
+                AnchorResolver.projectMoves(fittedContainers, diagramModel), resizedLeaves, depthCapHit, followers);
     }
 
     /**
@@ -5095,7 +4970,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     private MutationResult<AutoLayoutAndRouteResultDto> executeGroupedSinglePass(
             String sessionId, String viewId, String direction, int spacing,
             IArchimateModel model, IArchimateDiagramModel diagramModel,
-            List<IDiagramModelObject> topLevelGroups, LabelPolicy labelPolicy) {
+            List<IDiagramModelObject> topLevelGroups, LabelPolicy labelPolicy, KeptArrangements kept) {
 
         int interGroupSpacing = (int) (spacing * 1.5);
         logger.info("Grouped single-pass: step 1/4 — computing layout for {} groups, "
@@ -5103,7 +4978,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 topLevelGroups.size(), spacing, interGroupSpacing);
         GroupedLayoutPassResult layoutPass = computeGroupedLayoutPass(
                 viewId, direction, spacing, interGroupSpacing, model, diagramModel,
-                topLevelGroups);
+                topLevelGroups, kept);
 
         // Apply layout+arrange temporarily to compute optimize+route
         logger.info("Grouped single-pass: step 2/4 — applying layout temporarily");
@@ -5113,7 +4988,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // Optimize group order
         logger.info("Grouped single-pass: step 3/4 — optimizing group order");
         OptimizeGroupOrderPassResult optimizeResult =
-                computeOptimizeGroupOrderPass(diagramModel, model, direction);
+                computeOptimizeGroupOrderPass(diagramModel, model, direction, false, kept, layoutPass.compound, layoutPass.followers);
         if (optimizeResult != null) {
             mutationDispatcher.dispatchImmediate(optimizeResult.compound);
             undoCount++;
@@ -5133,14 +5008,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // Merge all compounds into one for final dispatch
         NonNotifyingCompoundCommand mergedCompound =
                 new NonNotifyingCompoundCommand(layoutPass.compound.getLabel());
-        NestedLayoutOperations.appendAll(mergedCompound, layoutPass.compound);
-        if (optimizeResult != null) {
-            NestedLayoutOperations.appendAll(mergedCompound, optimizeResult.compound);
-        }
+        GroupedLayoutPassResult.merge(mergedCompound, layoutPass, optimizeResult);
         if (routeResult != null) {
             NestedLayoutOperations.appendAll(mergedCompound, routeResult.compound);
         }
 
+        List<MovedViewObjectDto> leaves = AnchorResolver.projectResized(layoutPass.resizedLeaves,
+                optimizeResult == null ? null : optimizeResult.resizedChildren, mergedCompound, diagramModel);
         int totalPositionCount = layoutPass.elementsRepositioned
                 + (optimizeResult != null ? optimizeResult.positionCount : 0);
         int totalRoutedCount = (routeResult != null ? routeResult.routedCount : 0);
@@ -5151,16 +5025,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 routeResult != null ? routeResult.hiddenLabelIds : List.of(),
                 mutationDispatcher.queuedLabelVisibility(sessionId));
 
-        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withLayoutWarnings(new AutoLayoutAndRouteResultDto(
+        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withGroupedLayoutWarnings(new AutoLayoutAndRouteResultDto(
                 viewId, "grouped", direction, spacing,
                 totalPositionCount, totalRoutedCount, routerTypeSwitched,
                 mergedCompound.size(), layoutPass.groupsArranged,
                 labelsOptimized, 0, null, null, null, null, null, null, null, null,
-                layoutPass.nestedContainersFitted, layoutPass.depthCapHit,
-                LabelVisibilityReadback.projected(hiddenLabelIds), List.of(),
-                AnchorResolver.projectResized(layoutPass.resizedLeaves,
-                    optimizeResult == null ? null : optimizeResult.resizedChildren,
-                    mergedCompound, diagramModel)), AutoRoutePassResult.selfConnectionIdsOf(routeResult), diagramModel, mergedCompound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
+                layoutPass.landedIn(mergedCompound, leaves, diagramModel, sameBatchBounds(sessionId)).nestedContainersFitted, layoutPass.depthCapHit,
+                LabelVisibilityReadback.projected(hiddenLabelIds), List.of(), leaves).withKeptArrangements(kept.reported())
+                        .withMovedObjects(AnchoredFollowers.report(mergedCompound, diagramModel, layoutPass.followers,
+                                optimizeResult == null ? null : optimizeResult.followers)), AutoRoutePassResult.selfConnectionIdsOf(routeResult),
+                AutoRoutePassResult.egressOf(routeResult), diagramModel, mergedCompound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
 
         // Approval gate
         if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -5171,6 +5045,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             proposedChanges.put("elementsRepositioned", totalPositionCount);
             proposedChanges.put("connectionsRouted", totalRoutedCount);
             proposedChanges.put("groupsArranged", layoutPass.groupsArranged);
+            kept.disclose(proposedChanges);
             ProposalContext ctx = storeAsProposal(sessionId,
                     "auto-layout-and-route",
                     () -> new PreparedMutation<>(mergedCompound, dto, viewId),
@@ -5202,7 +5077,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             String sessionId, String viewId, String direction, int baseSpacing,
             String targetRating, IArchimateModel model,
             IArchimateDiagramModel diagramModel,
-            List<IDiagramModelObject> topLevelGroups, LabelPolicy labelPolicy) {
+            List<IDiagramModelObject> topLevelGroups, LabelPolicy labelPolicy, KeptArrangements kept) {
 
         // The state the caller handed us, measured once before anything is applied. The loop below
         // ranks the states it PRODUCES against each other; without this it never compares any of
@@ -5220,9 +5095,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         int bestLabelsOptimized = 0;
         List<String> bestHiddenLabelIds = List.of();
         List<String> bestSelfConnectionIds = List.of();
+        net.vheerden.archi.mcp.model.routing.EgressOutcome bestEgress = null;
         boolean bestRouterTypeSwitched = false;
         int bestGroupsArranged = 0;
-        GroupedLayoutPassResult bestLayoutPass = null; Map<String, Command> bestOptimizeResizes = null;
+        GroupedLayoutPassResult bestLayoutPass = null; OptimizeGroupOrderPassResult bestReorder = null;
         int bestSpacing = baseSpacing;
         AssessLayoutResultDto bestAssessment = null;
 
@@ -5283,7 +5159,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 logger.info("Quality target iteration {}: limitingFactor={}, remediation={}",
                         iterationsPerformed, currentLimitingFactor, remediationType);
                 optimizeResult = computeOptimizeGroupOrderPass(
-                        diagramModel, model, direction, /* reverseSweep= */ true);
+                        diagramModel, model, direction, /* reverseSweep= */ true, kept, null, AnchoredFollowers.NONE);
                 if (optimizeResult != null) {
                     mutationDispatcher.dispatchImmediate(optimizeResult.compound);
                     undoCount++;
@@ -5301,11 +5177,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         iterationsPerformed, currentLimitingFactor, remediationType);
                 layoutPass = computeGroupedLayoutPass(
                         viewId, direction, currentIntraSpacing, currentInterSpacing,
-                        model, diagramModel, iterGroups);
+                        model, diagramModel, iterGroups, kept);
                 mutationDispatcher.dispatchImmediate(layoutPass.compound);
                 undoCount++;
 
-                optimizeResult = computeOptimizeGroupOrderPass(diagramModel, model, direction);
+                optimizeResult = computeOptimizeGroupOrderPass(diagramModel, model, direction, false, kept, layoutPass.compound, layoutPass.followers);
                 if (optimizeResult != null) {
                     mutationDispatcher.dispatchImmediate(optimizeResult.compound);
                     undoCount++;
@@ -5347,12 +5223,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         new NonNotifyingCompoundCommand(
                                 "Grouped layout iter " + iterationsPerformed
                                         + " (" + remediationType + ")");
-                if (layoutPass != null) {
-                    NestedLayoutOperations.appendAll(mergedCompound, layoutPass.compound);
-                }
-                if (optimizeResult != null) {
-                    NestedLayoutOperations.appendAll(mergedCompound, optimizeResult.compound);
-                }
+                GroupedLayoutPassResult.merge(mergedCompound, layoutPass, optimizeResult);
                 if (routeResult != null) {
                     NestedLayoutOperations.appendAll(mergedCompound, routeResult.compound);
                 }
@@ -5367,9 +5238,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         routeResult != null ? routeResult.hiddenLabelIds : List.of(),
                         mutationDispatcher.queuedLabelVisibility(sessionId));
                 bestSelfConnectionIds = AutoRoutePassResult.selfConnectionIdsOf(routeResult);
+                bestEgress = AutoRoutePassResult.egressOf(routeResult);
                 bestRouterTypeSwitched = (routeResult != null && routeResult.routerTypeSwitched);
                 bestGroupsArranged = (layoutPass != null ? layoutPass.groupsArranged : 0);
-                bestLayoutPass = layoutPass; bestOptimizeResizes = optimizeResult == null ? null : optimizeResult.resizedChildren;
+                bestLayoutPass = layoutPass; bestReorder = optimizeResult;
                 bestSpacing = currentIntraSpacing;
                 bestAssessment = assessment;
             }
@@ -5451,16 +5323,21 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 + "(target='{}', termination={})",
                 bestRating, iterationsPerformed, CallerText.logged(targetRating), terminationReason);
 
-        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withLayoutWarnings(buildQualityTargetDto(
+        List<MovedViewObjectDto> bestLeaves = bestLayoutPass == null ? List.of()
+                : AnchorResolver.projectResized(bestLayoutPass.resizedLeaves, bestReorder == null ? null : bestReorder.resizedChildren, bestCompound,
+                        diagramModel);
+        AutoLayoutAndRouteResultDto dto = AutoRouteWarnings.withGroupedLayoutWarnings(buildQualityTargetDto(
                 "grouped", viewId, direction, bestSpacing,
                 bestPositionCount, bestRoutedCount, bestRouterTypeSwitched,
                 bestCompound.size(), bestGroupsArranged,
                 bestLabelsOptimized, labelFallbackTrials,
                 targetRating, bestRating,
-                iterationsPerformed, bestAssessment, bestLayoutPass, bestHiddenLabelIds,
-                terminationReason, preCallAssessment, bestLayoutPass == null ? List.of()
-                        : AnchorResolver.projectResized(bestLayoutPass.resizedLeaves,
-                                bestOptimizeResizes, bestCompound, diagramModel)), bestSelfConnectionIds, diagramModel, bestCompound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
+                iterationsPerformed, bestAssessment,
+                bestLayoutPass == null ? null : bestLayoutPass.landedIn(bestCompound, bestLeaves, diagramModel, sameBatchBounds(sessionId)),
+                bestHiddenLabelIds, terminationReason, preCallAssessment, bestLeaves).withKeptArrangements(kept.reported())
+                        .withMovedObjects(AnchoredFollowers.report(bestCompound, diagramModel,
+                                bestLayoutPass == null ? null : bestLayoutPass.followers,
+                                bestReorder == null ? null : bestReorder.followers)), bestSelfConnectionIds, bestEgress, diagramModel, bestCompound, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), mutationDispatcher, sessionId);
 
         // Approval gate
         if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -5471,6 +5348,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             proposedChanges.put("elementsRepositioned", bestPositionCount);
             proposedChanges.put("connectionsRouted", bestRoutedCount);
             proposedChanges.put("groupsArranged", bestGroupsArranged);
+            kept.disclose(proposedChanges);
             proposedChanges.put("targetRating", targetRating);
             proposedChanges.put("achievedRating", bestRating);
             QualityTargetTermination.putProposedRatingDisclosure(proposedChanges, dto.ratingBefore(), preCallAssessment, bestAssessment);
@@ -5533,7 +5411,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         mutationDispatcher.dispatchImmediate(bestCompound);
 
         LabelOptimizationPass.Result labelResult =
-                LabelOptimizationPass.compute(diagramModel, 10, mutationDispatcher.queuedLabelVisibilityOfCall());
+                LabelOptimizationPass.compute(diagramModel, 10, mutationDispatcher.queuedLabelsOfCall());
 
         if (labelResult == null) {
             // No label improvements found — undo best compound only
@@ -5639,13 +5517,15 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         final int positionCount;
         final int routedCount;
         final boolean routerTypeSwitched;
+        final AnchoredFollowers followers;
 
         ElkLayoutPassResult(NonNotifyingCompoundCommand compound,
-                int positionCount, int routedCount, boolean routerTypeSwitched) {
+                int positionCount, int routedCount, boolean routerTypeSwitched, Set<String> placedIds) {
             this.compound = compound;
             this.positionCount = positionCount;
             this.routedCount = routedCount;
             this.routerTypeSwitched = routerTypeSwitched;
+            this.followers = AnchoredFollowers.alreadyIn(compound, placedIds); // anything else the pass writes moved with one ELK placed
         }
     }
 
@@ -5693,10 +5573,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         final int positionCount;
         /** Each child this pass re-sized, RAW so a later pass's rectangle can supersede it. */
         final Map<String, Command> resizedChildren;
+        final AnchoredFollowers followers;
 
         OptimizeGroupOrderPassResult(NonNotifyingCompoundCommand compound, int positionCount,
-                Map<String, Command> resizedChildren) {
-            this.compound = compound; this.resizedChildren = resizedChildren;
+                Map<String, Command> resizedChildren, AnchoredFollowers followers) {
+            this.compound = compound; this.resizedChildren = resizedChildren; this.followers = followers;
             this.positionCount = positionCount;
         }
     }
@@ -5737,10 +5618,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // Build commands for element position updates
         List<Command> commands = new ArrayList<>();
         int positionCount = 0;
-        Map<String, int[]> passBounds = sameBatchBounds(sessionId); Map<String, IDiagramModelContainer> qParents = mutationDispatcher.queuedParents(sessionId); Map<String, int[]> qBounds = mutationDispatcher.queuedBounds(sessionId); Map<String, String[]> qAnchors = mutationDispatcher.queuedAnchors(sessionId); // the collector emits a container BEFORE its children, so the group's own new rectangle is the base their fits measure against. Read once, not per node: every projection is a full queue walk under the session lock
+        Map<String, int[]> passBounds = sameBatchBounds(sessionId); Map<String, IDiagramModelContainer> qParents = mutationDispatcher.queuedParents(sessionId); Map<String, int[]> qBounds = mutationDispatcher.queuedBounds(sessionId); QueuedAnchors qAnchors = mutationDispatcher.queuedAnchors(sessionId); // the collector emits a container BEFORE its children, so the group's own new rectangle is the base their fits measure against. Read once, not per node: every projection is a full queue walk under the session lock
+        Set<String> placed = new HashSet<>();
         for (ViewPositionSpec pos : elkResult.positions()) {
+            placed.add(pos.viewObjectId());
             PreparedMutation<ViewObjectDto> prepared = prepareUpdateViewObject(pos.viewObjectId(), pos.x(), pos.y(), pos.width(), pos.height(),
-                    null, null, null, null, null, null, null, null, null, null, null, qParents, qBounds, qAnchors, passBounds, null); // no pass-owned command map: this collector emits a container BEFORE its children, so each child measures a rectangle the container's own entry already set and the cascade emits nothing to consolidate — measured at zero on a flat and a nested view. It is also the one layout pass whose published operation count IS its compound's size, so appending to that compound would move a reported field with no redundancy to remove
+                    null, null, null, null, null, null, null, null, null, null, null, qParents, qBounds, qAnchors, passBounds, null, null, true); // no pass-owned command map: this collector emits a container BEFORE its children, so each child measures a rectangle the container's own entry already set and the cascade emits nothing to consolidate — measured at zero on a flat and a nested view. It is also the one layout pass whose published operation count IS its compound's size, so appending to that compound would move a reported field with no redundancy to remove
+            UpdateViewObjectCommand.sizedByLayout(prepared.command()); // ELK chose the size, not the caller
             commands.add(prepared.command());
             positionCount++;
         }
@@ -5819,7 +5703,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 new NonNotifyingCompoundCommand(label);
         commands.forEach(compound::add);
 
-        return new ElkLayoutPassResult(compound, positionCount, routedCount, routerTypeSwitched);
+        return new ElkLayoutPassResult(compound, positionCount, routedCount, routerTypeSwitched, placed);
     }
 
     // ---- Terminals-only routing mode ----
@@ -5999,6 +5883,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         for (AssessmentNode node : nodes) {
             nodeMap.put(node.id(), node);
         }
+        RoutingExcludeSets.SubtreeIndex subtrees = RoutingExcludeSets.subtreeIndex(nodes);
         List<AssessmentConnection> allAssessment =
                 AssessmentCollector.collectAssessmentConnections(diagramModel, nodes);
         Map<String, List<double[]>> pathById = new LinkedHashMap<>();
@@ -6104,8 +5989,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 excludeIds.add(tgtObj.getId());
                 excludeIds.addAll(RoutingExcludeSets.ancestorIds(srcObj.getId(), nodeMap));
                 excludeIds.addAll(RoutingExcludeSets.ancestorIds(tgtObj.getId(), nodeMap));
-                excludeIds.addAll(RoutingExcludeSets.descendantIds(srcObj.getId(), nodes));
-                excludeIds.addAll(RoutingExcludeSets.descendantIds(tgtObj.getId(), nodes));
+                excludeIds.addAll(subtrees.descendantIds(srcObj.getId()));
+                excludeIds.addAll(subtrees.descendantIds(tgtObj.getId()));
                 List<RoutingRect> obstacles = new ArrayList<>();
                 for (AssessmentNode node : nodes) {
                     if (excludeIds.contains(node.id())) continue;
@@ -6250,6 +6135,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         for (AssessmentNode node : nodes) {
             nodeMap.put(node.id(), node);
         }
+        RoutingExcludeSets.SubtreeIndex subtrees = RoutingExcludeSets.subtreeIndex(nodes);
 
         // Build batch routing input with per-connection obstacle exclusion
         RoutingPipeline pipeline = new RoutingPipeline(
@@ -6257,7 +6143,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 RoutingPipeline.DEFAULT_CONGESTION_WEIGHT, perimeterMargin, occupancyWeight);
         List<RoutingPipeline.ConnectionEndpoints> batchInput = new ArrayList<>();
         List<IDiagramModelArchimateConnection> batchConnections = new ArrayList<>();
-        Map<String, Boolean> queuedVisibility = mutationDispatcher.queuedLabelVisibilityOfCall();
+        QueuedLabels queuedLabels = mutationDispatcher.queuedLabelsOfCall(); Map<String, Boolean> queuedVisibility = QueuedLabels.visibilityOf(queuedLabels);
 
         for (IDiagramModelConnection conn : targetConnections) {
             if (!(conn instanceof IDiagramModelArchimateConnection archConn)) {
@@ -6284,8 +6170,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             excludeIds.add(tgtNode.id());
             excludeIds.addAll(RoutingExcludeSets.ancestorIds(srcNode.id(), nodeMap));
             excludeIds.addAll(RoutingExcludeSets.ancestorIds(tgtNode.id(), nodeMap));
-            excludeIds.addAll(RoutingExcludeSets.descendantIds(srcNode.id(), nodes));
-            excludeIds.addAll(RoutingExcludeSets.descendantIds(tgtNode.id(), nodes));
+            excludeIds.addAll(subtrees.descendantIds(srcNode.id()));
+            excludeIds.addAll(subtrees.descendantIds(tgtNode.id()));
 
             List<RoutingRect> obstacles = new ArrayList<>();
             // Per-connection container boundaries for wall-clearance cost, excluding containers
@@ -6324,11 +6210,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     tgtNode.id());
 
             // A hidden label (as the batch will commit it) is no label: nothing to clear, place or score
-            String labelText = LabelVisibilityReadback.drawnLabelText(archConn, queuedVisibility);
+            String labelText = LabelVisibilityReadback.drawnLabelText(archConn, queuedLabels);
 
             batchInput.add(new RoutingPipeline.ConnectionEndpoints(
                     archConn.getId(), srcRect, tgtRect, obstacles,
-                    labelText, archConn.getTextPosition(), groupBoundaries, RelativePositionFeature.get(archConn)));
+                    labelText, archConn.getTextPosition(), groupBoundaries, RelativePositionFeature.get(archConn),
+                    subtrees.overhangs(srcNode, tgtNode, nodeMap)));
             batchConnections.add(archConn);
         }
 
@@ -6369,12 +6256,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             if (conn.source().id() != null) {
                 excludeIds.add(conn.source().id());
                 excludeIds.addAll(RoutingExcludeSets.ancestorIds(conn.source().id(), nodeMapForExclude));
-                excludeIds.addAll(RoutingExcludeSets.descendantIds(conn.source().id(), nodes));
+                excludeIds.addAll(subtrees.descendantIds(conn.source().id()));
             }
             if (conn.target().id() != null) {
                 excludeIds.add(conn.target().id());
                 excludeIds.addAll(RoutingExcludeSets.ancestorIds(conn.target().id(), nodeMapForExclude));
-                excludeIds.addAll(RoutingExcludeSets.descendantIds(conn.target().id(), nodes));
+                excludeIds.addAll(subtrees.descendantIds(conn.target().id()));
             }
             labelExcludeSets.put(conn.connectionId(), excludeIds);
         }
@@ -6393,18 +6280,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 allObstacles, labelExcludeSets, snapThreshold, enableChannelNudging, order, labelInputs.offsetWritableIds());
         BestOfKRoutingStrategy.CandidateScorer bestOfKScorer = candidate ->
                 scoreRoutingCandidate(candidate, nodes, batchInput, labelInputs);
-        RoutingResult routingResult =
-                new BestOfKRoutingStrategy(bestOfKRunner, bestOfKScorer)
-                        .selectBest(batchInput);
-
-        // Build routes to apply based on force mode
-        Map<String, List<AbsoluteBendpointDto>> routesToApply;
-        if (force) {
-            routesToApply = new LinkedHashMap<>(routingResult.routed());
-            routesToApply.putAll(routingResult.violatedRoutes());
-        } else {
-            routesToApply = routingResult.routed();
-        }
+        RoutingResult routingResult = WrittenRoutes.of(
+                new BestOfKRoutingStrategy(bestOfKRunner, bestOfKScorer).selectBest(batchInput),
+                force, batchInput, allObstacles, labelExcludeSets, labelInputs.offsetWritableIds());
+        Map<String, List<AbsoluteBendpointDto>> routesToApply = routingResult.routed();
 
         // Convert results to relative bendpoints and build commands
         List<Command> commands = new ArrayList<>();
@@ -6455,18 +6334,18 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         return new OrthogonalRoutingResult(commands, routedCount,
                 routingResult.failed(), routingResult.recommendations(),
                 LabelOffsetSupport.countOptimizedLabels(labelCommands), routesToApply,
-                routingResult.straightLineCrossings(), routingResult.egress(),
-                hiddenLabelIds);
+                routingResult.straightLineCrossings(),
+                routingResult.egress(), hiddenLabelIds);
     }
 
     /**
      * Computes an optimize-group-order pass using forward sweep (standard order).
-     * Delegates to the 4-param overload with {@code reverseSweep = false}.
+     * Delegates with {@code reverseSweep = false} and no arrangement held.
      */
     OptimizeGroupOrderPassResult computeOptimizeGroupOrderPass(
             IArchimateDiagramModel diagramModel, IArchimateModel model,
             String direction) {
-        return computeOptimizeGroupOrderPass(diagramModel, model, direction, false);
+        return computeOptimizeGroupOrderPass(diagramModel, model, direction, false, KeptArrangements.NONE, null, AnchoredFollowers.NONE);
     }
 
     /**
@@ -6476,21 +6355,32 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * doesn't improve crossing count.
      *
      * <p>Reads the CURRENT EMF state (should be called after ELK dispatch so positions
-     * reflect the latest layout). Uses "column" arrangement for vertical flow directions
-     * (DOWN/UP) and "row" for horizontal (RIGHT/LEFT).</p>
+     * reflect the latest layout). An object that layout did not place stands where the open batch
+     * has queued it; for one it did place, the layout's rectangle wins over the queued one. Uses
+     * "column" arrangement for vertical flow directions (DOWN/UP) and "row" for horizontal
+     * (RIGHT/LEFT).</p>
      *
      * @param reverseSweep if true, processes groups in reversed order during the
      *                     barycentric phase to escape forward-sweep local minima
+     * @param kept         the containers whose arrangement this pass must leave alone
+     * @param layout       what the layout pass this one follows wrote, applied to the model by now, or null
+     *                     when this pass reorders without one
+     * @param before       the anchored objects that layout pass moved, {@link AnchoredFollowers#NONE} without one
      */
     OptimizeGroupOrderPassResult computeOptimizeGroupOrderPass(
             IArchimateDiagramModel diagramModel, IArchimateModel model,
-            String direction, boolean reverseSweep) {
+            String direction, boolean reverseSweep, KeptArrangements kept, Command layout, AnchoredFollowers before) {
 
         // 1. Collect top-level containers
         List<IDiagramModelObject> topLevelGroups = TopLevelGroupTargets.collect(diagramModel);
         if (topLevelGroups.isEmpty()) {
             return null; // Flat view — no groups to optimize
         }
+
+        // What the open batch has queued, under what a layout before this pass wrote: a size the layout chose
+        // is not replaced by the queued one, and what it did not place stands where the batch put it.
+        Map<String, int[]> queued = mutationDispatcher.queuedBoundsOfCall();
+        Map<String, int[]> pending = layout == null ? queued : AnchorResolver.underSteps(queued, List.of(layout));
 
         // 2. Build CrossingMinimizer inputs
         Map<String, IDiagramModelObject> groupMap = new LinkedHashMap<>();
@@ -6503,8 +6393,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
             List<String> elementIds = new ArrayList<>();
             List<int[]> centers = new ArrayList<>();
+            int[] groupRect = AnchorResolver.effectiveRect(group, pending);
 
-            for (IDiagramModelObject child : TopLevelGroupTargets.childrenOf(group)) {
+            for (IDiagramModelObject child : kept.inOrder(groupId, TopLevelGroupTargets.childrenOf(group))) {
                 if (child instanceof IDiagramModelNote) {
                     continue;
                 }
@@ -6512,11 +6403,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 elementIds.add(childId);
                 elementToGroupId.put(childId, groupId);
 
-                IBounds bounds = child.getBounds();
-                IBounds groupBounds = group.getBounds();
-                int absCenterX = groupBounds.getX() + bounds.getX() + bounds.getWidth() / 2;
-                int absCenterY = groupBounds.getY() + bounds.getY() + bounds.getHeight() / 2;
-                centers.add(new int[]{absCenterX, absCenterY});
+                int[] rect = AnchorResolver.effectiveRect(child, pending);
+                centers.add(new int[]{groupRect[0] + rect[0] + rect[2] / 2, groupRect[1] + rect[1] + rect[3] / 2});
             }
 
             if (!elementIds.isEmpty()) {
@@ -6550,7 +6438,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // 4. Run optimization
         CrossingMinimizer minimizer = new CrossingMinimizer();
         CrossingMinimizer.OptimizationResult optResult =
-                minimizer.optimize(groupInfos, edges, reverseSweep);
+                minimizer.optimize(groupInfos, edges, reverseSweep, kept.containerIds());
 
         // 5. Check if improvement was found
         if (optResult.crossingsAfter() >= optResult.crossingsBefore()) {
@@ -6564,6 +6452,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         List<Command> commands = new ArrayList<>();
         int positionCount = 0; Map<String, Command> resizedChildren = new LinkedHashMap<>();
+        Map<String, int[]> newGroupSizes = new HashMap<>();
+        Set<String> arranged = new HashSet<>(groupMap.keySet());
+        StagedViewState names = mutationDispatcher.stagedViewOfCall();
 
         for (CrossingMinimizer.GroupInfo groupInfo : groupInfos) {
             String groupId = groupInfo.groupId();
@@ -6583,8 +6474,15 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // Compute new positions using arrangement heuristic, with room for each loop
             String intraArrangement = GroupLayoutCalculator.chooseIntraGroupArrangement(
                     orderedChildren.size(), direction);
+            Set<String> ownSize = NestedLayoutOperations.emptyGroupsKeepingQueuedSize(group, queued, layout != null);
+            List<int[]> childSizes = resolveElementSizes(orderedChildren, null, null, true, pending, names);
+            for (int i = 0; i < childSizes.size(); i++) {
+                if (ownSize.contains(orderedChildren.get(i).getId())) {
+                    childSizes.set(i, AnchorResolver.effectiveDims(orderedChildren.get(i), null, queued));
+                }
+            }
             NestedLayoutOperations.LoopRoom room = NestedLayoutOperations.arrangeAroundLoops(orderedChildren,
-                    resolveElementSizes(orderedChildren, null, null, true, null), sizes -> switch (intraArrangement) {
+                    childSizes, ownSize, sizes -> switch (intraArrangement) {
                     case "row" -> GroupLayoutCalculator.computeRowLayout(sizes, startX, startY, resolvedSpacing);
                     case "grid" -> GroupLayoutCalculator.computeGridLayout(sizes, startX, startY, resolvedSpacing,
                             resolvedPadding, 0, GroupLayoutCalculator.computeGridColumns(sizes.size())).positions();
@@ -6595,25 +6493,25 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // Re-lays out with autoWidth on, so it re-sizes children too — through the same
             // collaborator, so those resizes are observed rather than invisible to the report.
             commands.addAll(NestedLayoutOperations.placeChildren(
-                    orderedChildren, room.boxes(), resizedChildren, null));
+                    orderedChildren, room.boxes(), resizedChildren, pending));
             positionCount += orderedChildren.size();
+            arranged.addAll(newOrder);
 
             // Auto-resize group to fit. Deliberately NOT floored at the batch's queued rectangle:
-            // this pass runs only inside auto-layout-and-route, whose grouped layout pass has
-            // already chosen every group's size from its contents and its position from topology.
-            // Flooring here would make one call honour a queued size for the groups it happened to
-            // reorder and discard it for the rest — a worse contract than re-laying out uniformly.
-            int[] groupDims = computeAutoResizeDimensions(
-                    positions, resolvedPadding, GROUP_LABEL_HEIGHT);
-            IBounds currentBounds = group.getBounds();
-            commands.add(new UpdateViewObjectCommand(group,
-                    currentBounds.getX(), currentBounds.getY(),
-                    groupDims[0], groupDims[1]));
+            // this pass runs only inside auto-layout-and-route, which fits a populated group to its
+            // contents on every path, with or without a layout before this pass. Flooring here would
+            // make one call honour a queued size for the groups it happened to reorder and discard it
+            // for the rest — a worse contract than fitting uniformly.
+            newGroupSizes.put(groupId, computeAutoResizeDimensions(positions, resolvedPadding, GROUP_LABEL_HEIGHT));
         }
 
         if (commands.isEmpty()) {
             return null;
         }
+        // The groups stand where they were arranged at their old sizes: one that grew pushes the rest.
+        GrownGroupRoom.Result room = GrownGroupRoom.resize(diagramModel, newGroupSizes, pending);
+        commands.addAll(room.commands());
+        positionCount += room.moved();
 
         double reductionPercent = optResult.crossingsBefore() > 0
                 ? (1.0 - (double) optResult.crossingsAfter()
@@ -6631,7 +6529,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         NonNotifyingCompoundCommand compound =
                 new NonNotifyingCompoundCommand(label);
         commands.forEach(compound::add);
-        return new OptimizeGroupOrderPassResult(compound, positionCount, resizedChildren);
+        AnchoredFollowers followers = AnchoredFollowers.append(compound, diagramModel, arranged, before,
+                mutationDispatcher.queuedBoundsOfCall(), mutationDispatcher.queuedAnchorsOfCall());
+        // A follower that was only pushed aside is not an object this pass repositioned.
+        positionCount -= commands.size() + followers.count() - compound.size();
+        return new OptimizeGroupOrderPassResult(compound, positionCount, resizedChildren, followers);
     }
 
     /**
@@ -6711,7 +6613,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         commands.forEach(compound::add);
         return new AutoRoutePassResult(compound, routedCount,
                 routeResult != null ? routeResult.labelsOptimized : 0, routerTypeSwitched,
-                routeResult != null ? routeResult.hiddenLabelIds : List.of(), selfConnectionIds);
+                routeResult != null ? routeResult.hiddenLabelIds : List.of(), selfConnectionIds,
+                routeResult != null ? routeResult.egress : null);
     }
 
     /**
@@ -6763,12 +6666,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         List<LayoutEdge> edges = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        collectEdgesFromContainer(diagramModel, nodeIds, seen, edges, mutationDispatcher.queuedLabelVisibilityOfCall());
+        collectEdgesFromContainer(diagramModel, nodeIds, seen, edges, mutationDispatcher.queuedLabelsOfCall());
         return edges;
     }
 
     private void collectEdgesFromContainer(IDiagramModelContainer container,
-            Set<String> nodeIds, Set<String> seen, List<LayoutEdge> edges, Map<String, Boolean> queuedVisibility) {
+            Set<String> nodeIds, Set<String> seen, List<LayoutEdge> edges, QueuedLabels queued) {
         for (IDiagramModelObject child : container.getChildren()) {
             for (IDiagramModelConnection conn : child.getSourceConnections()) {
                 if (!seen.add(conn.getId())) continue;
@@ -6777,11 +6680,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         && nodeIds.contains(child.getId())
                         && nodeIds.contains(targetObj.getId())) {
                     edges.add(new LayoutEdge(child.getId(), targetObj.getId(), conn.getId(),
-                            LabelWidthEstimator.estimateWidth(StylingHelper.resolveConnectionLabelText(conn, queuedVisibility))));
+                            LabelWidthEstimator.estimateWidth(StylingHelper.resolveConnectionLabelText(conn, queued))));
                 }
             }
             if (child instanceof IDiagramModelContainer nested) {
-                collectEdgesFromContainer(nested, nodeIds, seen, edges, queuedVisibility);
+                collectEdgesFromContainer(nested, nodeIds, seen, edges, queued);
             }
         }
     }
@@ -6808,7 +6711,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             String sessionId, String viewId,
             List<String> elementIds, List<String> relationshipTypes,
             List<String> relationshipIds,
-            Boolean showLabel, StylingParams styling) {
+            Boolean showLabel, StylingParams styling, String direction) {
         logger.info("Auto-connect view: viewId={}, elementIds={}, relationshipTypes={}",
                 CallerText.logged(viewId), elementIds != null ? elementIds.size() : "all",
                 relationshipTypes != null ? relationshipTypes.size() : "all");
@@ -6819,6 +6722,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             if (styling != null && styling.hasAnyValue()) {
                 StylingHelper.validateConnectionStylingParams(styling);
             }
+            AutoConnectDirection.require(direction, elementIds);
             // 1. Validate view
             EObject viewObj = ArchimateModelUtils.getObjectByID(model, viewId);
             if (!(viewObj instanceof IArchimateDiagramModel diagramModel)) {
@@ -6903,11 +6807,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     }
                     if (idFilter != null && !idFilter.contains(relId)) continue;
 
-                    // Check elementIds filter — at least one end must be a filtered element
-                    if (elementFilter != null && !elementFilter.contains(rel.getSource().getId())
-                            && !elementFilter.contains(rel.getTarget().getId())) {
-                        continue;
-                    }
+                    // Check elementIds filter — an end the direction names must be a filtered element
+                    if (!AutoConnectDirection.keeps(direction, elementFilter, rel.getSource().getId(), rel.getTarget().getId())) continue;
 
                     for (IDiagramModelArchimateObject source : ViewOccurrences.of(elementToViewObject.values(), rel.getSource())) {
                         for (IDiagramModelArchimateObject target : ViewOccurrences.of(elementToViewObject.values(), rel.getTarget())) {
@@ -6966,7 +6867,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 Map<String, Object> proposedChanges = new LinkedHashMap<>();
                 proposedChanges.put("connectionsCreated", commands.size());
                 proposedChanges.put("connectionsSkipped", skippedCount);
-                ProposalBuilder.putIfPresent(proposedChanges, "skippedDueToNesting", skippedDueToNesting.isEmpty() ? null : List.copyOf(skippedDueToNesting));
+                ProposalBuilder.putIfPresent(proposedChanges, "skippedDueToNesting", skippedDueToNesting.isEmpty() ? null : List.copyOf(skippedDueToNesting), "direction", direction);
                 ProposalContext ctx = storeAsProposal(sessionId,
                         "auto-connect-view",
                         () -> new PreparedMutation<>(compound, dto, viewId),
@@ -7023,7 +6924,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // same DTO shape).
             ComputeAdjustViewSpacingResult helper = computeAdjustViewSpacing(
                     sessionId, viewId, model, interElementDelta, paddingDelta,
-                    interGroupDelta, recursive);
+                    interGroupDelta, recursive, List.of(), false);
 
             if (helper.mergedCompound() == null) {
                 // 3b. Zero-delta short-circuit: return DTO with no mutation.
@@ -7043,16 +6944,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(dto, null);
             }
 
-            // 12. Final dispatch as single undo step
-            Integer batchSeq = dispatchOrQueue(sessionId, helper.mergedCompound(),
-                    helper.mergedCompound().getLabel());
-            if (batchSeq == null) {
-                bumpVersion();
-            }
+            // 12. Final dispatch as single undo step, or under approval a card with the measured trial
+            SpacingLanding landing = landSpacing(sessionId, viewId, helper.mergedCompound());
 
-            // 13. Build result DTO from helper's per-iteration metadata +
-            //     post-state assessment captured before step 10 undo.
-            AssessLayoutResultDto assessment = helper.assessment();
+            // 13. Build result DTO from helper's per-iteration metadata + the view as it was left, or,
+            //     for a queued call, the post-state assessment captured before step 10 undo.
+            AssessLayoutResultDto assessment = landing.batchSeq() == null ? landing.after() : helper.assessment();
             AdjustViewSpacingResultDto dto = new AdjustViewSpacingResultDto(
                     viewId,
                     helper.groupsAdjusted(),
@@ -7069,9 +6966,19 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     assessment.suggestions(),
                     helper.resolvedInterElementDelta(),
                     helper.defaultResolutionReason(),
-                    helper.resizedAncestors(), helper.resizedElements(), helper.cascadeWarnings());
+                    helper.resizedAncestors(), helper.resizedElements(), helper.cascadeWarnings(), helper.movedFollowers());
+            if (landing.proposed()) {
+                // Approving runs the same moves on the same view, or the card is stale: say it applied.
+                List<StructuredWarningDto> overlaps = CascadeOverlapWarning.forCommand(
+                        (IArchimateDiagramModel) ArchimateModelUtils.getObjectByID(model, viewId), helper.mergedCompound(), DispatchArm.APPLIED);
+                return proposeSpacing(sessionId, "adjust-view-spacing", viewId, landing, dto, assessLayout(viewId),
+                        () -> dto.asRead(assessLayout(viewId), SpacingTrial.asHeld(model, dto.resizedAncestors()),
+                                SpacingTrial.asHeld(model, dto.resizedElements()), overlaps, SpacingTrial.asHeld(model, dto.movedObjects())),
+                        "interElementDelta", helper.resolvedInterElementDelta(), "paddingDelta", paddingDelta,
+                        "interGroupDelta", interGroupDelta);
+            }
 
-            return new MutationResult<>(dto, batchSeq);
+            return new MutationResult<>(dto, landing.batchSeq());
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -7108,7 +7015,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             int connectionsFailed,
             int resolvedInterElementDelta,
             String defaultResolutionReason,
-            List<MovedViewObjectDto> resizedAncestors, List<MovedViewObjectDto> resizedElements, List<StructuredWarningDto> cascadeWarnings) {
+            List<MovedViewObjectDto> resizedAncestors, List<MovedViewObjectDto> resizedElements, List<StructuredWarningDto> cascadeWarnings,
+            List<MovedViewObjectDto> movedFollowers) {
     }
 
     /**
@@ -7134,7 +7042,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     private ComputeAdjustViewSpacingResult computeAdjustViewSpacing(
             String sessionId, String viewId, IArchimateModel model,
             Integer interElementDelta, Integer paddingDelta,
-            Integer interGroupDelta, boolean recursive)
+            Integer interGroupDelta, boolean recursive, List<Command> standing, boolean fitToContents)
             throws MutationException {
 
         // 1. Validate view
@@ -7206,7 +7114,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     /*connectionsFailed=*/ 0,
                     resolvedInterElementDelta,
                     defaultResolutionReason,
-                    /*resizedAncestors=*/ List.of(), /*resizedElements=*/ List.of(), /*cascadeWarnings=*/ List.of());
+                    /*resizedAncestors=*/ List.of(), /*resizedElements=*/ List.of(), /*cascadeWarnings=*/ List.of(), /*movedFollowers=*/ List.of());
         }
 
         // 3c. Capture crossings before inflation
@@ -7217,60 +7125,75 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         //    The same-batch geometry is resolved ONCE here, above the passes that need it: every
         //    absolute rectangle this method writes — the per-group re-fit, its ancestor walk, the
         //    inter-group shift, and the step-9b overflow cascade — must measure against what the
-        //    batch has already queued rather than the pre-batch getBounds().
-        Map<String, int[]> sameBatchBounds = sameBatchBounds(sessionId);
+        //    batch has already queued rather than the pre-batch getBounds(). In a run of several steps,
+        //    what the earlier ones wrote over that comes first (the enlarged hub, above all).
+        Map<String, int[]> sameBatchBounds = AnchorResolver.underSteps(sameBatchBounds(sessionId), standing);
+        if (fitToContents) QueuedRectangles.fitToContents(sameBatchBounds); // a recommendation run, not adjust-view-spacing
         NonNotifyingCompoundCommand spacingCompound =
                 new NonNotifyingCompoundCommand("Adjust view spacing");
         int elementsRepositioned = 0; int groupsAdjusted = 0;
 
-        // 5. For each top-level group: detect arrangement, inflate spacing/padding
-        for (IDiagramModelObject group : topLevelGroups) {
-            int repositioned = inflateGroupSpacing(group, elementDelta, padDelta,
-                    recursive, spacingCompound, 0, sameBatchBounds);
-            if (repositioned > 0) {
-                elementsRepositioned += repositioned;
-                groupsAdjusted++;
-            }
-        }
-
-        // 6. Inter-group shifts
-        if (groupDelta != 0 && topLevelGroups.size() > 1) {
-            List<Command> pendingCommands = NestedLayoutOperations.commandsOf(spacingCompound);
-
-            // The shift is measured from where each group EFFECTIVELY is: a group an earlier
-            // operation of this batch moved must be shifted from its queued position, not from the
-            // pre-batch one it is about to leave. This arm is the one place a queued position is
-            // legitimately overridden — inter-group spacing exists to move groups — but it must
-            // still start the arithmetic from the truth.
-            List<int[]> groupPositions = new ArrayList<>();
+        if (OrderedBandSpacing.appliesTo(diagramModel, elementDelta, padDelta, groupDelta)) {
+            OrderedBandSpacing.Grown grown = OrderedBandSpacing.grow(topLevelGroups, elementDelta,
+                    padDelta, groupDelta, recursive, MAX_RECURSIVE_RESIZE_DEPTH, sameBatchBounds);
+            grown.commands().forEach(spacingCompound::add);
+            elementsRepositioned = grown.elementsMoved(); groupsAdjusted = grown.bandsChanged();
+        } else {
+            // 5. For each top-level group: detect arrangement, inflate spacing/padding
             for (IDiagramModelObject group : topLevelGroups) {
-                int[] eff = AnchorResolver.effectiveRect(group, sameBatchBounds);
-                int[] dims = AnchorResolver.effectiveDims(group,
-                        NestedLayoutOperations.findPendingDimensions(pendingCommands, group),
-                        sameBatchBounds);
-                groupPositions.add(new int[]{eff[0], eff[1], dims[0], dims[1]});
+                int repositioned = inflateGroupSpacing(group, elementDelta, padDelta,
+                        recursive, spacingCompound, 0, sameBatchBounds);
+                if (repositioned > 0) {
+                    elementsRepositioned += repositioned;
+                    groupsAdjusted++;
+                }
             }
 
-            List<int[]> shifted = GroupLayoutCalculator.computeInterGroupShifts(
-                    groupPositions, groupDelta);
+            // 6. Inter-group shifts
+            if (groupDelta != 0 && topLevelGroups.size() > 1) {
+                List<Command> pendingCommands = NestedLayoutOperations.commandsOf(spacingCompound);
 
-            for (int i = 0; i < topLevelGroups.size(); i++) {
-                IDiagramModelObject group = topLevelGroups.get(i);
-                int[] newPos = shifted.get(i);
-                int[] before = groupPositions.get(i);
-                if (newPos[0] != before[0] || newPos[1] != before[1]) {
-                    spacingCompound.add(new UpdateViewObjectCommand(group,
-                            newPos[0], newPos[1], before[2], before[3]));
+                // The shift is measured from where each group EFFECTIVELY is: a group an earlier
+                // operation of this batch moved must be shifted from its queued position, not from the
+                // pre-batch one it is about to leave. This arm is the one place a queued position is
+                // legitimately overridden — inter-group spacing exists to move groups — but it must
+                // still start the arithmetic from the truth.
+                List<int[]> groupPositions = new ArrayList<>();
+                for (IDiagramModelObject group : topLevelGroups) {
+                    int[] eff = AnchorResolver.effectiveRect(group, sameBatchBounds);
+                    int[] dims = AnchorResolver.effectiveDims(group,
+                            NestedLayoutOperations.findPendingDimensions(pendingCommands, group),
+                            sameBatchBounds);
+                    groupPositions.add(new int[]{eff[0], eff[1], dims[0], dims[1]});
+                }
+
+                List<int[]> shifted = GroupLayoutCalculator.computeInterGroupShifts(
+                        groupPositions, groupDelta);
+
+                for (int i = 0; i < topLevelGroups.size(); i++) {
+                    IDiagramModelObject group = topLevelGroups.get(i);
+                    int[] newPos = shifted.get(i);
+                    int[] before = groupPositions.get(i);
+                    if (newPos[0] != before[0] || newPos[1] != before[1]) {
+                        spacingCompound.add(new UpdateViewObjectCommand(group,
+                                newPos[0], newPos[1], before[2], before[3]));
+                    }
                 }
             }
         }
+
+        // 6b. What is anchored to an object moved above moves in the same step, so that the routing, the
+        //     fit of the groups and the rating below are of the view as this step leaves it.
+        QueuedAnchors queuedAnchors = mutationDispatcher.queuedAnchors(sessionId);
+        AnchoredFollowers followers = AnchoredFollowers.appendStep(spacingCompound, diagramModel,
+                AnchoredFollowers.NONE, sameBatchBounds, queuedAnchors);
 
         // 7. Dispatch spacing temporarily so routing sees updated positions
         //
         // SAFETY (root-cause fix for
         // disposition B INTERNAL_ERROR + partial-commit regression observed
         // 2026-05-15): the temp-dispatch + assess + undo cycle MUST be
-        // bracketed by try-finally so that ANY exception in steps 8 / 9 / 9b
+        // bracketed so that ANY exception in steps 8 / 9 / 9b
         // (e.g., routing pipeline NPE on post-hub-resize state, assessor
         // failure on degenerate geometry, overflow-detect failure) is
         // recovered by guaranteed undo at step 10. Without this guard, an
@@ -7287,6 +7210,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         int connectionsFailed = 0;
         AutoRoutePassResult routeResult = null;
         Map<String, Command> groupResizeCommands = new LinkedHashMap<>();
+        NonNotifyingCompoundCommand refits;
         try {
             // 8. Compute routing pass (builds compound without dispatching).
             // Deliberately KEEP: this tool adjusts spacing and must not change label visibility.
@@ -7310,10 +7234,25 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             collectAllViewObjectMap(diagramModel, allViewObjects);
             ParentFitCascade.fitAll(allViewObjects, null, DEFAULT_GROUP_PADDING,
                     virtualGroupBounds, groupResizeCommands, bulkPendingParents.get(), null);
-        } finally {
-            // 10. Undo temporary dispatches — guaranteed even on exception.
-            mutationDispatcher.undo(undoCount);
+            refits = followers.fitAndFollow(diagramModel, DEFAULT_GROUP_PADDING, virtualGroupBounds, groupResizeCommands,
+                    bulkPendingParents.get(), mutationDispatcher.queuedParents(sessionId), sameBatchBounds, queuedAnchors);
+            // A follower a refit moves is not where step 9 rated it, so the step is rated again with it moved.
+            if (!AnchoredFollowers.movedBy(refits, diagramModel).isEmpty()) {
+                mutationDispatcher.dispatchImmediate(refits);
+                undoCount++;
+                assessment = assessLayout(viewId);
+            }
+        } catch (RuntimeException | Error trialFailure) {
+            // 10. Undo temporary dispatches — guaranteed even on exception. A failing undo must not
+            // replace the failure that started it, so it rides along suppressed.
+            try {
+                mutationDispatcher.undo(undoCount);
+            } catch (RuntimeException | Error undoFailure) {
+                if (undoFailure != trialFailure) trialFailure.addSuppressed(undoFailure);
+            }
+            throw trialFailure;
         }
+        mutationDispatcher.undo(undoCount);
 
         // 11. Merge all commands into one compound for single undo
         NonNotifyingCompoundCommand mergedCompound =
@@ -7322,9 +7261,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         if (routeResult != null) {
             NestedLayoutOperations.appendAll(mergedCompound, routeResult.compound);
         }
-        for (Command cmd : groupResizeCommands.values()) {
-            mergedCompound.add(cmd);
-        }
+        NestedLayoutOperations.appendAll(mergedCompound, refits);
 
         // The merge order above is load-bearing: the cascade's commands go LAST, so where both
         // fields name one object they agree, and the ancestor walk's earlier command for a group
@@ -7344,7 +7281,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 resolvedInterElementDelta,
                 defaultResolutionReason,
                 AnchorResolver.projectMoves(groupResizeCommands, diagramModel),
-                AnchorResolver.projectResizedAcrossIterations(mergedCompound, sameBatchBounds, diagramModel), CascadeOverlapWarning.forCommand(diagramModel, mergedCompound, mutationDispatcher.armFor(sessionId)));
+                AnchorResolver.projectResizedAcrossIterations(mergedCompound, sameBatchBounds, diagramModel), CascadeOverlapWarning.forCommand(diagramModel, mergedCompound, mutationDispatcher.armFor(sessionId)),
+                AnchoredFollowers.movedBy(mergedCompound, diagramModel, sameBatchBounds, queuedAnchors));
     }
 
     // ---- Apply element spacing recommendations (RoutingPreconditions.InterElement) ----
@@ -7384,10 +7322,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * @param isComposerArm selects the composer's diagnostic wording, which names the arm and says
      *                      the ARM terminated; the standalone tools say the loop did
      * @param arm           the arm's name, as the loop reports it
+     * @param standing      the kept steps the view shows, oldest first: empty, or those of the arm before
+     *                      this one; each step of this run joins it while it is applied
      */
     private SpacingControlLoop.Callbacks spacingLoopCallbacks(
             String sessionId, String viewId, IArchimateModel model,
-            boolean isElementArm, boolean isComposerArm, String arm) {
+            boolean isElementArm, boolean isComposerArm, String arm, List<Command> standing) {
         final GefSpacingMutationCommand[] lastBuilt =
                 new GefSpacingMutationCommand[1];
         return new SpacingControlLoop.Callbacks() {
@@ -7402,7 +7342,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                                     /*paddingDelta=*/ null,
                                     /*interGroupDelta=*/
                                     isElementArm ? null : proposedDeltaPx,
-                                    /*recursive=*/ true);
+                                    /*recursive=*/ true, standing, /*fitToContents=*/ true);
                     if (helper.mergedCompound() == null) {
                         // No-op delta (ladder reached zero-headroom).
                         lastBuilt[0] = null;
@@ -7410,7 +7350,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     }
                     LayoutMetrics post = LayoutQualityScalar.toLayoutMetrics(helper.assessment());
                     lastBuilt[0] = new GefSpacingMutationCommand(
-                            helper.mergedCompound(), post);
+                            loopCommand(helper.mergedCompound()), post, standing);
                     return lastBuilt[0];
                 } catch (MutationException e) {
                     throw new RuntimeException(isComposerArm
@@ -7446,9 +7386,71 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             @Override
             public SpacingMutationCommand buildHubResizeCommand() {
                 // one-shot escalate hub-resize (Scoped Option B).
-                return buildDensityHubResizeCommand(viewId, model);
+                return buildDensityHubResizeCommand(viewId, model, standing);
             }
         };
+    }
+
+    /** Archi's own relationship rule. A test without an OSGi platform, where Archi cannot load it, overrides this. */
+    boolean validRelationship(EClass source, EClass target, EClass type) {
+        return ArchimateModelUtils.isValidRelationship(source, target, type);
+    }
+
+    /** What the loop executes for one step. A test without Archi's editor overrides it to drop the notifications. */
+    Command loopCommand(Command merged) {
+        return merged;
+    }
+
+    /** Runs one spacing-loop step on the UI thread. A test with no display, which runs on one thread, overrides it. */
+    void onUiThread(Runnable step) {
+        SwtUiThreadDispatcher.runOnUiThread(step);
+    }
+
+    /**
+     * What became of the moves a spacing run kept.
+     *
+     * @param batchSeq the queue position when they were queued
+     * @param after    the view assessed with them applied; when they were queued, as it stands
+     * @param proposed whether they were only measured, and wait for approval
+     */
+    private record SpacingLanding(NonNotifyingCompoundCommand kept, Integer batchSeq, AssessLayoutResultDto after,
+            boolean proposed) {
+        static final SpacingLanding NOTHING_KEPT = new SpacingLanding(null, null, null, false);
+
+        List<StructuredWarningDto> warnings(String tool, AssessLayoutResultDto before) {
+            return proposed ? SpacingQualityDisclosure.warningsForProposal(tool, before, after)
+                    : SpacingQualityDisclosure.warningsForDispatch(tool, batchSeq, before, after);
+        }
+    }
+
+    /** Applies or queues the moves a spacing run kept as one entry; under approval it only measures them. */
+    private SpacingLanding landSpacing(String sessionId, String viewId, NonNotifyingCompoundCommand kept) {
+        if (mutationDispatcher.isApprovalRequired(sessionId)) {
+            return new SpacingLanding(kept, null, SpacingTrial.measure(List.of(loopCommand(kept)), this::onUiThread,
+                    () -> assessLayout(viewId)), true);
+        }
+        Integer batchSeq = dispatchOrQueue(sessionId, kept, kept.getLabel());
+        if (batchSeq == null) {
+            bumpVersion();
+        }
+        return new SpacingLanding(kept, batchSeq, assessLayout(viewId), false);
+    }
+
+    /**
+     * Stores the card for a measured spacing run. The trial is undone by now, so the staleness capture
+     * records the view the human sees.
+     *
+     * @param reread the approve reply, read from the model once the moves have run
+     * @param deltas alternating name and value of the space added
+     */
+    private <T> MutationResult<T> proposeSpacing(String sessionId, String tool, String viewId, SpacingLanding landing,
+            T dto, AssessLayoutResultDto before, Supplier<T> reread, Object... deltas) {
+        EffectiveReadback.Rereader rereader = reread::get;
+        ProposalContext ctx = storeAsProposal(sessionId, tool,
+                () -> new PreparedMutation<>(landing.kept(), dto, viewId, rereader),
+                compoundTargetIds(landing.kept(), viewId), dto, landing.kept().getLabel(), null,
+                SpacingTrial.card(tool, before, landing.after(), deltas), SpacingTrial.VALIDATION_SUMMARY);
+        return new MutationResult<>(dto, null, ctx);
     }
 
     @Override
@@ -7481,7 +7483,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 CallerText.logged(viewId), dryRun, targetSpacingOverride, budget);
         IArchimateModel model = mutationDispatcher.admit(sessionId, "apply-element-spacing-recommendations", requireAndCaptureModel());
 
-        try {
+        try (QueuedRectanglesOnView queued = new QueuedRectanglesOnView(this::onUiThread)) {
             // 1-5. Entry-guard prelude — IDENTICAL to the prior single-shot
             //      path. The decision record continues to serve as the
             //      entry guard for the loop (per Task 0 SIBLING-REPLACE
@@ -7493,6 +7495,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
 
             AssessLayoutResultDto before = assessLayout(viewId);
+            // Steps, spacing and density are read as the batch will leave the view; the reply's before stays as stored.
+            queued.show(diagramModel, () -> sameBatchBounds(sessionId));
+            AssessLayoutResultDto start = queued.assessed(before, () -> assessLayout(viewId));
             int connectionCount = before.connectionCount();
 
             List<IDiagramModelObject> topLevelGroups =
@@ -7557,7 +7562,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // guarded form: bare input returned untouched when the reroute
             // pass materially degraded it.
             RouteNormalizedBaseline rnb =
-                    routeNormalizedBaseline(viewId, model, before);
+                    routeNormalizedBaseline(viewId, model, start);
             if (rnb.degraded()) {
                 ApplyElementSpacingRecommendationsResultDto dto =
                         new ApplyElementSpacingRecommendationsResultDto(
@@ -7584,8 +7589,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // The loop's DECISION surface is untouched. Element-arm site of
             // the ONE arm-agnostic precheck (group + composer siblings).
             SpacingPreconditionInfeasibilityCertificate.Decision precert =
-                    evaluateSpacingPrecondition(
-                            model, viewId, initialMetrics);
+                    evaluateSpacingPrecondition(model, viewId, rnb, List.of());
             if (precert.shortCircuit()) {
                 ApplyElementSpacingRecommendationsResultDto dto =
                         new ApplyElementSpacingRecommendationsResultDto(
@@ -7607,12 +7611,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     initialSpacingPx, targetSpacing, budget,
                     /*perIterationStepCapPx=*/ Integer.MAX_VALUE,
                     initialMetrics, "element",
-                    /*hubExtent=*/ captureHubExtent(viewId),
+                    /*hubExtent=*/ captureHubExtent(viewId, model, List.of()),
                     precert.viewpointType());
 
             SpacingControlLoop.Callbacks callbacks = spacingLoopCallbacks(
                     sessionId, viewId, model, /*isElementArm=*/ true,
-                    /*isComposerArm=*/ false, /*arm=*/ "element");
+                    /*isComposerArm=*/ false, /*arm=*/ "element", new ArrayList<>());
 
             SpacingControlLoop.Result loopResult =
                     SpacingControlLoop.iterate(request, callbacks);
@@ -7627,7 +7631,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     .map(SpacingIterationStep::deltaApplied)
                     .toList();
 
-            Integer batchSeq = null;
+            SpacingLanding landing = SpacingLanding.NOTHING_KEPT;
             AssessLayoutResultDto after = before;
             AdjustViewSpacingResultDto adjustResult = null;
             int finalElementDelta = 0;
@@ -7647,17 +7651,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 List<MovedViewObjectDto> resized =
                         AnchorResolver.projectResizedAcrossIterations(outerCompound,
                                 sameBatchBounds(sessionId), diagramModel);
-                batchSeq = dispatchOrQueue(sessionId, outerCompound,
-                        outerCompound.getLabel());
-                if (batchSeq == null) {
-                    bumpVersion();
-                }
-                after = assessLayout(viewId);
+                List<MovedViewObjectDto> followers = AnchoredFollowers.movedBy(outerCompound, diagramModel,
+                        sameBatchBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId));
+                queued.close();
+                landing = landSpacing(sessionId, viewId, outerCompound);
+                after = landing.after();
                 finalElementDelta = loopResult.finalSpacingPx()
                         - initialSpacingPx;
                 adjustResult = synthesizeAdjustResultForControlLoop(
                         viewId, finalElementDelta, before, after,
-                        appliedDeltas.size(), resized);
+                        appliedDeltas.size(), resized, followers);
             }
 
             ApplyElementSpacingRecommendationsResultDto dto =
@@ -7672,9 +7675,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             appliedDeltas.size(),
                             appliedDeltas,
                             loopResult.densityDiagnosis(),
-                            SpacingQualityDisclosure.warningsForDispatch(
-                                    SpacingQualityDisclosure.ELEMENT_TOOL, batchSeq, before, after));
-            return new MutationResult<>(dto.withSkippedContainers(skipped), batchSeq);
+                            landing.warnings(SpacingQualityDisclosure.ELEMENT_TOOL, before)).withSkippedContainers(skipped);
+            if (landing.proposed()) {
+                return proposeSpacing(sessionId, SpacingQualityDisclosure.ELEMENT_TOOL, viewId, landing, dto, before,
+                        () -> {
+                            AssessLayoutResultDto now = assessLayout(viewId);
+                            return dto.asRead(now, SpacingTrial.asHeld(model, dto.adjustResult().resizedElements()), SpacingTrial.asHeld(model, dto.adjustResult().movedObjects()),
+                                    SpacingQualityDisclosure.warningsFor(SpacingQualityDisclosure.ELEMENT_TOOL, before, now));
+                        }, "interElementDelta", dto.interElementDelta(), "stepsKept", dto.iterationCount());
+            }
+            return new MutationResult<>(dto, landing.batchSeq());
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -7714,11 +7724,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * @param resizedElements every object the dispatched compound lands at a different size,
      *                        already projected from that compound rather than accumulated from the
      *                        iterations that proposed it
+     * @param movedFollowers  every object that moved with one it is anchored to, from the same compound
      */
     private AdjustViewSpacingResultDto synthesizeAdjustResultForControlLoop(
             String viewId, int finalDelta,
             AssessLayoutResultDto before, AssessLayoutResultDto after,
-            int iterationCount, List<MovedViewObjectDto> resizedElements) {
+            int iterationCount, List<MovedViewObjectDto> resizedElements, List<MovedViewObjectDto> movedFollowers) {
         return new AdjustViewSpacingResultDto(
                 viewId,
                 /*groupsAdjusted=*/ 0,
@@ -7736,7 +7747,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 /*resolvedInterElementDelta=*/ finalDelta,
                 /*defaultResolutionReason=*/ "control_loop_synthesized_after_"
                         + iterationCount + "_iterations",
-                /*resizedAncestors=*/ List.of(), resizedElements);
+                /*resizedAncestors=*/ List.of(), resizedElements, /*structuredWarnings=*/ List.of(), movedFollowers);
     }
 
     // ---- Apply group spacing recommendations (RoutingPreconditions.InterGroup) ----
@@ -7772,7 +7783,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 CallerText.logged(viewId), dryRun, targetSpacingOverride, budget);
         IArchimateModel model = mutationDispatcher.admit(sessionId, "apply-group-spacing-recommendations", requireAndCaptureModel());
 
-        try {
+        try (QueuedRectanglesOnView queued = new QueuedRectanglesOnView(this::onUiThread)) {
             // 1-5. Entry-guard prelude — IDENTICAL to the prior single-shot
             //      path. Sibling-symmetric with applyElementSpacingRecommendations.
             EObject viewObj = ArchimateModelUtils.getObjectByID(model, viewId);
@@ -7782,6 +7793,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
 
             AssessLayoutResultDto before = assessLayout(viewId);
+            // Steps, spacing and density are read as the batch will leave the view; the reply's before stays as stored.
+            queued.show(diagramModel, () -> sameBatchBounds(sessionId));
+            AssessLayoutResultDto start = queued.assessed(before, () -> assessLayout(viewId));
             int connectionCount = before.connectionCount();
 
             // Gates and counters alike read the OUTERMOST containers, so the count of
@@ -7851,7 +7865,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // Route-normalized baseline, sibling-symmetric with the
             // element-spacing closure.
             RouteNormalizedBaseline rnb =
-                    routeNormalizedBaseline(viewId, model, before);
+                    routeNormalizedBaseline(viewId, model, start);
             if (rnb.degraded()) {
                 ApplyGroupSpacingRecommendationsResultDto dto =
                         new ApplyGroupSpacingRecommendationsResultDto(
@@ -7875,8 +7889,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // siblings). Sibling-symmetric with rnb.degraded() above; the
             // loop's DECISION surface untouched; dissolved by soundness.
             SpacingPreconditionInfeasibilityCertificate.Decision precert =
-                    evaluateSpacingPrecondition(
-                            model, viewId, initialMetrics);
+                    evaluateSpacingPrecondition(model, viewId, rnb, List.of());
             if (precert.shortCircuit()) {
                 ApplyGroupSpacingRecommendationsResultDto dto =
                         new ApplyGroupSpacingRecommendationsResultDto(
@@ -7899,12 +7912,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     initialSpacingPx, targetSpacing, budget,
                     /*perIterationStepCapPx=*/ Integer.MAX_VALUE,
                     initialMetrics, "group",
-                    /*hubExtent=*/ captureHubExtent(viewId),
+                    /*hubExtent=*/ captureHubExtent(viewId, model, List.of()),
                     precert.viewpointType());
 
             SpacingControlLoop.Callbacks callbacks = spacingLoopCallbacks(
                     sessionId, viewId, model, /*isElementArm=*/ false,
-                    /*isComposerArm=*/ false, /*arm=*/ "group");
+                    /*isComposerArm=*/ false, /*arm=*/ "group", new ArrayList<>());
 
             SpacingControlLoop.Result loopResult =
                     SpacingControlLoop.iterate(request, callbacks);
@@ -7915,7 +7928,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     .map(SpacingIterationStep::deltaApplied)
                     .toList();
 
-            Integer batchSeq = null;
+            SpacingLanding landing = SpacingLanding.NOTHING_KEPT;
             AssessLayoutResultDto after = before;
             AdjustViewSpacingResultDto adjustResult = null;
             int finalGroupDelta = 0;
@@ -7935,17 +7948,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 List<MovedViewObjectDto> resized =
                         AnchorResolver.projectResizedAcrossIterations(outerCompound,
                                 sameBatchBounds(sessionId), diagramModel);
-                batchSeq = dispatchOrQueue(sessionId, outerCompound,
-                        outerCompound.getLabel());
-                if (batchSeq == null) {
-                    bumpVersion();
-                }
-                after = assessLayout(viewId);
+                List<MovedViewObjectDto> followers = AnchoredFollowers.movedBy(outerCompound, diagramModel,
+                        sameBatchBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId));
+                queued.close();
+                landing = landSpacing(sessionId, viewId, outerCompound);
+                after = landing.after();
                 finalGroupDelta = loopResult.finalSpacingPx()
                         - initialSpacingPx;
                 adjustResult = synthesizeAdjustResultForControlLoop(
                         viewId, finalGroupDelta, before, after,
-                        appliedDeltas.size(), resized);
+                        appliedDeltas.size(), resized, followers);
             }
 
             ApplyGroupSpacingRecommendationsResultDto dto =
@@ -7961,9 +7973,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             appliedDeltas.size(),
                             appliedDeltas,
                             loopResult.densityDiagnosis(),
-                            SpacingQualityDisclosure.warningsForDispatch(
-                                    SpacingQualityDisclosure.GROUP_TOOL, batchSeq, before, after));
-            return new MutationResult<>(dto.withSkippedContainers(skipped), batchSeq);
+                            landing.warnings(SpacingQualityDisclosure.GROUP_TOOL, before)).withSkippedContainers(skipped);
+            if (landing.proposed()) {
+                return proposeSpacing(sessionId, SpacingQualityDisclosure.GROUP_TOOL, viewId, landing, dto, before,
+                        () -> {
+                            AssessLayoutResultDto now = assessLayout(viewId);
+                            return dto.asRead(now, SpacingTrial.asHeld(model, dto.adjustResult().resizedElements()), SpacingTrial.asHeld(model, dto.adjustResult().movedObjects()),
+                                    SpacingQualityDisclosure.warningsFor(SpacingQualityDisclosure.GROUP_TOOL, before, now));
+                        }, "interGroupDelta", dto.interGroupDelta(), "stepsKept", dto.iterationCount());
+            }
+            return new MutationResult<>(dto, landing.batchSeq());
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -8035,7 +8054,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 groupTargetSpacingOverride, budget, elementBudget, groupBudget);
         IArchimateModel model = mutationDispatcher.admit(sessionId, "apply-spacing-recommendations", requireAndCaptureModel());
 
-        try {
+        try (QueuedRectanglesOnView queued = new QueuedRectanglesOnView(this::onUiThread)) {
             // 1-5. Entry-guard prelude — IDENTICAL to the prior single-shot
             //      composer path.
             EObject viewObj = ArchimateModelUtils.getObjectByID(model, viewId);
@@ -8045,6 +8064,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
 
             AssessLayoutResultDto before = assessLayout(viewId);
+            // Steps, spacing and density are read as the batch will leave the view; the reply's before stays as stored.
+            queued.show(diagramModel, () -> sameBatchBounds(sessionId));
+            AssessLayoutResultDto start = queued.assessed(before, () -> assessLayout(viewId));
             int connectionCount = before.connectionCount();
 
             // Both arms gate on the OUTERMOST containers, for the same reason the group-spacing
@@ -8106,8 +8128,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // 6. Short-circuit / dryRun branches. Composer-level
             //    short-circuit surfaces per-arm null fields (both arms idle).
             if (!decision.shouldCallAdjustViewSpacing()) {
-                String terminationReason = SpacingEntryGuardTermination.mapEntryGuardToTerminationReason(
-                        dryRun, decision.noChangeReason());
+                String[] armReasons = SpacingEntryGuardTermination.perArmReasons(dryRun, decision);
                 ApplySpacingRecommendationsResultDto dto =
                         new ApplySpacingRecommendationsResultDto(
                                 viewId, resolvedScope, dryRun,
@@ -8127,10 +8148,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                                 groupTargetSpacingOverride,
                                 before,
                                 /*after=*/ null, /*adjustResult=*/ null,
-                                /*elementTerminationReason=*/ terminationReason,
+                                /*elementTerminationReason=*/ armReasons[0],
                                 /*elementIterationCount=*/ 0,
                                 /*elementAppliedDeltas=*/ List.of(),
-                                /*groupTerminationReason=*/ terminationReason,
+                                /*groupTerminationReason=*/ armReasons[1],
                                 /*groupIterationCount=*/ 0,
                                 /*groupAppliedDeltas=*/ List.of());
                 return new MutationResult<>(dto.withSkippedContainers(skipped), null);
@@ -8154,9 +8175,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         elementScan.minSpacing() + decision.interElementDelta(),
                         elementBudget,
                         ApplySpacingDecision.ELEMENT_KNEE_LIMIT_PX,
-                        before,
+                        start,
                         /*arm=*/ "composer.element",
-                        /*isElementArm=*/ true);
+                        /*isElementArm=*/ true, List.of());
             }
 
             // Group arm — fires only when delta > 0; observes the state AFTER
@@ -8176,7 +8197,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 // marshalling did not cover). An extension, not a
                 // re-architecture.
                 ComposerSpeculativeReplay.replayForward(
-                        elementArm.acceptedCommands);
+                        elementArm.acceptedCommands, this::onUiThread);
                 AssessLayoutResultDto groupArmInitial = assessLayout(viewId);
                 try {
                     groupArm = runComposerArm(
@@ -8187,7 +8208,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             ApplySpacingDecision.GROUP_KNEE_LIMIT_PX,
                             groupArmInitial,
                             /*arm=*/ "composer.group",
-                            /*isElementArm=*/ false);
+                            /*isElementArm=*/ false, elementArm.acceptedCommands);
                 } finally {
                     // Reset the model: undo the element arm's commands in
                     // reverse so the composer can dispatch a single combined
@@ -8197,7 +8218,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     // NonNotifyingCompoundCommand.undo() → firePropertyChange
                     // → TreeModelView NPE exposure).
                     ComposerSpeculativeReplay.undoReverse(
-                            elementArm.acceptedCommands);
+                            elementArm.acceptedCommands, this::onUiThread);
                 }
             }
 
@@ -8207,7 +8228,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             int totalAcceptedCount = elementArm.acceptedCommands.size()
                     + groupArm.acceptedCommands.size();
 
-            Integer batchSeq = null;
+            SpacingLanding landing = SpacingLanding.NOTHING_KEPT;
             AssessLayoutResultDto after = before;
             AdjustViewSpacingResultDto adjustResult = null;
             int finalElementDelta = 0;
@@ -8229,12 +8250,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 List<MovedViewObjectDto> resized =
                         AnchorResolver.projectResizedAcrossIterations(outerCompound,
                                 sameBatchBounds(sessionId), diagramModel);
-                batchSeq = dispatchOrQueue(sessionId, outerCompound,
-                        outerCompound.getLabel());
-                if (batchSeq == null) {
-                    bumpVersion();
-                }
-                after = assessLayout(viewId);
+                List<MovedViewObjectDto> followers = AnchoredFollowers.movedBy(outerCompound, diagramModel,
+                        sameBatchBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId));
+                queued.close();
+                landing = landSpacing(sessionId, viewId, outerCompound);
+                after = landing.after();
                 finalElementDelta = elementArm.finalSpacingPx
                         - elementScan.minSpacing();
                 finalGroupDelta = groupArm.finalSpacingPx
@@ -8244,7 +8264,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 adjustResult = synthesizeAdjustResultForControlLoop(
                         viewId, finalElementDelta + finalGroupDelta,
                         before, after,
-                        elementDeltas.size() + groupDeltas.size(), resized);
+                        elementDeltas.size() + groupDeltas.size(), resized, followers);
             }
 
             ApplySpacingRecommendationsResultDto dto =
@@ -8274,10 +8294,17 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             groupDeltas,
                             elementArm.densityDiagnosis,
                             groupArm.densityDiagnosis,
-                            SpacingQualityDisclosure.warningsForDispatch(
-                                    SpacingQualityDisclosure.COMPOSED_TOOL,
-                                    batchSeq, before, after));
-            return new MutationResult<>(dto.withSkippedContainers(skipped), batchSeq);
+                            landing.warnings(SpacingQualityDisclosure.COMPOSED_TOOL, before)).withSkippedContainers(skipped);
+            if (landing.proposed()) {
+                return proposeSpacing(sessionId, SpacingQualityDisclosure.COMPOSED_TOOL, viewId, landing, dto, before,
+                        () -> {
+                            AssessLayoutResultDto now = assessLayout(viewId);
+                            return dto.asRead(now, SpacingTrial.asHeld(model, dto.adjustResult().resizedElements()), SpacingTrial.asHeld(model, dto.adjustResult().movedObjects()),
+                                    SpacingQualityDisclosure.warningsFor(SpacingQualityDisclosure.COMPOSED_TOOL, before, now));
+                        }, "interElementDelta", dto.interElementDelta(), "interGroupDelta", dto.interGroupDelta(),
+                        "stepsKept", elementDeltas.size() + groupDeltas.size());
+            }
+            return new MutationResult<>(dto, landing.batchSeq());
 
         } catch (IllegalArgumentException e) {
             throw new ModelAccessException(
@@ -8403,7 +8430,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             int initialSpacingPx, int targetSpacingPx,
             int iterationBudget, int perIterationStepCapPx,
             AssessLayoutResultDto initialAssessment,
-            String arm, boolean isElementArm) {
+            String arm, boolean isElementArm, List<Command> standing) {
 
         // Route-normalize this arm's baseline so it shares the per-step
         // routing basis, exactly as the two standalone entry points do
@@ -8425,7 +8452,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // NO degraded layout). Sibling-symmetric with rnb.degraded() above;
         // the loop's DECISION surface untouched; dissolved by soundness.
         SpacingPreconditionInfeasibilityCertificate.Decision precert =
-                evaluateSpacingPrecondition(model, viewId, rnb.metrics());
+                evaluateSpacingPrecondition(model, viewId, rnb, standing);
         if (precert.shortCircuit()) {
             return ComposerArmResult.preconditionInfeasible(
                     precert.terminationReason(), precert.reflowOffer());
@@ -8435,12 +8462,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 initialSpacingPx, targetSpacingPx, iterationBudget,
                 perIterationStepCapPx,
                 rnb.metrics(), arm,
-                /*hubExtent=*/ captureHubExtent(viewId),
+                /*hubExtent=*/ captureHubExtent(viewId, model, standing),
                 precert.viewpointType());
 
         SpacingControlLoop.Callbacks callbacks = spacingLoopCallbacks(
                 sessionId, viewId, model, isElementArm,
-                /*isComposerArm=*/ true, arm);
+                /*isComposerArm=*/ true, arm, new ArrayList<>(standing));
 
         SpacingControlLoop.Result result =
                 SpacingControlLoop.iterate(request, callbacks);
@@ -8784,6 +8811,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             int maxDepthReached = 0;
 
             Map<String, int[]> pendingBounds = sameBatchBounds(sessionId);
+            // A container that is re-sized holds what is anchored to its children as well.
+            QueuedAnchors queuedAnchors = mutationDispatcher.queuedAnchors(sessionId);
+            AnchoredFollowers.Room followerRoom = new AnchoredFollowers.Room(pendingBounds, queuedAnchors);
             if (recursiveChildren) {
                 // Recursive DESCENDANT layout: arrange the whole nesting hierarchy
                 // bottom-up (innermost containers arranged and sized first, then each
@@ -8794,7 +8824,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                                 container, containerObject, normalizedArrangement,
                                 resolvedSpacing, resolvedPadding,
                                 elementWidth, elementHeight, effectiveAutoWidth,
-                                columns, autoResize, pendingBounds);
+                                columns, autoResize, pendingBounds, mutationDispatcher.stagedViewOfCall(),
+                                followerRoom);
                 commands.addAll(r.commands());
                 elementsRepositioned = r.elementsRepositioned();
                 nestedContainersArranged = r.nestedContainersArranged();
@@ -8841,6 +8872,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     GroupLayoutCalculator.GridLayoutResult gridResult = computeGridLayout(children, startX, startY,
                             resolvedSpacing, resolvedPadding, groupWidth,
                             elementWidth, elementHeight, effectiveAutoWidth, columns, pendingBounds);
+                    if (columns == null && autoResize) {
+                        gridResult = followerRoom.standing(container, containerObject, children, resolvedPadding,
+                                gridResult, count -> computeGridLayout(children, startX, startY, resolvedSpacing,
+                                        resolvedPadding, groupWidth, elementWidth, elementHeight,
+                                        effectiveAutoWidth, count, pendingBounds));
+                    }
                     positions = gridResult.positions();
                     columnsUsed = gridResult.columnsUsed();
                     break;
@@ -8860,7 +8897,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 //     container the model is about to stop having.
                 int[] currentRect = AnchorResolver.effectiveRect(containerObject, pendingBounds);
                 int[] requiredDims = computeAutoResizeDimensions(
-                        positions, resolvedPadding, GROUP_LABEL_HEIGHT);
+                        autoResize ? followerRoom.around(container, children, positions) : positions,
+                        resolvedPadding, GROUP_LABEL_HEIGHT);
                 if (autoResize) {
                     int[] rect = AnchorResolver.refitRect(containerObject, requiredDims, pendingBounds);
                     newGroupWidth = rect[2];
@@ -8881,7 +8919,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // of them stopped it, and only the code beside the walk can name where the walk ended.
             NestedLayoutOperations.AncestorPropagation upward =
                     NestedLayoutOperations.propagateToAncestors(containerObject, recursive,
-                            autoResize, commands, resolvedPadding, ancestorResizes, pendingBounds);
+                            autoResize, commands, resolvedPadding, ancestorResizes, pendingBounds, followerRoom);
             int ancestorsResized = upward.ancestorsResized();
 
             // 11. Build compound command
@@ -8897,6 +8935,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             NonNotifyingCompoundCommand compound =
                     new NonNotifyingCompoundCommand(label);
             commands.forEach(compound::add);
+            List<MovedViewObjectDto> followers = AnchoredFollowers.carry(compound, layoutView, pendingBounds, queuedAnchors);
 
             boolean groupResized = NestedLayoutOperations.grewContainer(
                     containerObject, autoResize, newGroupWidth, newGroupHeight);
@@ -8907,7 +8946,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     nestedContainersArranged, maxDepthReached,
                     AnchorResolver.projectMoves(ancestorResizes, layoutView),
                     AnchorResolver.projectMoves(nestedFits, layoutView), upward.reason(),
-                    AnchorResolver.projectMoves(resizedLeaves, layoutView), CascadeOverlapWarning.forCommand(layoutView, compound, mutationDispatcher.armFor(sessionId)));
+                    AnchorResolver.projectMoves(resizedLeaves, layoutView), CascadeOverlapWarning.alongside(
+                            CascadeOverlapWarning.forCommand(layoutView, compound, mutationDispatcher.armFor(sessionId)),
+                            followerWarnings(layoutView, compound, sessionId)), followers);
 
             // 12. Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -8948,6 +8989,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     + (groupViewObjectId != null ? CallerText.quoted(groupViewObjectId) : "'<null>'"),
                     e, ErrorCode.INTERNAL_ERROR);
         }
+    }
+
+    /** Where {@code layout} leaves the anchored objects it carries along, when that is a bad place. */
+    private List<StructuredWarningDto> followerWarnings(IArchimateDiagramModel view,
+            NonNotifyingCompoundCommand layout, String sessionId) {
+        return FollowerPlacementWarnings.of(view, layout, mutationDispatcher.armFor(sessionId), mutationDispatcher,
+                sessionId);
     }
 
     // ---- layout-flat-view ----
@@ -9172,12 +9220,15 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             NonNotifyingCompoundCommand compound =
                     new NonNotifyingCompoundCommand(label);
             commands.forEach(compound::add);
+            AnchoredFollowers.carry(compound, diagramModel, pendingBounds, mutationDispatcher.queuedAnchors(sessionId));
 
             LayoutFlatViewResultDto dto = new LayoutFlatViewResultDto(
                     viewId, normalizedArrangement, topLevelElements.size(),
                     childrenRepositioned,
                     normalizedSort, normalizedCategory, categories, columnsUsed,
-                    AnchorResolver.projectMoves(resizedElements, diagramModel));
+                    AnchorResolver.projectMoves(resizedElements, diagramModel),
+                    AnchorResolver.projectMoves(AnchorResolver.lastPlacements(compound), diagramModel),
+                    followerWarnings(diagramModel, compound, sessionId));
 
             // 10. Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -9711,6 +9762,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             List<CrossingMinimizer.GroupInfo> groupInfos = new ArrayList<>();
             // Map groupId → relative child positions [x, y, w, h] for arrangement detection
             Map<String, List<int[]>> groupChildPositions = new LinkedHashMap<>();
+            // Read once for the whole pass: its commands are dispatched only after it ends, so the queue
+            // cannot change underneath it. The order, the arrangement and the rectangles all start here.
+            Map<String, int[]> pendingBounds = QueuedRectangles.fitToContents(sameBatchBounds(sessionId));
 
             for (IDiagramModelObject group : topLevelGroups) {
                 String groupId = group.getId();
@@ -9719,6 +9773,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 List<String> elementIds = new ArrayList<>();
                 List<int[]> centers = new ArrayList<>();
                 List<int[]> childPositions = new ArrayList<>();
+                int[] groupRect = AnchorResolver.effectiveRect(group, pendingBounds);
 
                 for (IDiagramModelObject child : TopLevelGroupTargets.childrenOf(group)) {
                     if (child instanceof IDiagramModelNote) {
@@ -9728,17 +9783,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     elementIds.add(childId);
                     elementToGroupId.put(childId, groupId);
 
-                    IBounds bounds = child.getBounds();
-                    // Store relative positions for arrangement detection
-                    childPositions.add(new int[]{
-                            bounds.getX(), bounds.getY(),
-                            bounds.getWidth(), bounds.getHeight()});
-
-                    // Compute center in absolute coordinates for crossing calculation
-                    IBounds groupBounds = group.getBounds();
-                    int absCenterX = groupBounds.getX() + bounds.getX() + bounds.getWidth() / 2;
-                    int absCenterY = groupBounds.getY() + bounds.getY() + bounds.getHeight() / 2;
-                    centers.add(new int[]{absCenterX, absCenterY});
+                    int[] rect = AnchorResolver.effectiveRect(child, pendingBounds);
+                    // Relative positions for arrangement detection
+                    childPositions.add(rect);
+                    // Center in absolute coordinates for crossing calculation
+                    centers.add(new int[]{groupRect[0] + rect[0] + rect[2] / 2, groupRect[1] + rect[1] + rect[3] / 2});
                 }
 
                 if (!elementIds.isEmpty()) {
@@ -9785,13 +9834,10 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             List<Command> commands = new ArrayList<>(); Map<String, Command> resizedElements = new LinkedHashMap<>();
             boolean effectiveAutoWidth = autoWidth && (elementWidth == null);
             int startX = resolvedPadding;
-            // Read once for the whole pass rather than per group: every command this loop builds is
-            // accumulated locally and dispatched only after it ends, so the queue cannot change
-            // underneath it and a per-group re-read would return the same snapshot each time.
-            Map<String, int[]> pendingBounds = sameBatchBounds(sessionId);
 
             List<OptimizeGroupOrderResultDto.GroupDetail> groupDetails = new ArrayList<>();
 
+            StagedViewState names = mutationDispatcher.stagedViewOfCall();
             for (CrossingMinimizer.GroupInfo groupInfo : groupInfos) {
                 String groupId = groupInfo.groupId();
                 IDiagramModelObject group = groupMap.get(groupId);
@@ -9849,7 +9895,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 int groupWidth = AnchorResolver.effectiveRect(group, pendingBounds)[2];
                 NestedLayoutOperations.LoopRoom room = NestedLayoutOperations.arrangeAroundLoops(orderedChildren,
                         resolveElementSizes(orderedChildren, elementWidth, elementHeight, effectiveAutoWidth,
-                                pendingBounds), sizes -> switch (groupArrangement) {
+                                pendingBounds, names), sizes -> switch (groupArrangement) {
                         case "row" -> GroupLayoutCalculator.computeRowLayout(sizes, startX, startY, resolvedSpacing);
                         case "grid" -> GroupLayoutCalculator.computeGridLayout(sizes, startX, startY, resolvedSpacing,
                                 resolvedPadding, groupWidth, gridColumns).positions();
@@ -9863,11 +9909,15 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 commands.addAll(NestedLayoutOperations.placeChildren(
                         orderedChildren, room.boxes(), resizedElements, pendingBounds));
 
-                // Auto-resize group to fit, never below what the batch already queued for it
+                // Auto-resize group to fit, never below a size the caller gave it in the batch
+                int[] was = AnchorResolver.effectiveRect(group, pendingBounds); // the size the batch leaves it at
                 int[] rect = AnchorResolver.refitRect(group,
                         computeAutoResizeDimensions(positions, resolvedPadding, GROUP_LABEL_HEIGHT),
                         pendingBounds);
-                commands.add(new UpdateViewObjectCommand(group, rect[0], rect[1], rect[2], rect[3]));
+                UpdateViewObjectCommand refit = new UpdateViewObjectCommand(group, rect[0], rect[1], rect[2], rect[3]);
+                commands.add(refit);
+                // a group re-fitted to a new size is re-sized as surely as a child
+                if (was[2] != rect[2] || was[3] != rect[3]) resizedElements.put(group.getId(), refit);
             }
 
             // 8. Build compound command
@@ -9881,21 +9931,25 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     + optResult.crossingsBefore() + " → "
                     + optResult.crossingsAfter() + " crossings)";
 
+            // Closed with the moves of what is anchored to anything it places, before the reply names them.
+            NonNotifyingCompoundCommand compound = new NonNotifyingCompoundCommand(label);
+            commands.forEach(compound::add);
+            AnchoredFollowers followers = AnchoredFollowers.append(compound, diagramModel, null,
+                    AnchoredFollowers.NONE, pendingBounds, mutationDispatcher.queuedAnchors(sessionId));
+
             OptimizeGroupOrderResultDto dto = new OptimizeGroupOrderResultDto(
                     viewId, optResult.crossingsBefore(), optResult.crossingsAfter(),
                     Math.round(reductionPercent * 100.0) / 100.0,
                     optResult.reorderedGroups().size(),
                     optResult.elementMoves(), groupDetails,
-                    AnchorResolver.projectMoves(resizedElements, diagramModel));
+                    AnchorResolver.projectMoves(resizedElements, diagramModel),
+                    AnchoredFollowers.report(compound, diagramModel, followers, null),
+                    followerWarnings(diagramModel, compound, sessionId));
 
             if (commands.isEmpty()) {
                 // No reordering needed — return result without executing
                 return new MutationResult<>(dto, null);
             }
-
-            NonNotifyingCompoundCommand compound =
-                    new NonNotifyingCompoundCommand(label);
-            commands.forEach(compound::add);
 
             // 9. Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -9933,23 +9987,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     }
 
     /**
-     * Gets the display name for a view object (element name for ArchiMate objects,
-     * direct name for groups/notes).
-     */
-    private String getDisplayName(IDiagramModelObject child) {
-        if (child instanceof IDiagramModelArchimateObject archObj) {
-            IArchimateElement element = archObj.getArchimateElement();
-            return (element != null) ? element.getName() : null;
-        }
-        return child.getName();
-    }
-
-    /**
-     * Computes auto-width for a single element based on its label text.
+     * Computes auto-width for a single element based on its label text, the one the open batch has
+     * queued where there is one.
      * Delegates to {@link GroupLayoutCalculator#computeAutoWidth(String)}.
      */
-    int computeAutoWidth(IDiagramModelObject child) {
-        return GroupLayoutCalculator.computeAutoWidth(getDisplayName(child));
+    int computeAutoWidth(IDiagramModelObject child, StagedViewState names) {
+        return GroupLayoutCalculator.computeAutoWidth(names.layoutNameOf(child));
     }
 
     /**
@@ -9960,20 +10003,22 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * {@link AnchorResolver#effectiveRect effective} rectangle, so inside an open batch it reads
      * the size an earlier operation of that batch queued instead of the pre-batch one the child is
      * about to stop having. {@code pending} is a PARAMETER rather than a lookup because one caller
-     * must keep measuring live bounds — see the relay pass in the grouped layout loop, whose sizes
-     * are chosen from contents rather than preserved.
+     * must keep measuring live bounds — see the relay pass in the grouped layout loop, which after a
+     * layout finds the sizes that layout chose on the view itself. {@code names}, which gives the labels, is one because
+     * reading it walks the whole queue: a layout reads it once for all its children.
      */
     private List<int[]> resolveElementSizes(List<IDiagramModelObject> children,
             Integer elementWidth, Integer elementHeight, boolean autoWidth,
-            Map<String, int[]> pending) {
+            Map<String, int[]> pending, StagedViewState names) {
         List<int[]> sizes = new ArrayList<>();
         for (IDiagramModelObject child : children) {
             int[] eff = AnchorResolver.effectiveRect(child, pending);
             int w = (elementWidth != null) ? elementWidth
-                    : autoWidth && PaletteDefaultSize.sizesToLabel(child) ? computeAutoWidth(child)
+                    : autoWidth && PaletteDefaultSize.sizesToLabel(child) ? computeAutoWidth(child, names)
                     : eff[2];
             int h = (elementHeight != null) ? elementHeight : eff[3];
-            sizes.add(new int[]{w, h});
+            sizes.add(elementWidth == null && autoWidth
+                    ? DrawnTitle.fitted(child, names, w, h, DrawnTitle.Grow.WIDTH) : new int[]{w, h});
         }
         return sizes;
     }
@@ -9987,7 +10032,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             Integer elementWidth, Integer elementHeight,
             boolean autoWidth, Map<String, int[]> pending) {
         List<int[]> sizes = resolveElementSizes(children, elementWidth, elementHeight, autoWidth,
-                pending);
+                pending, autoWidth ? mutationDispatcher.stagedViewOfCall() : null);
         return GroupLayoutCalculator.computeRowLayout(sizes, startX, startY, spacing);
     }
 
@@ -10000,7 +10045,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             Integer elementWidth, Integer elementHeight,
             boolean autoWidth, Map<String, int[]> pending) {
         List<int[]> sizes = resolveElementSizes(children, elementWidth, elementHeight, autoWidth,
-                pending);
+                pending, autoWidth ? mutationDispatcher.stagedViewOfCall() : null);
         return GroupLayoutCalculator.computeColumnLayout(sizes, startX, startY, spacing);
     }
 
@@ -10014,7 +10059,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             Integer elementWidth, Integer elementHeight,
             boolean autoWidth, Integer columns, Map<String, int[]> pending) {
         List<int[]> sizes = resolveElementSizes(children, elementWidth, elementHeight, autoWidth,
-                pending);
+                pending, autoWidth ? mutationDispatcher.stagedViewOfCall() : null);
         return GroupLayoutCalculator.computeGridLayout(sizes, startX, startY, spacing,
                 padding, groupWidth, columns);
     }
@@ -10124,7 +10169,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     java.util.Collections.emptyList();
 
             if (targetGroups.isEmpty() && NestedContainerArrangement
-                    .plan(view, "column", null, 0, DEFAULT_GROUP_PADDING, nestedRestriction)
+                    .plan(view, "column", null, 0, DEFAULT_GROUP_PADDING, nestedRestriction, null)
                     .isEmpty()) {
                 // Two different views reach this refusal and they need opposite advice. One
                 // holds a host the caller can name straight back in groupIds; the other holds
@@ -10292,20 +10337,23 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             boolean rowLane = "row".equals(normalizedArrangement);
             boolean colLane = "column".equals(normalizedArrangement);
             List<Integer> laneSizes;
+            // Every size below is the one the open batch has queued, where there is one: a placement writes a
+            // full rectangle, so one built from the pre-batch size would undo the queued resize at commit.
+            Map<String, int[]> pendingBounds = sameBatchBounds(sessionId);
             if ((rowLane || colLane) && !gapAssignments.isEmpty()) {
                 laneSizes = ArrangeGroupsStandaloneLane.computeLaneSizes(
-                        gapAssignments, targetGroups.size(), resolvedSpacing, rowLane);
+                        gapAssignments, targetGroups.size(), resolvedSpacing, rowLane, pendingBounds);
             } else {
                 laneSizes = java.util.Collections.emptyList();
             }
 
             hostPlans = NestedContainerArrangement.plan(view, normalizedArrangement,
-                    columns, resolvedSpacing, DEFAULT_GROUP_PADDING, nestedRestriction);
+                    columns, resolvedSpacing, DEFAULT_GROUP_PADDING, nestedRestriction, pendingBounds);
 
             ContainerArrangement.Placement placement;
             try {
                 placement = ContainerArrangement.compute(targetGroups, normalizedArrangement,
-                        columns, resolvedSpacing, laneSizes, startX, startY);
+                        columns, resolvedSpacing, laneSizes, startX, startY, pendingBounds);
             } catch (IllegalArgumentException e) {
                 throw new ModelAccessException(
                         "Unexpected arrangement: " + normalizedArrangement,
@@ -10320,10 +10368,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             List<Command> commands = new ArrayList<>();
             for (int i = 0; i < targetGroups.size(); i++) {
                 IDiagramModelObject g = targetGroups.get(i);
-                IBounds b = g.getBounds();
+                int[] rect = AnchorResolver.effectiveRect(g, pendingBounds);
                 int[] pos = positions.get(i);
-                commands.add(new UpdateViewObjectCommand(g,
-                        pos[0], pos[1], b.getWidth(), b.getHeight()));
+                commands.add(new UpdateViewObjectCommand(g, pos[0], pos[1], rect[2], rect[3]));
             }
 
             // 8a. Arrange each host's zones in that host's own coordinate space. Same
@@ -10338,10 +10385,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 }
                 for (int i = 0; i < plan.zones().size(); i++) {
                     IDiagramModelObject zone = plan.zones().get(i);
-                    IBounds b = zone.getBounds();
+                    int[] rect = AnchorResolver.effectiveRect(zone, pendingBounds);
                     int[] pos = plan.positions().get(i);
-                    commands.add(new UpdateViewObjectCommand(zone,
-                            pos[0], pos[1], b.getWidth(), b.getHeight()));
+                    commands.add(new UpdateViewObjectCommand(zone, pos[0], pos[1], rect[2], rect[3]));
                 }
             }
 
@@ -10353,12 +10399,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             if ((rowLane || colLane) && !gapAssignments.isEmpty()) {
                 List<int[]> groupDims = new ArrayList<>();
                 for (IDiagramModelObject g : targetGroups) {
-                    IBounds gb = g.getBounds();
-                    groupDims.add(new int[]{gb.getWidth(), gb.getHeight()});
+                    int[] rect = AnchorResolver.effectiveRect(g, pendingBounds);
+                    groupDims.add(new int[]{rect[2], rect[3]});
                 }
                 placements = ArrangeGroupsStandaloneLane.placeQualifiers(
                         gapAssignments, targetGroups.size(),
-                        positions, groupDims, resolvedSpacing, rowLane);
+                        positions, groupDims, resolvedSpacing, rowLane, pendingBounds);
                 for (ArrangeGroupsStandaloneLane.QualifierPlacement p : placements) {
                     commands.add(new UpdateViewObjectCommand(p.element(),
                             p.x(), p.y(), p.width(), p.height()));
@@ -10381,7 +10427,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     placements, layoutWidth, layoutHeight, columnsUsed, reportedArrangement,
                     normalizedArrangement, resolvedSpacing, defaultResolutionReason,
                     NestedContainerArrangement.arrangedHostIds(view, hostPlans),
-                    NestedContainerArrangement.declinedHostIds(view, hostPlans));
+                    NestedContainerArrangement.declinedHostIds(view, hostPlans))
+                    .withMovedObjects(AnchoredFollowers.carry(compound, view, pendingBounds, mutationDispatcher.queuedAnchors(sessionId)))
+                    .withStructuredWarnings(followerWarnings(view, compound, sessionId));
 
             // 10. Approval gate
             if (mutationDispatcher.isApprovalRequired(sessionId)) {
@@ -10462,14 +10510,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Delete element: " + elementId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Delete element: " + elementId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -10529,14 +10570,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Delete relationship: " + relationshipId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Delete relationship: " + relationshipId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -10567,14 +10601,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Delete view: " + viewId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Delete view: " + viewId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -10616,14 +10643,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Delete folder: " + folderId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Delete folder: " + folderId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -10667,6 +10687,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * @param conceptType    the ArchiMate concept type (e.g., "BusinessActor", "Node")
      * @return a ProfileResolution containing the profile and whether it's new
      */
+    /** The specialization an update assigns: null leaves it, "" clears it, else the profile it resolves to. */
+    private String assignedProfileName(String sessionId, String specialization, IArchimateConcept concept) {
+        if (specialization == null || specialization.isEmpty()) {
+            return specialization;
+        }
+        IProfile existing = findProfileForBulkPrepare(sessionId, requireAndCaptureModel(), specialization,
+                concept.eClass().getName());
+        return existing != null ? existing.getName() : specialization;
+    }
+
     private ProfileResolution resolveOrCreateProfile(String sessionId, IArchimateModel model,
             String specialization, String conceptType) {
         IProfile existing = findProfileForBulkPrepare(sessionId, model, specialization, conceptType);
@@ -10845,13 +10875,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // that obscures the type mismatch. This is intentional and stricter than specified.
         RelationshipSemantics.validateForCreate(attrs, relClass);
 
-        boolean valid = ArchimateModelUtils.isValidRelationship(
-                sourceElement, targetElement, relClass);
+        boolean valid = validRelationship(sourceElement.eClass(), targetElement.eClass(), relClass);
         if (!valid) {
             // Composed, not getValidRelationships: that returns EClass[] in the target platform
             String validNames = Arrays.stream(ArchimateModelUtils.getRelationsClasses())
-                    .filter(candidate -> ArchimateModelUtils.isValidRelationship(
-                            sourceElement.eClass(), targetElement.eClass(), candidate))
+                    .filter(candidate -> validRelationship(sourceElement.eClass(), targetElement.eClass(), candidate))
                     .map(EClass::getName).collect(Collectors.joining(", "));
             throw new ModelAccessException(
                     type + " is not valid between " + sourceElement.eClass().getName()
@@ -11352,7 +11380,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * (used for elements created earlier in the same batch).
      * {@code staged} is the work staged ahead of this placement; with autoConnect on, it connects to
      * the objects that work leaves on the view, for the relationships it leaves the element with
-     * ({@link PlacementAutoConnect}); outside a batch and a bulk call, the live model. Null if off.
+     * ({@link PlacementAutoConnect}); outside a batch and a bulk call, the live model. With
+     * {@code sizedFromName} it gives the name the element will have. Null if both are off.
      */
     private PreparedMutation<AddToViewResultDto> prepareAddToView(
             String sessionId, String viewId, String elementId, Integer x, Integer y,
@@ -11360,7 +11389,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             String parentViewObjectId,
             IDiagramModelContainer batchParentContainer,
             StylingParams styling, ImageParams imageParams,
-            IArchimateDiagramModel batchView, IArchimateElement batchElement, StagedViewState staged) {
+            IArchimateDiagramModel batchView, IArchimateElement batchElement, StagedViewState staged, String labelExpression, boolean sizedFromName) {
         IArchimateModel model = requireAndCaptureModel();
 
         // Validate imagePath against archive — closes the asymmetry
@@ -11404,6 +11433,22 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         int resolvedWidth = (width != null) ? width : PaletteDefaultSize.width(element);
         int resolvedHeight = (height != null) ? height : PaletteDefaultSize.height(element);
 
+        // Styled before it is placed: a size computed from the name grows to what this object's figure needs.
+        IDiagramModelArchimateObject diagramObj =
+                IArchimateFactory.eINSTANCE.createDiagramModelArchimateObject();
+        diagramObj.setArchimateElement(element);
+        StylingHelper.applyStylingToNewObject(diagramObj, styling);
+        ImageHelper.applyImageToNewObject(diagramObj, imageParams);
+        PlacementWarnings.applyLabelExpression(diagramObj, labelExpression);
+        if (sizedFromName) {
+            String name = staged.nameOf(diagramObj);
+            int[] first = java.util.Objects.equals(name, element.getName()) ? new int[] {resolvedWidth, resolvedHeight}
+                    : ElementSizer.computeAutoSize(name, diagramObj.getFont()); // the caller sized the name a queued rename replaces
+            int[] fitted = DrawnTitle.fitted(diagramObj, name, diagramObj.getFont(), first[0], first[1], DrawnTitle.Grow.BOTH);
+            resolvedWidth = fitted[0];
+            resolvedHeight = fitted[1];
+        }
+
         // Resolve position
         int resolvedX;
         int resolvedY;
@@ -11416,17 +11461,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             resolvedY = pos[1];
         }
 
-        // Create diagram object
-        IDiagramModelArchimateObject diagramObj =
-                IArchimateFactory.eINSTANCE.createDiagramModelArchimateObject();
-        diagramObj.setArchimateElement(element);
         diagramObj.setBounds(resolvedX, resolvedY, resolvedWidth, resolvedHeight);
-
-        // Apply styling at creation time
-        StylingHelper.applyStylingToNewObject(diagramObj, styling);
-
-        // Apply image at creation time
-        ImageHelper.applyImageToNewObject(diagramObj, imageParams);
 
         // Build view object DTO (include styling; include image fields;
         // include figureType + textAlignment + verticalTextAlignment;
@@ -11443,7 +11478,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 StylingHelper.readFigureType(diagramObj),
                 StylingHelper.readTextAlignment(diagramObj),
                 StylingHelper.readVerticalTextAlignment(diagramObj),
-                null,  // labelExpression — set via update path, not add-to-view
+                computePostLabelExpression(diagramObj, null), // as written above
                 StylingHelper.readFontName(diagramObj),
                 StylingHelper.readFontSize(diagramObj),
                 StylingHelper.readFontStyle(diagramObj),
@@ -11481,7 +11516,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         AnchorResolver.recordPendingParent(bulkPendingParents.get(), diagramObj.getId(), parentContainer);
         AddToViewResultDto resultDto = new AddToViewResultDto(
                 viewObjectDto, connected.autoConnections(), connected.skippedAutoConnections(),
-                AnchorResolver.projectMoves(iconBandResizes, view), List.copyOf(connected.declined()), List.copyOf(connected.cappedOut()), CascadeOverlapWarning.forMoves(view, AnchorResolver.projectMoves(iconBandResizes, view), null, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId))), RecedeContainerFillCommand.reportOf(cmd));
+                AnchorResolver.projectMoves(iconBandResizes, view), List.copyOf(connected.declined()), List.copyOf(connected.cappedOut()), PlacementWarnings.of(CascadeOverlapWarning.forMoves(view, AnchorResolver.projectMoves(iconBandResizes, view), null, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId))),
+                view, element, diagramObj, labelExpression, sizedFromName, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId))), RecedeContainerFillCommand.reportOf(cmd));
         return new PreparedMutation<>(cmd, resultDto, diagramObj.getId(), diagramObj);
     }
 
@@ -11530,25 +11566,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         // Resolve dimensions
         int resolvedWidth = (width != null) ? width : DEFAULT_GROUP_WIDTH;
-        int resolvedHeight;
-        if (height != null) {
-            // Caller-pinned height wins (back-compat).
-            resolvedHeight = height;
-        } else {
-            // Fit label band to wrapped label so long descriptive labels don't clip
-            // Subtract horizontal text inset
-            // so the wrap simulation uses the actual content width.
-            int labelContentWidth = Math.max(1, resolvedWidth - ElementSizer.HORIZONTAL_TEXT_INSET);
-            int labelBandHeight = ElementSizer.fitTextBoxHeightToContent(
-                    label, labelContentWidth, ElementSizer.LABEL_VERTICAL_PADDING,
-                    DEFAULT_GROUP_HEIGHT, ElementSizer.MAX_GROUP_LABEL_BAND);
-            // short-circuit: when the label fits in default-height, resolvedHeight
-            // is DEFAULT_GROUP_HEIGHT literally (byte-identical to today). Guards against
-            // any future helper change silently returning 200+ε for short labels.
-            resolvedHeight = (labelBandHeight <= DEFAULT_GROUP_HEIGHT)
-                    ? DEFAULT_GROUP_HEIGHT
-                    : labelBandHeight;
-        }
+        // Styled before it is sized: the fit lays the label out in the font the group will carry.
+        IDiagramModelGroup group = IArchimateFactory.eINSTANCE.createDiagramModelGroup();
+        group.setName(label);
+        StylingHelper.applyStylingToNewObject(group, styling);
+        // A height the caller names wins; without one a long label gets the room it needs.
+        int resolvedHeight = (height != null) ? height
+                : NoteTextFit.fittedGroupHeight(label, resolvedWidth, group.getFont(), DEFAULT_GROUP_HEIGHT);
 
         // Resolve position
         int resolvedX;
@@ -11562,13 +11586,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             resolvedY = pos[1];
         }
 
-        // Create group
-        IDiagramModelGroup group = IArchimateFactory.eINSTANCE.createDiagramModelGroup();
-        group.setName(label);
         group.setBounds(resolvedX, resolvedY, resolvedWidth, resolvedHeight);
-
-        // Apply styling at creation time
-        StylingHelper.applyStylingToNewObject(group, styling);
 
         // Apply image at creation time
         ImageHelper.applyImageToNewObject(group, imageParams);
@@ -11662,15 +11680,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         // Resolve dimensions
         int resolvedWidth = (width != null) ? width : DEFAULT_NOTE_WIDTH;
-        // When caller did not pin height, fit it to the wrapped content so descriptive
-        // title-style notes don't silently clip.
-        // Subtract horizontal text inset so the wrap simulation uses the actual content
-        // width.
-        int noteContentWidth = Math.max(1, resolvedWidth - ElementSizer.HORIZONTAL_TEXT_INSET);
+        // Styled before it is sized: the fit lays the text out in the font the note will carry.
+        IDiagramModelNote note = IArchimateFactory.eINSTANCE.createDiagramModelNote();
+        note.setContent(content);
+        StylingHelper.applyStylingToNewObject(note, styling);
         int resolvedHeight = (height != null) ? height
-                : ElementSizer.fitTextBoxHeightToContent(
-                        content, noteContentWidth, ElementSizer.LABEL_VERTICAL_PADDING,
-                        DEFAULT_NOTE_HEIGHT, ElementSizer.MAX_NOTE_HEIGHT);
+                : NoteTextFit.fittedNoteHeight(content, resolvedWidth, note.getFont(), DEFAULT_NOTE_HEIGHT);
 
         // Resolve position — position-based placement
         int resolvedX;
@@ -11707,15 +11722,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             resolvedY = pos[1];
         }
 
-        // Note: content was escape-interpreted earlier (before sizing).
-
-        // Create note
-        IDiagramModelNote note = IArchimateFactory.eINSTANCE.createDiagramModelNote();
-        note.setContent(content);
         note.setBounds(resolvedX, resolvedY, resolvedWidth, resolvedHeight);
-
-        // Apply styling at creation time
-        StylingHelper.applyStylingToNewObject(note, styling);
 
         // Apply image at creation time
         ImageHelper.applyImageToNewObject(note, imageParams);
@@ -11731,6 +11738,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         StructuredWarningDto corridor = AnnotationCorridorWarning.detect(view, parentContainer,
                 resolvedX, resolvedY, resolvedWidth, resolvedHeight,
                 AnnotationCorridorWarning.Kind.NOTE, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)));
+        List<StructuredWarningDto> warnings = CascadeOverlapWarning.alongside(warningsOrNull(corridor),
+                NoteHeightWarning.of(note, null, null, null, height, resolvedWidth, resolvedHeight, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId))));
         ViewNoteDto dto = new ViewNoteDto(
                 note.getId(), content, resolvedX, resolvedY,
                 resolvedWidth, resolvedHeight, parentVoId,
@@ -11741,7 +11750,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 ImageHelper.readShowIcon(note),
                 StylingHelper.readTextAlignment(note),
                 StylingHelper.readVerticalTextAlignment(note),
-                null, null, null, null, null, null, null, null, null, warningsOrNull(corridor));
+                null, null, null, null, null, null, null, null, null, warnings);
 
         // Method-end (prepare succeeded) so a dropped op leaves no parent behind; see field doc.
         AnchorResolver.recordPendingParent(bulkPendingParents.get(), note.getId(), parentContainer);
@@ -12253,12 +12262,15 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * nor projects them into its DTO — a pass map names every container the pass grew, so reporting
      * it per object would name them all on each one, at a view walk per entry. Null is the per-call
      * copy, reported beside the object it belongs to.</p>
+     *
+     * <p>{@code movesFollowers} false leaves the objects anchored to this one where they are, for a
+     * pass that names this object again later: its last entry moves them, from its final rectangle.</p>
      */
     private PreparedMutation<ViewObjectDto> prepareUpdateViewObject(
             String viewObjectId, Integer x, Integer y, Integer width, Integer height,
             String text, StylingParams styling, ImageParams imageParams,
             String labelExpression, DispatchArm labelArm, String anchorTarget, String anchorEdge, Integer anchorDx, Integer anchorDy,
-            QueuedViewObject batchViewObject, QueuedViewObject batchAnchorTarget, Map<String, IDiagramModelContainer> queuedParents, Map<String, int[]> queuedBounds, Map<String, String[]> queuedAnchors, Map<String, int[]> passPendingBounds, Map<String, Command> passFitCommands) {
+            QueuedViewObject batchViewObject, QueuedViewObject batchAnchorTarget, Map<String, IDiagramModelContainer> queuedParents, Map<String, int[]> queuedBounds, QueuedAnchors queuedAnchors, Map<String, int[]> passPendingBounds, Map<String, Command> passFitCommands, String parentViewObjectId, boolean movesFollowers) {
         IArchimateModel model = requireAndCaptureModel();
 
         // Validate hex colours before any other processing
@@ -12282,12 +12294,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         boolean hasStyling = styling != null && styling.hasAnyValue();
         boolean hasImage = imageParams != null && imageParams.hasAnyValue();
         boolean hasLabelExpression = labelExpression != null;
-        if (x == null && y == null && width == null && height == null && text == null && !hasStyling && !hasImage && !hasLabelExpression && anchorTarget == null) {
+        boolean nothingElse = x == null && y == null && width == null && height == null && text == null && !hasStyling && !hasImage && !hasLabelExpression && anchorTarget == null;
+        if (nothingElse && parentViewObjectId == null) {
             throw new ModelAccessException(
-                    "At least one of x, y, width, height, text, styling, image, labelExpression, or anchorTarget parameter must be provided",
+                    "At least one of x, y, width, height, text, styling, image, labelExpression, anchorTarget, or parentViewObjectId parameter must be provided",
                     ErrorCode.INVALID_PARAMETER,
                     null,
-                    "At least one of x, y, width, height, text, fillColor, lineColor, fontColor, opacity, lineWidth, imagePath, imagePosition, showIcon, labelExpression, anchorTarget must be provided.",
+                    "At least one of x, y, width, height, text, fillColor, lineColor, fontColor, opacity, lineWidth, imagePath, imagePosition, showIcon, labelExpression, anchorTarget, parentViewObjectId must be provided.",
                     null);
         }
 
@@ -12304,6 +12317,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         }
 
         text = ViewObjectFieldsByKind.accept(diagramObj, text, styling, imageParams, labelExpression);
+        ReparentViewObjectCommand.Move move = ReparentViewObjectCommand.plan(diagramObj, parentViewObjectId, x, y, anchorTarget, nothingElse); // a move keeps the absolute position: x/y become relative to the new parent
+        if (move != null) { x = move.x(); y = move.y(); }
 
         // Validate dimensions
         validatePositiveDimension(width, "width");
@@ -12314,17 +12329,17 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         int[] merged = AnchorResolver.absorbPassFit(passFitCommands, viewObjectId, AnchorResolver.mergeBounds(diagramObj, x, y, width, height, anchorTarget, anchorEdge, anchorDx, anchorDy, AnchorResolver.pendingBounds(sameBatchBounds, viewObjectId), sameBatchBounds, batchViewObject, batchAnchorTarget, queuedParents, bulkPendingParents.get()));
         int mergedX = merged[0], mergedY = merged[1], mergedWidth = merged[2], mergedHeight = merged[3];
 
-        // Two height adjustments at the MUTATION moment the caller never named: a note whose text or width
-        // changed re-fits to its wrapped content, and a bottom-corner `imagePosition` grows a CONTAINER so its
+        // Two height adjustments at the MUTATION moment the caller never named: a note whose text, width,
+        // font or label expression changed re-fits to its wrapped content, and a bottom-corner `imagePosition` grows a CONTAINER so its
         // icon clears the children. They cannot both fire — a note is not an IDiagramModelContainer — so the
         // order is defensive. Both feed the parent-fit cascade below, which re-cascades up to a grandparent.
-        int refitHeight = TextUtils.refitNoteHeight(diagramObj, text, width, height, mergedWidth, mergedHeight, DEFAULT_NOTE_HEIGHT);
+        int refitHeight = TextUtils.refitNoteHeight(diagramObj, text, width, height, styling, labelExpression, mergedWidth, mergedHeight, DEFAULT_NOTE_HEIGHT);
         int iconBandHeight = ImageHelper.iconBandGrownHeight(diagramObj, imageParams, mergedWidth, refitHeight, ImageHelper.ICON_SIZE, ImageHelper.ICON_MARGIN);
         boolean heightAdjusted = iconBandHeight != mergedHeight;
         mergedHeight = iconBandHeight;
 
         // Build command (with optional text, styling, image, label-expression, and anchor update)
-        Command cmd = new UpdateViewObjectCommand(diagramObj, mergedX, mergedY, mergedWidth, mergedHeight, text, styling, imageParams, InputValidation.reject(labelExpression, "labelExpression"), anchorTarget, anchorEdge, anchorDx, anchorDy, NamedAxes.forUpdate(diagramObj, x, y, width, height, anchorTarget, heightAdjusted, passFitCommands));
+        Command cmd = ReparentViewObjectCommand.wrap(new UpdateViewObjectCommand(diagramObj, mergedX, mergedY, mergedWidth, mergedHeight, text, styling, imageParams, InputValidation.reject(labelExpression, "labelExpression"), anchorTarget, anchorEdge, anchorDx, anchorDy, NamedAxes.forUpdate(diagramObj, x, y, width, height, anchorTarget, heightAdjusted, passFitCommands)).askedFor(width, height), diagramObj, move);
 
         // Post-command-build parent-bounds check on the raw update-view-object
         // path. Sibling-symmetric with the post-autoNudge pass in
@@ -12354,11 +12369,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // named while an object the call moved hangs outside it. Their moves ride inside this
         // compound; the group resizes wrap it afterwards, so a fit provoked by a displaced child is
         // still carried by the command that executes rather than only by the report.
-        cmd = AnchorResolver.wrapAnchoredChildren(cmd, diagramObj, mergedX, mergedY, mergedWidth, mergedHeight, boundsModified, queuedAnchors, sameBatchBounds, null, anchoredMoves);
+        cmd = AnchorResolver.wrapAnchoredChildren(cmd, diagramObj, mergedX, mergedY, mergedWidth, mergedHeight, boundsModified && movesFollowers, queuedAnchors, sameBatchBounds, null, anchoredMoves);
         if (boundsModified) {
             // The seeded copy IS the cascade's working map, so a fit returns it and no fit returns null.
             cascadeGroupBounds = ParentFitCascade.fitAround(
-                    QueuedViewObject.containerOf(diagramObj, batchViewObject), diagramObj,
+                    move != null ? move.container() : QueuedViewObject.containerOf(diagramObj, batchViewObject), diagramObj,
                     mergedX, mergedY, mergedWidth, mergedHeight, DEFAULT_GROUP_PADDING,
                     sameBatchBounds, groupResizeCommands, anchoredMoves,
                     bulkPendingParents.get(), queuedParents);
@@ -12406,12 +12421,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 post.figureType(), post.textAlignment(), post.verticalTextAlignment(),
                 dtoLabelExpression,
                 post.fontName(), post.fontSize(), post.fontStyle(),
-                post.gradient(), post.borderType(), post.deriveLineColor(), post.outlineOpacity(), post.lineStyle(), anchor.target(), anchor.edge(), anchor.dx(), anchor.dy(), PlacementParent.liveOf(diagramObj),
+                post.gradient(), post.borderType(), post.deriveLineColor(), post.outlineOpacity(), post.lineStyle(), anchor.target(), anchor.edge(), anchor.dx(), anchor.dy(), move != null ? move.parentId() : PlacementParent.liveOf(diagramObj),
                 AnchorResolver.projectMoves(anchoredMoves, diagramObj.getDiagramModel()),
-                AnchorResolver.projectMoves((passFitCommands != null) ? null : groupResizeCommands, diagramObj.getDiagramModel()), CascadeOverlapWarning.alongside(LabelExpressionPropertyCheck.forObject(diagramObj, labelExpression, labelArm), CascadeOverlapWarning.forMoves(diagramObj.getDiagramModel(), AnchorResolver.projectMoves((passFitCommands != null) ? null : groupResizeCommands, diagramObj.getDiagramModel()), AnchorResolver.projectMoves(anchoredMoves, diagramObj.getDiagramModel()), labelArm)));
+                AnchorResolver.projectMoves((passFitCommands != null) ? null : groupResizeCommands, diagramObj.getDiagramModel()), CascadeOverlapWarning.alongside(CascadeOverlapWarning.alongside(LabelExpressionPropertyCheck.forObject(diagramObj, labelExpression, labelArm), NoteHeightWarning.of(diagramObj, text, labelExpression, styling, height, mergedWidth, mergedHeight, labelArm)), CascadeOverlapWarning.forMoves(diagramObj.getDiagramModel(), AnchorResolver.projectMoves((passFitCommands != null) ? null : groupResizeCommands, diagramObj.getDiagramModel()), AnchorResolver.projectMoves(anchoredMoves, diagramObj.getDiagramModel()), labelArm)));
 
         // Record geometry (explicit set + cascade grows) for EVERY view object so a later same-batch re-edit inherits it; method-end → a dropped op leaves no phantom floor.
-        AnchorResolver.recordEffective((passPendingBounds != null) ? passPendingBounds : bulkPendingGroupBounds.get(), cascadeGroupBounds, viewObjectId, boundsModified, mergedX, mergedY, mergedWidth, mergedHeight); if (passFitCommands != null && boundsModified) AnchorResolver.settlePassResize(passFitCommands, viewObjectId, mergedWidth, mergedHeight);
+        AnchorResolver.recordEffective((passPendingBounds != null) ? passPendingBounds : bulkPendingGroupBounds.get(), cascadeGroupBounds, viewObjectId, boundsModified, mergedX, mergedY, mergedWidth, mergedHeight); AnchorResolver.recordMoves(passPendingBounds != null ? null : bulkPendingGroupBounds.get(), anchoredMoves); if (passFitCommands != null && boundsModified) AnchorResolver.settlePassResize(passFitCommands, viewObjectId, mergedWidth, mergedHeight);
 
         return new PreparedMutation<>(RequireAttachedContainerCommand.updating(cmd, diagramObj, model, "view object"), dto, viewObjectId);
     }
@@ -12515,14 +12530,14 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         // Note text re-fit then icon-band grow, shared with `prepareUpdateViewObject` so the same request means the same
         // thing on both paths. LIVE, not a forward guard: the bulk back-ref arm hands a note to THIS prepare whenever an update-view-object names one the same call created — the only route to a note whose add command has not executed yet.
-        int refitHeight = TextUtils.refitNoteHeight(diagramObj, text, width, height, mergedWidth, mergedHeight, DEFAULT_NOTE_HEIGHT);
+        int refitHeight = TextUtils.refitNoteHeight(diagramObj, text, width, height, styling, labelExpression, mergedWidth, mergedHeight, DEFAULT_NOTE_HEIGHT);
         int iconBandHeight = ImageHelper.iconBandGrownHeight(diagramObj, imageParams, mergedWidth, refitHeight, ImageHelper.ICON_SIZE, ImageHelper.ICON_MARGIN);
         boolean heightAdjusted = iconBandHeight != mergedHeight;
         mergedHeight = iconBandHeight;
 
         // Build command (with optional text, styling, image, and label-expression update)
         Command cmd = new UpdateViewObjectCommand(diagramObj, mergedX, mergedY, mergedWidth, mergedHeight,
-                text, styling, imageParams, InputValidation.reject(labelExpression, "labelExpression"), NamedAxes.forUpdate(diagramObj, x, y, width, height, null, heightAdjusted, passFitCommands));
+                text, styling, imageParams, InputValidation.reject(labelExpression, "labelExpression"), NamedAxes.forUpdate(diagramObj, x, y, width, height, null, heightAdjusted, passFitCommands)).askedFor(width, height);
 
         // Post-command-build parent-group auto-fit, mirroring prepareUpdateViewObject so the same
         // move means the same thing on both update-view-object dispatcher branches. Inside a bulk
@@ -12550,11 +12565,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         // Resolved BEFORE the fit for the same reason as on the other update path: the fit has to
         // measure the rectangles these children land on, or the group is sized to the object the
         // caller named while an object this call moved hangs outside it.
-        cmd = AnchorResolver.wrapAnchoredChildren(cmd, diagramObj, mergedX, mergedY, mergedWidth, mergedHeight, boundsModified, mutationDispatcher.queuedAnchors(sessionId), passObjectBounds, passAnchorMoves, ownedMoves);
+        cmd = AnchorResolver.wrapAnchoredChildren(cmd, diagramObj, mergedX, mergedY, mergedWidth, mergedHeight, boundsModified, mutationDispatcher.queuedAnchors(sessionId), passObjectBounds != null ? passObjectBounds : bulkPendingGroupBounds.get(), passAnchorMoves, ownedMoves);
         if (boundsModified) {
             EObject container = diagramObj.eContainer();
             if (container == null) container = AnchorResolver.pendingParent(bulkPendingParents.get(), diagramObj.getId());
-            Map<String, int[]> virtualGroupBounds = (passFitBounds != null) ? passFitBounds : AnchorResolver.seedPending(bulkPendingGroupBounds.get());
+            Map<String, int[]> virtualGroupBounds = (passFitBounds != null) ? passFitBounds : AnchorResolver.seedPending(null, bulkPendingGroupBounds.get());
             Map<String, Command> groupResizeCommands = (passFitCommands != null) ? passFitCommands : new LinkedHashMap<>();
             // ownedMoves is null exactly when a pass owns the move map, and then the moves are still
             // accumulating across the pass — the owner drives the second fit once, after its last
@@ -12604,11 +12619,12 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 post.gradient(), post.borderType(), post.deriveLineColor(), post.outlineOpacity(), post.lineStyle(),
                 null, null, null, null, PlacementParent.liveOf(diagramObj),
                 AnchorResolver.projectMoves(ownedMoves, diagramObj.getDiagramModel()),
-                AnchorResolver.projectMoves(ownedResizes, diagramObj.getDiagramModel()), CascadeOverlapWarning.alongside(LabelExpressionPropertyCheck.forObject(diagramObj, labelExpression, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId))), CascadeOverlapWarning.forMoves(diagramObj.getDiagramModel(), AnchorResolver.projectMoves(ownedResizes, diagramObj.getDiagramModel()), AnchorResolver.projectMoves(ownedMoves, diagramObj.getDiagramModel()), DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)))));
+                AnchorResolver.projectMoves(ownedResizes, diagramObj.getDiagramModel()), CascadeOverlapWarning.alongside(CascadeOverlapWarning.alongside(LabelExpressionPropertyCheck.forObject(diagramObj, labelExpression, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId))), NoteHeightWarning.of(diagramObj, text, labelExpression, styling, height, mergedWidth, mergedHeight, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)))), CascadeOverlapWarning.forMoves(diagramObj.getDiagramModel(), AnchorResolver.projectMoves(ownedResizes, diagramObj.getDiagramModel()), AnchorResolver.projectMoves(ownedMoves, diagramObj.getDiagramModel()), DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)))));
 
         // Record effective bounds for later same-unit-of-work re-edits of this object (mirror the primary path). The pass map, when the caller owns one, is where later mutations of this same call read from; the bulk map keeps serving later operations of the pass.
         AnchorResolver.recordEffective(passObjectBounds, null, diagramObj.getId(), boundsModified, mergedX, mergedY, mergedWidth, mergedHeight);
         AnchorResolver.recordEffective(bulkPendingGroupBounds.get(), cascadeGroupBounds, diagramObj.getId(), boundsModified, mergedX, mergedY, mergedWidth, mergedHeight);
+        if (ownedMoves != null) AnchorResolver.recordMoves(bulkPendingGroupBounds.get(), ownedMoves);
 
         return new PreparedMutation<>(RequireAttachedContainerCommand.updating(cmd, diagramObj, diagramObj.getArchimateModel(), "view object"), dto, diagramObj.getId());
     }
@@ -12775,12 +12791,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
             List<IDiagramModelConnection> attached = ViewRemoval.cascade(diagramObj);
             Command cmd = new RemoveFromViewCommand(diagramObj, parent, attached);
-            List<String> cascadeIds = attached.isEmpty() ? null
-                    : attached.stream().map(IDiagramModelConnection::getId).toList();
-            RemoveFromViewResultDto dto = new RemoveFromViewResultDto(
-                    viewObjectId, "viewObject", cascadeIds);
-
-            return new PreparedMutation<>(cmd, dto, viewObjectId);
+            return new PreparedMutation<>(cmd, ViewRemoval.result(diagramObj, "viewObject"), viewObjectId);
         }
 
         // Case 1b: any other view object (group, note, view reference, image, ...). A group also
@@ -12790,13 +12801,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 throw viewObjectNotFound("View object not found on view: " + CallerText.bare(viewObjectId));
             }
             Command cmd = new RemoveViewObjectCommand(viewObj, findParentContainer(view, viewObj));
-            List<String> cascadeIds = viewObj instanceof IDiagramModelGroup groupObj
-                    ? collectDescendantIds(groupObj) : new ArrayList<>();
-            ViewRemoval.cascade(viewObj).stream().map(IDiagramModelConnection::getId)
-                    .filter(id -> !cascadeIds.contains(id)).forEach(cascadeIds::add);
-            RemoveFromViewResultDto dto = new RemoveFromViewResultDto(viewObjectId,
-                    ViewRemoval.typeToken(viewObj), cascadeIds.isEmpty() ? null : cascadeIds);
-            return new PreparedMutation<>(cmd, dto, viewObjectId);
+            return new PreparedMutation<>(cmd, ViewRemoval.result(viewObj, ViewRemoval.typeToken(viewObj)), viewObjectId);
         }
 
         // Case 2: a connection, held by its source end, so on this view when the view contains it
@@ -12858,8 +12863,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
 
         DeleteResultDto dto = new DeleteResultDto(
                 element.getId(), element.getName(), element.eClass().getName(),
-                cascade.relationshipsFound(), cascade.viewObjects().size(), cascade.viewConnections().size(),
-                null, null, null);
+                cascade.relationships().size(), cascade.viewObjects().size(), cascade.viewConnections().size(),
+                null, null, null, leftBehind(cascade.relationshipsLeftBehind()));
 
         return new PreparedMutation<>(cmd, dto, element.getId());
     }
@@ -12888,10 +12893,21 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         DeleteResultDto dto = new DeleteResultDto(
                 relationship.getId(), relationship.getName(),
                 relationship.eClass().getName(),
-                cascade.relationshipsFound(), 0, cascade.viewConnections().size(),
-                null, null, null);
+                cascade.relationships().size(), 0, cascade.viewConnections().size(),
+                null, null, null, leftBehind(cascade.relationshipsLeftBehind()));
 
         return new PreparedMutation<>(cmd, dto, relationship.getId());
+    }
+
+    /** The ids a delete left behind for its reply, or null so the field is omitted when there are none. */
+    private static List<String> leftBehind(List<String> ids) {
+        return ids.isEmpty() ? null : ids;
+    }
+
+    private static void addLeftBehind(Set<String> into, DeleteResultDto deleted) {
+        if (deleted.relationshipsLeftBehind() != null) {
+            into.addAll(deleted.relationshipsLeftBehind());
+        }
     }
 
     /**
@@ -12969,12 +12985,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         int foldersRemoved = 0;
         int viewReferencesRemoved = 0;
         int viewConnectionsRemoved = 0;
+        Set<String> leftBehind = new LinkedHashSet<>(); // relationships no folder holds: named, not removed
 
         if (force && !isEmpty) {
             int[] counts = new int[6]; // [elements, relationships, views, folders,
                                        //  viewReferences, viewConnections]
             buildFolderDeleteSubCommands(folder, subCommands, counts, model,
-                    new HashSet<>());
+                    new HashSet<>(), leftBehind);
             elementsRemoved = counts[0];
             relationshipsRemoved = counts[1];
             viewsRemoved = counts[2];
@@ -12990,7 +13007,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 relationshipsRemoved, viewReferencesRemoved, viewConnectionsRemoved,
                 force ? elementsRemoved : null,
                 force ? viewsRemoved : null,
-                force ? foldersRemoved : null);
+                force ? foldersRemoved : null, leftBehind(List.copyOf(leftBehind)));
 
         return new PreparedMutation<>(cmd, dto, folder.getId());
     }
@@ -13006,12 +13023,13 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      *
      * @param counts [elements, relationships, views, folders, viewReferences, viewConnections]
      * @param cascadedRelIds relationship (and view connection) IDs already cascade-claimed by earlier deletions
+     * @param leftBehind     collects the ids of attached relationships no folder holds, which no delete removes
      */
     private void buildFolderDeleteSubCommands(IFolder folder, List<Command> subCommands,
-            int[] counts, IArchimateModel model, Set<String> cascadedRelIds) {
+            int[] counts, IArchimateModel model, Set<String> cascadedRelIds, Set<String> leftBehind) {
         // Recurse into subfolders first (depth-first)
         for (IFolder subfolder : new ArrayList<>(folder.getFolders())) {
-            buildFolderDeleteSubCommands(subfolder, subCommands, counts, model, cascadedRelIds);
+            buildFolderDeleteSubCommands(subfolder, subCommands, counts, model, cascadedRelIds, leftBehind);
             // Add command to remove subfolder (contents handled by sub-commands above)
             int subfolderIndex = folder.getFolders().indexOf(subfolder);
             subCommands.add(new DeleteFolderCommand(subfolder, folder, subfolderIndex,
@@ -13036,6 +13054,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 counts[1] += prepared.entity().relationshipsRemoved(); // cascaded relationships
                 counts[4] += prepared.entity().viewReferencesRemoved(); // cascaded view refs
                 counts[5] += prepared.entity().viewConnectionsRemoved(); // cascaded view conns
+                addLeftBehind(leftBehind, prepared.entity());
             } else if (obj instanceof IArchimateRelationship relationship) {
                 // Skip if already cascade-claimed by an element's or another relationship's deletion
                 if (cascadedRelIds.contains(relationship.getId())) {
@@ -13044,6 +13063,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 PreparedMutation<DeleteResultDto> prepared =
                         prepareDeleteRelationship(relationship.getId());
                 subCommands.add(prepared.command());
+                addLeftBehind(leftBehind, prepared.entity());
                 int[] claimed = DeleteCascade.claim(relationship, cascadedRelIds); // it, its attached relationships, their view conns: each once
                 counts[1] += claimed[0]; counts[5] += claimed[1];
             } else if (obj instanceof IDiagramModel view) {
@@ -13276,14 +13296,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Create folder: " + name);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Create folder: " + name);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -13321,14 +13334,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Update folder: " + id);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Update folder: " + id);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -13368,14 +13374,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return new MutationResult<>(prepared.entity(), null, ctx);
             }
 
-            Integer batchSeq = dispatchOrQueue(sessionId, prepared.command(),
-                    "Move " + objectId + " to folder " + targetFolderId);
-
-            if (batchSeq == null) {
-                bumpVersion();
-            }
-
-            return new MutationResult<>(prepared.entity(), batchSeq);
+            return dispatchReported(sessionId, prepared, "Move " + objectId + " to folder " + targetFolderId);
 
         } catch (NoModelLoadedException | ModelAccessException | MutationException e) {
             throw e;
@@ -13462,7 +13461,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         String cascadeError = BulkBackReferences.checkCascade(
                                 op.params(), failures.failedIndices(), labelIndices);
                         if (cascadeError != null) {
-                            failures.recordCascade(i, op.tool(), cascadeError);
+                            failures.recordCascade(i, op.tool(), BulkBackReferences.withOwnDefects(
+                                    cascadeError, op.tool(), op.params(), op.argumentShape()));
                             continue;
                         }
                     }
@@ -13683,6 +13683,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
             case "create-relationship" -> {
                 String type = requireParam(params, "type");
+                RelationshipTypes.resolve(type); // the type before the endpoints, on every path below
                 String sourceId = requireParam(params, "sourceId");
                 String targetId = requireParam(params, "targetId");
                 String name = optionalParam(params, "name");
@@ -13817,6 +13818,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 ImageParams bulkImageParams = extractBulkImageParams(params);
 
                 // Auto-size element to fit label when autoSize=true and no explicit dimensions
+                boolean sizedFromName = false;
                 if (Boolean.TRUE.equals(autoSize) && width == null && height == null) {
                     // Size to the label of a back-referenced element first, then of the model's. A junction
                     // draws no label, and an element not found here takes its palette default in the prepare.
@@ -13824,7 +13826,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     String sizedName = backRef != null ? (PaletteDefaultSize.sizesToLabel(backRef) ? backRef.getName() : null)
                             : getElementById(elementId).filter(e -> PaletteDefaultSize.sizesToLabel(e.type())).map(ElementDto::name).orElse(null);
                     if (sizedName != null) {
-                        int[] computed = ElementSizer.computeAutoSize(sizedName);
+                        sizedFromName = true;
+                        int[] computed = ElementSizer.computeAutoSizeStyled(sizedName, bulkStyling);
                         width = computed[0];
                         height = computed[1];
                     }
@@ -13854,7 +13857,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                         sessionId, viewId, elementId, x, y, width, height, autoConnect,
                         batchParent != null ? null : parentViewObjectId,
                         batchParent, bulkStyling, bulkImageParams, batchView, backRefElement,
-                        autoConnect ? StagedViewState.of(mutationDispatcher, sessionId, sameCall) : null);
+                        autoConnect || sizedFromName ? StagedViewState.of(mutationDispatcher, sessionId, sameCall) : null, ToolArguments.optionalText(params, "labelExpression", true), sizedFromName);
 
                 // Store raw view object for back-reference by add-connection-to-view
                 if (addToViewPrepared.rawObject() instanceof IDiagramModelArchimateObject viewObj) {
@@ -13943,7 +13946,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 yield prepareUpdateViewObject(viewObjectId, x, y, width, height, text,
                         voStyling, voImageParams, voLabelExpression, DispatchArm.of(mutationDispatcher.isApprovalRequired(sessionId), isQueuedCall(sessionId)), null, null, null, null,
                         mutationDispatcher.queuedViewObject(sessionId, viewObjectId), mutationDispatcher.queuedViewObject(sessionId, null),
-                        mutationDispatcher.queuedParents(sessionId), mutationDispatcher.queuedBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId), null, null);
+                        mutationDispatcher.queuedParents(sessionId), mutationDispatcher.queuedBounds(sessionId), mutationDispatcher.queuedAnchors(sessionId), null, null, null, true);
             }
             case "update-view-connection" -> {
                 String viewConnectionId = requireParam(params, "viewConnectionId");
@@ -14124,7 +14127,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             }
             default -> throw new ModelAccessException(
                     "Unsupported tool " + CallerText.quoted(tool) + ". Supported: "
-                            + BulkOperation.SUPPORTED_TOOLS,
+                            + BulkOperation.SUPPORTED_TOOLS_ORDERED,
                     ErrorCode.INVALID_PARAMETER);
         };
     }
@@ -14727,8 +14730,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * highest-fan-out hub ({@code detectHubElements} sorts by connection
      * count descending). Returns {@code null} (hub sub-signal absent) on any
      * failure or when the view has no hub element.
+     *
+     * <p>The size is the one the open batch leaves the hub at, under the steps this run already
+     * applied to the view ({@code standing}). {@code detectHubElements} itself reports stored sizes.</p>
      */
-    private HubExtent captureHubExtent(String viewId) {
+    private HubExtent captureHubExtent(String viewId, IArchimateModel model, List<Command> standing) {
         try {
             DetectHubElementsResultDto hubs = detectHubElements(viewId);
             if (hubs == null || hubs.elements() == null
@@ -14736,8 +14742,11 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                 return null;
             }
             HubElementEntryDto top = hubs.elements().get(0);
-            return new HubExtent(top.connectionCount(),
-                    top.width(), top.height());
+            int[] size = ArchimateModelUtils.getObjectByID(model, top.viewObjectId()) instanceof IDiagramModelObject hub
+                    ? AnchorResolver.effectiveDims(hub, null,
+                            AnchorResolver.underSteps(mutationDispatcher.queuedBoundsOfCall(), standing))
+                    : new int[] {top.width(), top.height()};
+            return new HubExtent(top.connectionCount(), size[0], size[1]);
         } catch (RuntimeException e) {
             logger.warn("captureHubExtent failed (viewId={}); density-aware "
                     + "hub sub-signal absent for this run", CallerText.logged(viewId), e);
@@ -14746,93 +14755,25 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     }
 
     /**
-     * The thin EMF read-site for the SOUND one-sided pre-routing
-     * infeasibility certificate (the escalate lever).
-     * Sibling-symmetric with the shipped {@code rnb.degraded()} pre-loop
-     * short-circuit: a pure pre-loop test ⇒ DTO-return-without-loop-entry.
-     *
-     * <p>Computes the element-union canvas geometry over the view's
-     * <strong>ArchiMate elements ONLY</strong> (groups / notes excluded — the
-     * calibrated N) using the SAME absolute-coordinate convention
-     * {@link ConnectionResponseBuilder#computeAbsoluteCenter} uses (the
-     * parent-chain offset walk), reusing the EXISTING
-     * {@link #collectAllViewObjectMap} reader. NO new
-     * {@code LayoutQualityAssessor} metric — only reads already
-     * available at the Request-build site. The (pure, JUnitCore-pinned)
-     * decision is delegated to
-     * {@link SpacingPreconditionInfeasibilityCertificate}; this method never
-     * touches — and is byte-disjoint from — {@link SpacingControlLoop}.
-     *
-     * <p>Any failure ⇒ {@link SpacingPreconditionInfeasibilityCertificate.Decision#proceed()}
-     * (Type-II safe — the loop runs exactly as today; zero regression).
+     * The pre-loop density decision for this view, from its geometry
+     * ({@link SpacingPreconditionReader}) and how it rates once routed. Any
+     * failure means {@code proceed}: the loop runs as if the check did not exist.
      */
     private SpacingPreconditionInfeasibilityCertificate.Decision
             evaluateSpacingPrecondition(IArchimateModel model,
-                    String viewId, LayoutMetrics initialMetrics) {
+                    String viewId, RouteNormalizedBaseline baseline, List<Command> standing) {
         try {
-            EObject viewObj =
-                    ArchimateModelUtils.getObjectByID(model, viewId);
-            if (!(viewObj instanceof IArchimateDiagramModel diagramModel)) {
-                return SpacingPreconditionInfeasibilityCertificate.Decision
-                        .proceed();
+            if (ArchimateModelUtils.getObjectByID(model, viewId)
+                    instanceof IArchimateDiagramModel diagramModel) {
+                return SpacingPreconditionReader.evaluate(diagramModel,
+                        baseline.metrics(), captureHubExtent(viewId, model, standing), baseline.rating());
             }
-            Map<String, IDiagramModelObject> all = new LinkedHashMap<>();
-            collectAllViewObjectMap(diagramModel, all);
-            int n = 0;
-            long minX = Long.MAX_VALUE;
-            long minY = Long.MAX_VALUE;
-            long maxX = Long.MIN_VALUE;
-            long maxY = Long.MIN_VALUE;
-            double boxDimSum = 0.0;
-            for (IDiagramModelObject dmo : all.values()) {
-                if (!(dmo instanceof IDiagramModelArchimateObject)) {
-                    continue;   // ArchiMate elements ONLY (no groups/notes)
-                }
-                IBounds b = dmo.getBounds();
-                long ax = b.getX();
-                long ay = b.getY();
-                // Resolve to absolute canvas coords — SAME parent-chain walk
-                // as ConnectionResponseBuilder.computeAbsoluteCenter (groups
-                // ARE IDiagramModelObject so their offsets are summed).
-                Object parent = dmo.eContainer();
-                while (parent instanceof IDiagramModelObject p) {
-                    IBounds pb = p.getBounds();
-                    ax += pb.getX();
-                    ay += pb.getY();
-                    parent = p.eContainer();
-                }
-                int w = b.getWidth();
-                int h = b.getHeight();
-                minX = Math.min(minX, ax);
-                minY = Math.min(minY, ay);
-                maxX = Math.max(maxX, ax + w);
-                maxY = Math.max(maxY, ay + h);
-                boxDimSum += (w + h) / 2.0;
-                n++;
-            }
-            if (n <= 0) {
-                return SpacingPreconditionInfeasibilityCertificate.Decision
-                        .proceed();
-            }
-            double area = (double) (maxX - minX) * (double) (maxY - minY);
-            double avgBoxDim = boxDimSum / n;
-            HubExtent hub = captureHubExtent(viewId);
-            double measuredAvg = initialMetrics != null
-                    ? initialMetrics.avgSpacingPx() : Double.NaN;
-            Integer hubW = hub != null ? hub.hubWidthPx() : null;
-            Integer hubH = hub != null ? hub.hubHeightPx() : null;
-            Integer hubC = hub != null
-                    ? hub.maxHubConnectionCount() : null;
-            return SpacingPreconditionInfeasibilityCertificate.evaluate(
-                    n, area, avgBoxDim, measuredAvg, hubW, hubH, hubC,
-                    diagramModel.getViewpoint());
         } catch (RuntimeException e) {
             logger.warn("Spacing-precondition certificate evaluation failed "
                     + "(viewId={}); proceeding to the loop as today", CallerText.logged(viewId),
                     e);
-            return SpacingPreconditionInfeasibilityCertificate.Decision
-                    .proceed();
         }
+        return SpacingPreconditionInfeasibilityCertificate.Decision.proceed();
     }
 
     /**
@@ -14858,9 +14799,9 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * at most ONCE per loop (first escalate iteration).</p>
      */
     private SpacingMutationCommand buildDensityHubResizeCommand(
-            String viewId, IArchimateModel model) {
+            String viewId, IArchimateModel model, List<Command> standing) {
         try {
-            HubExtent he = captureHubExtent(viewId);
+            HubExtent he = captureHubExtent(viewId, model, standing);
             // Deliberately asked twice: this call short-circuits BEFORE the detectHubElements scan
             // below, which is the expensive part. The rectangle helper asks again because it must
             // not depend on a caller having done so.
@@ -14874,21 +14815,28 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             if (!(obj instanceof IDiagramModelObject dmo)) {
                 return null;
             }
-            IBounds b = dmo.getBounds();
+            // What the open batch has queued for the hub is what the enlargement starts from.
+            Map<String, int[]> pending = AnchorResolver.underSteps(mutationDispatcher.queuedBoundsOfCall(), standing);
+            int[] hub = AnchorResolver.effectiveRect(dmo, pending);
             // The rectangle itself is SpacingControlLoop's, so the target is derived from the same
             // connection count the predicate judged and the two cannot drift apart across a file
             // boundary. Null means nothing to resize.
             int[] rect = SpacingControlLoop.escalateHubResizeRect(
-                    he, b.getX(), b.getY(), b.getWidth(), b.getHeight());
+                    he, hub[0], hub[1], hub[2], hub[3]);
             if (rect == null) {
                 return null;
             }
+            // What is anchored to the hub goes with it, in the one kept command.
+            Command resize = new UpdateViewObjectCommand(dmo, rect[0], rect[1], rect[2], rect[3]);
+            NonNotifyingCompoundCommand withFollowers = new NonNotifyingCompoundCommand("Resize hub");
+            withFollowers.add(resize);
+            AnchoredFollowers followers = AnchoredFollowers.appendStep(withFollowers, dmo.getDiagramModel(),
+                    AnchoredFollowers.NONE, pending, mutationDispatcher.queuedAnchorsOfCall());
             // postMetrics unused for the hub-resize adapter — the loop only
             // drives execute()/undo() on it; observeLayout() reads the
             // spacing command's cached metrics.
             return new GefSpacingMutationCommand(
-                    new UpdateViewObjectCommand(dmo, rect[0], rect[1], rect[2], rect[3]),
-                    /*postMetrics=*/ null);
+                    followers.count() == 0 ? resize : loopCommand(withFollowers), /*postMetrics=*/ null, standing);
         } catch (RuntimeException e) {
             logger.warn("buildDensityHubResizeCommand failed (viewId={}); "
                     + "escalation degrades to spacing-only", CallerText.logged(viewId), e);
@@ -14902,14 +14850,17 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * input baseline ({@code degraded == true}; {@code metrics} carries the bare
      * input metrics, returned untouched per the guarded-form safety net — see
      * {@link SpacingControlLoop#REASON_REROUTE_DEGRADED_INPUT_BASELINE}).
+     * {@code rating} is the overall rating the metrics were read beside: the routed
+     * copy's, or the view's own when there is nothing to route. Null when the
+     * routed copy could not be measured.
      */
     private record RouteNormalizedBaseline(
-            LayoutMetrics metrics, boolean degraded) {
-        static RouteNormalizedBaseline ok(LayoutMetrics m) {
-            return new RouteNormalizedBaseline(m, false);
+            LayoutMetrics metrics, boolean degraded, String rating) {
+        static RouteNormalizedBaseline ok(LayoutMetrics m, String rating) {
+            return new RouteNormalizedBaseline(m, false, rating);
         }
         static RouteNormalizedBaseline degraded(LayoutMetrics bare) {
-            return new RouteNormalizedBaseline(bare, true);
+            return new RouteNormalizedBaseline(bare, true, null);
         }
     }
 
@@ -14950,7 +14901,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         LayoutMetrics bare = LayoutQualityScalar.toLayoutMetrics(bareBefore);
         EObject viewObj = ArchimateModelUtils.getObjectByID(model, viewId);
         if (!(viewObj instanceof IArchimateDiagramModel diagramModel)) {
-            return RouteNormalizedBaseline.ok(bare);
+            return RouteNormalizedBaseline.ok(bare, null);
         }
         AssessLayoutResultDto routeNormAssessment;
         try {
@@ -14965,7 +14916,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                     computeAutoRoutePass(viewId, measured, model);
             if (routeResult == null) {
                 // Nothing to route — bare basis == route-normalized basis.
-                return RouteNormalizedBaseline.ok(bare);
+                return RouteNormalizedBaseline.ok(bare, bareBefore.overallRating());
             }
             // Execute on the copy via a PLAIN compound — NonNotifyingCompoundCommand
             // fires global start/end events that NPE off the SWT UI thread and add
@@ -14985,7 +14936,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
         } catch (RuntimeException e) {
             logger.warn("Route-normalized baseline pass failed "
                     + "(viewId={}); falling back to bare baseline", CallerText.logged(viewId), e);
-            return RouteNormalizedBaseline.ok(bare);
+            return RouteNormalizedBaseline.ok(bare, null);
         }
         LayoutMetrics routeNorm = LayoutQualityScalar.toLayoutMetrics(routeNormAssessment);
         if (routeNorm.thresholdsMet() < bare.thresholdsMet()) {
@@ -14993,7 +14944,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             // input. Preserve the safety net deliberately.
             return RouteNormalizedBaseline.degraded(bare);
         }
-        return RouteNormalizedBaseline.ok(routeNorm);
+        return RouteNormalizedBaseline.ok(routeNorm, routeNormAssessment.overallRating());
     }
 
     /**
@@ -15023,14 +14974,16 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
      * {@link #computeAdjustViewSpacing} helper during its temp-apply +
      * assess + undo dance (architecture-spec § 1.6).
      */
-    private static final class GefSpacingMutationCommand
+    private final class GefSpacingMutationCommand
             implements SpacingMutationCommand {
         private final Command gefCommand;
         private final LayoutMetrics postMetrics;
+        private final List<Command> standing;
 
-        GefSpacingMutationCommand(Command gefCommand, LayoutMetrics postMetrics) {
+        GefSpacingMutationCommand(Command gefCommand, LayoutMetrics postMetrics, List<Command> standing) {
             this.gefCommand = gefCommand;
             this.postMetrics = postMetrics;
+            this.standing = standing;
         }
 
         Command gefCommand() {
@@ -15049,7 +15002,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
          */
         @Override
         public void execute() {
-            SwtUiThreadDispatcher.runOnUiThread(gefCommand::execute);
+            onUiThread(gefCommand::execute);
+            standing.add(gefCommand);
         }
 
         /**
@@ -15058,7 +15012,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
          */
         @Override
         public void undo() {
-            SwtUiThreadDispatcher.runOnUiThread(gefCommand::undo);
+            standing.remove(gefCommand);
+            onUiThread(gefCommand::undo);
         }
     }
 
@@ -15068,7 +15023,7 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
     /**
      * Stores a proposal: it holds a <strong>deferred rebuild handle</strong> ({@code rebuild}) plus a
      * {@link StalenessCapture} over {@code targetIds}. Most callers pass a handle that re-invokes the
-     * same {@code prepareXxx(...)} against the current model at approve-time; the fourteen
+     * same {@code prepareXxx(...)} against the current model at approve-time; the eighteen
      * reviewed-or-reject sites pass one returning the already-built compound, and for those the tracked
      * set is the only staleness check there is. The propose-time {@code entity}/{@code effectDescription}/{@code
      * intent} still feed the card unchanged. The caller computes the card's
@@ -15265,7 +15220,8 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
             return new UndoRedoResultDto(steps, state.labels().size(), state.labels(), state.canUndo(),
                     state.canRedo(), state.blockedReason());
         } catch (MutationException e) {
-            if (e instanceof AgentAuthoredCompoundCommand.StackStepFailed) {
+            if (e instanceof AgentAuthoredCompoundCommand.StackStepFailed failed
+                    && !(failed.isNotRedone() && failed.getDoneBefore().isEmpty())) { // else nothing changed
                 bumpVersion();
             }
             throw new ModelAccessException(e.getMessage(), ErrorCode.MUTATION_FAILED, null, e.getSuggestedCorrection(), null);
@@ -15522,32 +15478,6 @@ public class ArchiModelAccessorImpl implements ArchiModelAccessor, PropertyChang
                             + "bendpoints ({x, y}), not both",
                     null);
         }
-    }
-
-    /**
-     * Recursively collects IDs of all descendant view objects and their connections
-     * within a container (group). Used to report cascadeIds when removing groups.
-     */
-    private List<String> collectDescendantIds(IDiagramModelContainer container) {
-        List<String> ids = new ArrayList<>();
-        for (IDiagramModelObject child : container.getChildren()) {
-            ids.add(child.getId());
-            // Collect connection IDs from source/target connections
-            for (Object conn : child.getSourceConnections()) {
-                if (conn instanceof IDiagramModelConnection dc) {
-                    ids.add(dc.getId());
-                }
-            }
-            for (Object conn : child.getTargetConnections()) {
-                if (conn instanceof IDiagramModelConnection dc) {
-                    ids.add(dc.getId());
-                }
-            }
-            if (child instanceof IDiagramModelContainer nested) {
-                ids.addAll(collectDescendantIds(nested));
-            }
-        }
-        return ids;
     }
 
     // ---- Image management ----

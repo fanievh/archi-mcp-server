@@ -2,6 +2,7 @@ package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -14,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +34,7 @@ import com.archimatetool.model.FolderType;
 import com.archimatetool.model.IAccessRelationship;
 import com.archimatetool.model.IArchimateDiagramModel;
 import com.archimatetool.model.IArchimateElement;
+import com.archimatetool.model.util.ArchimateModelUtils;
 import com.archimatetool.model.IArchimateFactory;
 import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IArchimateRelationship;
@@ -50,12 +53,15 @@ import com.archimatetool.model.IProfile;
 import com.archimatetool.model.ITextAlignment;
 import com.archimatetool.editor.model.IEditorModelManager;
 
+import net.vheerden.archi.mcp.handlers.ViewPlacementHandler;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.HandlerRegistrar;
 import net.vheerden.archi.mcp.handlers.SearchHandler;
 import net.vheerden.archi.mcp.handlers.ToolAccess;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.session.SessionManager;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
+import net.vheerden.archi.mcp.response.dto.StructuredWarningCodes;
 import net.vheerden.archi.mcp.response.dto.AddToViewResultDto;
 import net.vheerden.archi.mcp.response.dto.AdjustViewSpacingResultDto;
 import net.vheerden.archi.mcp.response.dto.ArrangeGroupsResultDto;
@@ -138,9 +144,17 @@ public class EffectiveStateContractTest {
      * response echoing the request could not have produced) -&gt; 30 (arrange-groups reports where
      * each container it positioned actually landed, read back from the model after the write; the
      * count it used to report alone was what let a run that skipped fifteen containers still read
-     * as a success).</p>
+     * as a success) -&gt; 20 (the ten create, clone, move and update tools whose immediate and
+     * approved replies are now read back from the model after the write, each with an oracle per
+     * path it takes) -&gt; 14 (the six deletion and removal tools, whose counts are now measured
+     * from the model before and after the write rather than projected, and whose removed ids are
+     * proven gone by a fresh read) -&gt; 2 (the twelve placement, layout and spacing tools, every
+     * rectangle of whose replies is now compared with the model on the immediate, approved and
+     * queued paths, the spacing loop run through the accessor's headless seams) -&gt; 0 (undo and
+     * redo, whose stack fields are now compared with the stack and whose step is proven on the
+     * model; every mutating tool now has an oracle).</p>
      */
-    private static final int GAP_ENTRY_CEILING = 30;
+    private static final int GAP_ENTRY_CEILING = 0;
 
     /**
      * Tools that mutate nothing, so the invariant does not apply. Batch-mode and session-mode
@@ -159,7 +173,22 @@ public class EffectiveStateContractTest {
      * method below re-reads the model and compares — never a claim that the tool "looks fine".
      */
     private static final Set<String> ORACLE_COVERED = Set.of(
+            "redo",
+            "undo",
+            "add-group-to-view",
+            "add-image-to-view",
+            "add-note-to-view",
+            "add-view-reference-to-view",
+            "apply-element-spacing-recommendations",
+            "apply-group-spacing-recommendations",
+            "apply-positions",
+            "apply-spacing-recommendations",
+            "auto-connect-view",
+            "auto-layout-and-route",
+            "layout-flat-view",
+            "optimize-group-order",
             "add-connection-to-view",
+            "add-image-to-model",
             "add-to-view",
             "adjust-view-spacing",
             "arrange-groups",
@@ -167,16 +196,33 @@ public class EffectiveStateContractTest {
             "bulk-mutate",
             "layout-within-group",
             "merge-elements",
+            "remove-from-view",
             "change-element-type",
             "change-relationship-type",
+            "clear-view",
+            "clone-view",
+            "create-element",
             "create-folder",
+            "create-model",
+            "create-relationship",
             "create-specialization",
+            "create-view",
+            "delete-element",
+            "delete-folder",
             "delete-relationship",
+            "delete-specialization",
+            "delete-view",
+            "get-or-create-element",
+            "move-to-folder",
+            "search-and-create",
             "resize-elements-to-fit",
+            "save-model",
             "update-element",
             "update-folder",
+            "update-model",
             "update-relationship",
             "update-specialization",
+            "update-view",
             "update-view-connection",
             "update-view-object");
 
@@ -278,7 +324,36 @@ public class EffectiveStateContractTest {
             }
         };
         dispatcher.setApprovalModeProvider(() -> false);
-        accessor = new ArchiModelAccessorImpl(stubModelManager, dispatcher);
+        accessor = new HeadlessSeamAccessor(stubModelManager, dispatcher);
+    }
+
+    /**
+     * The real accessor through its two headless seams, so every tool runs here rather than only
+     * the ones that need neither. The spacing loop executes each trial step itself rather than
+     * through the dispatcher, so its step is rebuilt as a plain compound, as the dispatcher's is;
+     * and Archi's relationship rule, which cannot load without an OSGi platform, is answered for
+     * the one relationship type ArchiMate allows between any two elements.
+     */
+    static final class HeadlessSeamAccessor extends ArchiModelAccessorImpl {
+        HeadlessSeamAccessor(IEditorModelManager manager, MutationDispatcher dispatcher) {
+            super(manager, dispatcher);
+        }
+
+        @Override
+        Command loopCommand(Command merged) {
+            return AccessorViewFixture.plain(merged);
+        }
+
+        @Override
+        void onUiThread(Runnable step) {
+            step.run();
+        }
+
+        @Override
+        boolean validRelationship(org.eclipse.emf.ecore.EClass source, org.eclipse.emf.ecore.EClass target,
+                org.eclipse.emf.ecore.EClass type) {
+            return type == com.archimatetool.model.IArchimatePackage.eINSTANCE.getAssociationRelationship();
+        }
     }
 
     @After
@@ -454,6 +529,66 @@ public class EffectiveStateContractTest {
                 result.containsKey("viewObjectId"));
         assertFalse("the entity's geometry must NOT appear at the top level of 'result'",
                 result.containsKey("x"));
+    }
+
+    /**
+     * The seven layout and spacing tools, for what they move without arranging it: a note anchored to a
+     * group is carried along, and the served reply must name it at the rectangle the model holds. Read from
+     * the reply itself, applied and then approved, because each path builds its own.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void shouldNameTheAnchoredNoteItCarried_whenALayoutOrSpacingToolMovesItsTarget() throws Exception {
+        Map<String, Map<String, Object>> calls = new java.util.LinkedHashMap<>();
+        calls.put("layout-within-group", Map.of("groupViewObjectId", "vo-Lower", "arrangement", "column",
+                "autoResize", true));
+        calls.put("arrange-groups", Map.of("arrangement", "row"));
+        calls.put("layout-flat-view", Map.of("arrangement", "row"));
+        calls.put("adjust-view-spacing", Map.of("interElementDelta", 40, "interGroupDelta", 30));
+        calls.put("apply-element-spacing-recommendations", Map.of());
+        calls.put("apply-group-spacing-recommendations", Map.of());
+        calls.put("apply-spacing-recommendations", Map.of());
+        for (Map.Entry<String, Map<String, Object>> call : calls.entrySet()) {
+            String tool = call.getKey();
+            for (boolean approval : new boolean[] {false, true}) {
+                AccessorViewFixture bands = new AccessorViewFixture(HeadlessSeamAccessor::new);
+                try {
+                    IDiagramModelObject note = bands.note("Anchored", null,
+                            bands.twoBands(tool.equals("apply-group-spacing-recommendations")), 15, 25);
+                    IBounds before = note.getBounds();
+                    bands.dispatcher.setApprovalModeProvider(() -> approval);
+                    CommandRegistry registry = new CommandRegistry();
+                    new ViewPlacementHandler(bands.accessor, new ResponseFormatter(), registry, null).registerTools();
+                    Map<String, Object> args = new java.util.HashMap<>(call.getValue());
+                    args.put("viewId", bands.viewId());
+
+                    Map<String, Object> entity = (Map<String, Object>) invokeTool(registry, tool, args).get("result");
+                    if (approval) {
+                        entity = (Map<String, Object>) entity.get("preview");
+                        PendingProposal card = bands.dispatcher.getPendingProposals(HANDLER_SESSION).get(0);
+                        Object approved = bands.dispatcher.approveProposal(HANDLER_SESSION, card.proposalId()).entity();
+                        assertCarried(tool + " approved", note, new com.fasterxml.jackson.databind.ObjectMapper()
+                                .convertValue(approved, Map.class));
+                    }
+                    assertCarried(tool, note, entity);
+                    assertFalse(tool + ": the fixture must move the note", before.getX() == note.getBounds().getX()
+                            && before.getY() == note.getBounds().getY());
+                } finally {
+                    bands.dispose();
+                }
+            }
+        }
+    }
+
+    private static void assertCarried(String tool, IDiagramModelObject note, Map<?, ?> entity) {
+        Map<?, ?> holder = entity.get("adjustResult") instanceof Map<?, ?> adjusted ? adjusted : entity;
+        List<?> rows = holder.get("movedObjects") instanceof List<?> moved ? moved.stream()
+                .filter(row -> note.getId().equals(((Map<?, ?>) row).get("viewObjectId"))).toList() : List.of();
+        assertEquals(tool + " must name the note once: " + holder.get("movedObjects"), 1, rows.size());
+        Map<?, ?> row = (Map<?, ?>) rows.get(0);
+        IBounds held = note.getBounds();
+        assertEquals(tool, List.of(held.getX(), held.getY(), held.getWidth(), held.getHeight()),
+                List.of(row.get("newX"), row.get("newY"), row.get("newWidth"), row.get("newHeight")));
     }
 
     /**
@@ -973,7 +1108,7 @@ public class EffectiveStateContractTest {
                 null, null);
 
         AutoLayoutAndRouteResultDto dto = accessor.autoLayoutAndRoute(SESSION, view.getId(),
-                "grouped", "DOWN", 50, null, null).entity();
+                "grouped", "DOWN", 50, null, null, null).entity();
 
         assertFalse("fixture must actually make the descent re-size a leaf, or this oracle proves "
                 + "nothing", dto.resizedElements().isEmpty());
@@ -1568,6 +1703,33 @@ public class EffectiveStateContractTest {
     }
 
     /**
+     * update-view-object moving an object to another parent reports the parent and the geometry the
+     * model holds afterwards, read back from the object rather than from the request: no x or y is
+     * given, so the relative position the response carries can only come from the write.
+     */
+    @Test
+    public void shouldReportTheParentAndBoundsTheModelHolds_whenUpdateViewObjectMovesAnObject() throws Exception {
+        CommandRegistry registry = registryOverLiveAccessor();
+        String groupId = accessor.addGroupToView(HANDLER_SESSION, view.getId(), "Destination",
+                200, 100, 300, 300, null, null, null).entity().viewObjectId();
+        String objectId = accessor.addToView(HANDLER_SESSION, view.getId(), "actor-1",
+                260, 180, 120, 55, false, null, null, null).entity().viewObject().viewObjectId();
+
+        Map<String, Object> envelope = invokeTool(registry, "update-view-object", Map.of(
+                "viewObjectId", objectId, "parentViewObjectId", groupId));
+
+        IDiagramModelObject moved = find(view, objectId);
+        assertEquals("the object now sits in the group", groupId,
+                ((IDiagramModelObject) moved.eContainer()).getId());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) envelope.get("result");
+        assertEquals(groupId, result.get("parentViewObjectId"));
+        assertEquals(moved.getBounds().getX(), ((Number) result.get("x")).intValue());
+        assertEquals(moved.getBounds().getY(), ((Number) result.get("y")).intValue());
+        assertEquals("relative to the group, the absolute position kept", 60, moved.getBounds().getX());
+    }
+
+    /**
      * The batched arm of the same field, on the wire. Inside a batch nothing has executed, so the
      * growth this reports is a projection — and a projection presented at the top level of
      * {@code result} would be read by an agent as geometry the model already holds.
@@ -2154,13 +2316,267 @@ public class EffectiveStateContractTest {
                 + envelope, "Rewritten", result.get("documentation"));
         assertEquals("the untouched name must be reported from the model, and the request never "
                 + "mentioned it. Response was: " + envelope, "Serves", result.get("name"));
-        assertEquals("the property the model holds must be reported, and the request never "
-                + "mentioned it — an echo cannot invent it. Response was: " + envelope,
-                List.of(Map.of("key", "owner", "value", "treasury")), result.get("properties"));
+        // A compact reply leaves out the properties the request did not touch, so the property cannot be
+        // the proof here; the untouched name and the endpoint names are.
+        assertFalse("untouched properties are left out of a compact change reply. Response was: "
+                + envelope, result.containsKey("properties"));
+        assertEquals("treasury", rel.getProperties().get(0).getValue());
         assertEquals("the source endpoint must be named, not left as an opaque id. Response was: "
                 + envelope, "Contract Actor", result.get("sourceName"));
         assertEquals("the target endpoint must be named, not left as an opaque id. Response was: "
                 + envelope, "Peer Actor", result.get("targetName"));
+    }
+
+    /**
+     * A rename touches only the name, so the change reply leaves out the documentation and properties the
+     * element holds, standalone and through {@code bulk-mutate} alike; a long documentation is not echoed.
+     */
+    @Test
+    public void shouldLeaveOutUntouchedDocumentationAndProperties_whenAnElementIsRenamed() throws Exception {
+        IArchimateElement actor = (IArchimateElement) ArchimateModelUtils.getObjectByID(model, "actor-1");
+        actor.setDocumentation("d".repeat(1200));
+        com.archimatetool.model.IProperty owner = IArchimateFactory.eINSTANCE.createProperty();
+        owner.setKey("owner");
+        owner.setValue("treasury");
+        actor.getProperties().add(owner);
+
+        Map<String, Object> standalone = resultOf(invokeTool(registryOverLiveAccessor(), "update-element",
+                Map.of("id", "actor-1", "name", "Renamed once")));
+        Map<String, Object> bulk = nested(bulkOperationAt(invokeTool(registryOverLiveAccessor(), "bulk-mutate",
+                Map.of("operations", List.of(Map.of("tool", "update-element",
+                        "params", Map.of("id", "actor-1", "name", "Renamed twice"))))), 0), "effectiveElement");
+
+        for (Map<String, Object> reply : List.of(standalone, bulk)) {
+            assertFalse("untouched documentation must be left out: " + reply, reply.containsKey("documentation"));
+            assertFalse("untouched properties must be left out: " + reply, reply.containsKey("properties"));
+        }
+        assertEquals("Renamed once", standalone.get("name"));
+        assertEquals("Renamed twice", bulk.get("name"));
+    }
+
+    /**
+     * A field the call touched is reported with the value the model holds, standalone and in bulk; the
+     * properties are the whole stored list, including one the call did not name.
+     */
+    @Test
+    public void shouldReportTouchedFieldsAsStored_standaloneAndInBulk() throws Exception {
+        IArchimateElement actor = (IArchimateElement) ArchimateModelUtils.getObjectByID(model, "actor-1");
+        com.archimatetool.model.IProperty kept = IArchimateFactory.eINSTANCE.createProperty();
+        kept.setKey("kept");
+        kept.setValue("");
+        actor.getProperties().add(kept);
+
+        Map<String, Object> standalone = resultOf(invokeTool(registryOverLiveAccessor(), "update-element",
+                Map.of("id", "actor-1", "documentation", "Stored text", "properties", Map.of("owner", "ops"))));
+        Map<String, Object> bulk = nested(bulkOperationAt(invokeTool(registryOverLiveAccessor(), "bulk-mutate",
+                Map.of("operations", List.of(Map.of("tool", "update-element",
+                        "params", Map.of("id", "actor-1", "documentation", "Bulk text"))))), 0), "effectiveElement");
+
+        assertEquals("Stored text", standalone.get("documentation"));
+        assertEquals(List.of(Map.of("key", "kept", "value", ""), Map.of("key", "owner", "value", "ops")),
+                standalone.get("properties"));
+        assertEquals("Bulk text", bulk.get("documentation"));
+        assertFalse("properties untouched in the bulk call: " + bulk, bulk.containsKey("properties"));
+    }
+
+    /**
+     * A call that sends an empty documentation touched the field, so the compact reply carries it, as the
+     * model holds it after the write: an element with no documentation reports {@code ""}, not an absent key.
+     */
+    @Test
+    public void shouldReportTheStoredDocumentation_whenUpdateElementSendsAnEmptyOne() throws Exception {
+        IArchimateElement actor = (IArchimateElement) ArchimateModelUtils.getObjectByID(model, "actor-1");
+        actor.setDocumentation("");
+
+        Map<String, Object> reply = resultOf(invokeTool(registryOverLiveAccessor(), "update-element",
+                Map.of("id", "actor-1", "name", "Renamed", "documentation", "")));
+
+        assertTrue("a documentation the call sent must be on the wire: " + reply, reply.containsKey("documentation"));
+        assertEquals("", reply.get("documentation"));
+        assertEquals(actor.getDocumentation(), reply.get("documentation"));
+    }
+
+    /**
+     * The server stores something other than the request when a property key appears twice on the element:
+     * only the first occurrence is updated. The compact reply must report that stored list, both entries,
+     * not the single value the request named. (The accessor normalises no documentation or property value,
+     * so this duplicate-key rule and the null-removes rule are the adjusted values there are.)
+     */
+    @Test
+    public void shouldReportTheStoredProperties_whenTheServerAppliesThemDifferentlyFromTheRequest()
+            throws Exception {
+        IArchimateElement actor = (IArchimateElement) ArchimateModelUtils.getObjectByID(model, "actor-1");
+        for (String value : List.of("first", "second")) {
+            com.archimatetool.model.IProperty dup = IArchimateFactory.eINSTANCE.createProperty();
+            dup.setKey("dup");
+            dup.setValue(value);
+            actor.getProperties().add(dup);
+        }
+        com.archimatetool.model.IProperty gone = IArchimateFactory.eINSTANCE.createProperty();
+        gone.setKey("gone");
+        gone.setValue("x");
+        actor.getProperties().add(gone);
+        Map<String, Object> props = new java.util.HashMap<>();
+        props.put("dup", "updated");
+        props.put("gone", null);
+
+        Map<String, Object> reply = resultOf(invokeTool(registryOverLiveAccessor(), "update-element",
+                Map.of("id", "actor-1", "properties", props)));
+
+        assertEquals(List.of(Map.of("key", "dup", "value", "updated"), Map.of("key", "dup", "value", "second")),
+                reply.get("properties"));
+        assertFalse("untouched documentation is left out: " + reply, reply.containsKey("documentation"));
+    }
+
+    /** update-relationship: touched properties are reported as stored; the untouched documentation is left out. */
+    @Test
+    public void shouldReportTouchedAndLeaveOutUntouched_whenUpdateRelationshipSetsProperties() throws Exception {
+        IArchimateRelationship rel = fixtureRelationship();
+        rel.setDocumentation("Original docs");
+        com.archimatetool.model.IProperty kept = IArchimateFactory.eINSTANCE.createProperty();
+        kept.setKey("kept");
+        kept.setValue("k");
+        rel.getProperties().add(kept);
+
+        Map<String, Object> reply = resultOf(invokeTool(registryOverLiveAccessor(), "update-relationship",
+                Map.of("id", "rel-1", "properties", Map.of("owner", "ops"))));
+
+        assertEquals(List.of(Map.of("key", "kept", "value", "k"), Map.of("key", "owner", "value", "ops")),
+                reply.get("properties"));
+        assertFalse("untouched documentation is left out: " + reply, reply.containsKey("documentation"));
+        assertEquals("Original docs", rel.getDocumentation());
+    }
+
+    /** update-view: touched documentation is reported as stored; the untouched properties are left out. */
+    @Test
+    public void shouldReportTouchedAndLeaveOutUntouched_whenUpdateViewSetsDocumentation() throws Exception {
+        com.archimatetool.model.IProperty kept = IArchimateFactory.eINSTANCE.createProperty();
+        kept.setKey("kept");
+        kept.setValue("k");
+        view.getProperties().add(kept);
+        view.setDocumentation("Old view docs");
+
+        Map<String, Object> reply = resultOf(invokeTool(registryOverLiveAccessor(), "update-view",
+                Map.of("viewId", "view-1", "documentation", "New view docs")));
+
+        assertEquals("New view docs", reply.get("documentation"));
+        assertEquals("New view docs", view.getDocumentation());
+        assertFalse("untouched properties are left out: " + reply, reply.containsKey("properties"));
+        assertEquals("k", view.getProperties().get(0).getValue());
+
+        Map<String, Object> second = resultOf(invokeTool(registryOverLiveAccessor(), "update-view",
+                Map.of("viewId", "view-1", "properties", Map.of("owner", "ops"))));
+        // A view reports its properties as a key-to-value object, not a list of entries.
+        assertEquals(Map.of("kept", "k", "owner", "ops"), second.get("properties"));
+        assertFalse("untouched documentation is left out: " + second, second.containsKey("documentation"));
+    }
+
+    /**
+     * In bulk, each row is narrowed by its own operation's params. With a failed operation first, the rows
+     * after it must still pair with the right params: a name-only update-relationship leaves out documentation
+     * and properties, and a documentation-only one reports the stored documentation.
+     */
+    @Test
+    public void shouldNarrowEachBulkRowByItsOwnOperation_whenAnEarlierOperationFailed() throws Exception {
+        IArchimateRelationship rel = fixtureRelationship();
+        rel.setDocumentation("Original docs");
+        com.archimatetool.model.IProperty owner = IArchimateFactory.eINSTANCE.createProperty();
+        owner.setKey("owner");
+        owner.setValue("treasury");
+        rel.getProperties().add(owner);
+
+        Map<String, Object> envelope = invokeTool(registryOverLiveAccessor(), "bulk-mutate", Map.of(
+                "continueOnError", true,
+                "operations", List.of(
+                        Map.of("tool", "update-element", "params", Map.of("id", "no-such-element", "name", "X")),
+                        Map.of("tool", "update-relationship", "params", Map.of("id", "rel-1", "name", "Renamed")),
+                        Map.of("tool", "update-relationship",
+                                "params", Map.of("id", "rel-1", "documentation", "Stored docs")))));
+
+        Map<String, Object> nameOnly = null;
+        Map<String, Object> docOnly = null;
+        for (Map<String, Object> row : bulkRows(envelope)) {
+            if (Integer.valueOf(1).equals(row.get("index"))) {
+                nameOnly = nested(row, "effectiveRelationship");
+            } else if (Integer.valueOf(2).equals(row.get("index"))) {
+                docOnly = nested(row, "effectiveRelationship");
+            }
+        }
+        assertNotNull("row 1 must be reported: " + envelope, nameOnly);
+        assertNotNull("row 2 must be reported: " + envelope, docOnly);
+        assertEquals("Renamed", nameOnly.get("name"));
+        assertFalse("untouched documentation left out: " + nameOnly, nameOnly.containsKey("documentation"));
+        assertFalse("untouched properties left out: " + nameOnly, nameOnly.containsKey("properties"));
+        assertEquals("Stored docs", docOnly.get("documentation"));
+        assertEquals(rel.getDocumentation(), docOnly.get("documentation"));
+        assertFalse("untouched properties left out: " + docOnly, docOnly.containsKey("properties"));
+    }
+
+    /**
+     * A compact row names its entity in {@code entityId} only; the report beside it leaves the copy out. The
+     * same call with full replies keeps all three copies, and putting the id back into the compact report must
+     * give the full one, so nothing else may differ. Every operation sets the documentation and properties it
+     * could leave out, so the two replies have no other reason to differ.
+     */
+    @Test
+    public void shouldGiveARowsIdOnceInACompactReplyAndTwiceInAFullOne_whenBulkUpdatesEachKind() throws Exception {
+        String relationshipId = fixtureRelationship().getId();
+        String connectionId = parityConnection("id-once");
+        Map<String, Object> call = Map.of("operations", List.of(
+                Map.of("tool", "update-element", "params", Map.of("id", "actor-1", "documentation", "Docs",
+                        "properties", Map.of("owner", "ops"))),
+                Map.of("tool", "update-relationship", "params", Map.of("id", relationshipId,
+                        "documentation", "Docs", "properties", Map.of("owner", "ops"))),
+                Map.of("tool", "update-view-connection", "params", Map.of("viewConnectionId", connectionId,
+                        "lineColor", "#D35400"))));
+        CommandRegistry registry = registryOverLiveAccessor();
+        List<Map<String, Object>> compact = bulkRows(invokeTool(registry, "bulk-mutate", call));
+        registry.setFullReplies(true);
+        List<Map<String, Object>> full = bulkRows(invokeTool(registry, "bulk-mutate", call));
+
+        List<String> ids = List.of("actor-1", relationshipId, connectionId);
+        List<String> reports = List.of("effectiveElement", "effectiveRelationship", "effectiveConnection");
+        List<String> idFields = List.of("id", "id", "viewConnectionId");
+        for (int i = 0; i < ids.size(); i++) {
+            Map<String, Object> compactReport = nested(compact.get(i), reports.get(i));
+            Map<String, Object> fullReport = nested(full.get(i), reports.get(i));
+            assertEquals(ids.get(i), compact.get(i).get("entityId"));
+            assertEquals(ids.get(i), full.get(i).get("entityId"));
+            assertEquals("full replies keep the copy", ids.get(i), fullReport.get(idFields.get(i)));
+            assertFalse("a compact report repeats the row's id: " + compactReport,
+                    compactReport.containsKey(idFields.get(i)));
+
+            Map<String, Object> restored = new LinkedHashMap<>(compactReport);
+            restored.put(idFields.get(i), ids.get(i));
+            assertEquals("only the row's own id may be left out", fullReport, restored);
+        }
+        assertTrue("a connection's other ids stay: " + compact.get(2), nested(compact.get(2), "effectiveConnection")
+                .keySet().containsAll(List.of("relationshipId", "sourceViewObjectId", "targetViewObjectId")));
+        assertTrue("a relationship's ends stay: " + compact.get(1), nested(compact.get(1), "effectiveRelationship")
+                .keySet().containsAll(List.of("sourceId", "targetId")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> bulkRows(Map<String, Object> envelope) {
+        // A call with a failed operation lists the ones that ran under 'succeeded'; otherwise under 'operations'.
+        Map<String, Object> result = resultOf(envelope);
+        Object rows = result.containsKey("succeeded") ? result.get("succeeded") : result.get("operations");
+        assertTrue("expected bulk rows: " + envelope, rows instanceof List);
+        return (List<Map<String, Object>>) rows;
+    }
+
+    /** The full reply is the v1.10 change reply: untouched documentation and properties are echoed. */
+    @Test
+    public void shouldEchoUntouchedFields_whenFullRepliesAreOn() throws Exception {
+        IArchimateElement actor = (IArchimateElement) ArchimateModelUtils.getObjectByID(model, "actor-1");
+        actor.setDocumentation("Kept docs");
+        CommandRegistry registry = registryOverLiveAccessor();
+        registry.setFullReplies(true);
+
+        Map<String, Object> envelope = invokeTool(registry, "update-element", Map.of("id", "actor-1", "name", "N"));
+
+        assertEquals("Kept docs", resultOf(envelope).get("documentation"));
+        assertTrue("the full reply keeps nextSteps: " + envelope, envelope.containsKey("nextSteps"));
     }
 
     /**
@@ -2212,10 +2628,12 @@ public class EffectiveStateContractTest {
         Map<String, Object> throughBulk = relationshipReportOf(bulkUpdateRelationship(
                 Map.of("id", "rel-1", "documentation", "through bulk")));
 
+        Set<String> expected = new java.util.LinkedHashSet<>(standalone.keySet());
+        assertTrue("the standalone reply names the relationship", expected.remove("id"));
         assertEquals("the standalone response and the bulk effectiveRelationship must carry the "
-                + "same leaf key set for the same operation; standalone=" + standalone.keySet()
-                + " bulk=" + throughBulk.keySet(),
-                standalone.keySet(), throughBulk.keySet());
+                + "same leaf key set for the same operation, the id aside, which the bulk row gives as "
+                + "entityId; standalone=" + standalone.keySet() + " bulk=" + throughBulk.keySet(),
+                expected, throughBulk.keySet());
         assertTrue("and that shared key set must actually include the documentation this story "
                 + "added; it was: " + standalone.keySet(),
                 standalone.keySet().containsAll(
@@ -2258,9 +2676,9 @@ public class EffectiveStateContractTest {
         Map<?, ?> preview = (Map<?, ?>) result.get("preview");
         assertEquals("the preview must describe the relationship the call named",
                 "rel-1", preview.get("id"));
-        assertEquals("and must carry the pre-update documentation, which is what the description "
+        assertEquals("and must carry the documentation the commit wrote, which is what the description "
                 + "promises a batched caller. Preview was: " + preview,
-                "Original docs", preview.get("documentation"));
+                rel.getDocumentation(), preview.get("documentation"));
         assertEquals("and the endpoint names, so the batched shape matches the immediate one",
                 "Contract Actor", preview.get("sourceName"));
     }
@@ -2374,6 +2792,1218 @@ public class EffectiveStateContractTest {
             }
         }
         throw new AssertionError("fixture relationship rel-1 missing from the model");
+    }
+
+    // ---- The post-write read-back: every path a CRUD tool supports ----------------------------
+
+    /**
+     * {@code create-element} on each path it takes. Immediate and approved replies must name the
+     * element the model now holds; a queued reply is a preview, and must equal the element the
+     * model holds once the batch commits. Bulk is held by the parity axis below.
+     */
+    @Test
+    public void shouldReplyWithTheElementTheModelHolds_onEveryPathCreateElementTakes() throws Exception {
+        Map<String, Object> args = new LinkedHashMap<>(Map.of("type", "BusinessActor",
+                "name", "Made Now", "specialization", "Made Spec", "documentation", "Made docs"));
+        assertConceptMatchesModel("create-element immediate", immediateReply("create-element", args));
+
+        args.put("name", "Made Approved");
+        assertConceptMatchesModel("create-element approved", approvedReply("create-element", args));
+
+        args.put("name", "Made Queued");
+        assertConceptMatchesModel("create-element queued", committedPreview("create-element", args));
+    }
+
+    /**
+     * {@code get-or-create-element} and {@code search-and-create} create through the same accessor
+     * call, so each is asserted on the paths its own handler shapes: the element sits under
+     * {@code element} immediately and once queued, and under {@code preview.element} for approval.
+     */
+    @Test
+    public void shouldReplyWithTheElementTheModelHolds_whenADiscoveryToolCreatesIt() throws Exception {
+        assertConceptMatchesModel("get-or-create-element immediate", nested(immediateReply(
+                "get-or-create-element", Map.of("type", "BusinessRole", "name", "Fresh Role")), "element"));
+        assertConceptMatchesModel("search-and-create immediate", nested(immediateReply(
+                "search-and-create", Map.of("query", "zzz-nothing-matches", "createType", "BusinessRole",
+                        "createName", "Searched Role")), "element"));
+        assertConceptMatchesModel("get-or-create-element approved", approvedReply(
+                "get-or-create-element", Map.of("type", "BusinessRole", "name", "Approved Role")));
+
+        for (String tool : List.of("get-or-create-element", "search-and-create")) {
+            Map<String, Object> args = tool.equals("get-or-create-element")
+                    ? Map.of("type", "BusinessRole", "name", "Queued Role A")
+                    : Map.of("query", "zzz-still-nothing", "createType", "BusinessRole",
+                            "createName", "Queued Role B");
+            dispatcher.beginBatch(HANDLER_SESSION, "queued " + tool);
+            Map<String, Object> result;
+            try {
+                result = resultOf(invokeTool(registryOverLiveAccessor(), tool, args));
+            } finally {
+                dispatcher.endBatch(HANDLER_SESSION, true);
+            }
+            // These two tools publish a split batch shape (their descriptions say so): the element
+            // is a sibling of the preview, which holds only the action marker.
+            assertTrue(tool + ": the queued reply must carry its batch sibling. Result was: " + result,
+                    result.containsKey("batch"));
+            assertConceptMatchesModel(tool + " queued", nested(result, "element"));
+        }
+    }
+
+    /** {@code create-relationship} on each path; the reply names the relationship the model holds. */
+    @Test
+    public void shouldReplyWithTheRelationshipTheModelHolds_onEveryPathCreateRelationshipTakes()
+            throws Exception {
+        assertConceptMatchesModel("create-relationship immediate", immediateReply("create-relationship",
+                Map.of("type", "AssociationRelationship", "sourceId", "actor-1", "targetId", "actor-3",
+                        "name", "Now", "specialization", "Rel Spec")));
+        assertConceptMatchesModel("create-relationship approved", approvedReply("create-relationship",
+                Map.of("type", "AssociationRelationship", "sourceId", "actor-2", "targetId", "actor-3",
+                        "name", "Approved")));
+        assertConceptMatchesModel("create-relationship queued", committedPreview("create-relationship",
+                Map.of("type", "AssociationRelationship", "sourceId", "actor-1", "targetId", "actor-4",
+                        "name", "Queued")));
+    }
+
+    /** {@code create-view} and {@code clone-view} on each path; the reply names the view the model holds. */
+    @Test
+    public void shouldReplyWithTheViewTheModelHolds_whenAViewIsCreatedOrCloned() throws Exception {
+        view.setViewpoint("layered");
+        view.setDocumentation("Source docs");
+        assertConceptMatchesModel("create-view immediate",
+                immediateReply("create-view", Map.of("name", "Made View", "viewpoint", "layered")));
+        assertConceptMatchesModel("create-view approved",
+                approvedReply("create-view", Map.of("name", "Approved View")));
+        assertConceptMatchesModel("create-view queued",
+                committedPreview("create-view", Map.of("name", "Queued View")));
+        assertConceptMatchesModel("clone-view immediate",
+                immediateReply("clone-view", Map.of("sourceViewId", view.getId(), "newName", "Clone Now")));
+        assertConceptMatchesModel("clone-view approved",
+                approvedReply("clone-view", Map.of("sourceViewId", view.getId(), "newName", "Clone Approved")));
+        assertConceptMatchesModel("clone-view queued",
+                committedPreview("clone-view", Map.of("sourceViewId", view.getId(), "newName", "Clone Queued")));
+    }
+
+    /**
+     * The approved reply of an update. A rebuilt proposal's entity is read before its command runs,
+     * so a reply taken from it names the element as it was before the approval wrote to it.
+     */
+    @Test
+    public void shouldReplyWithTheUpdatedState_whenAnUpdateProposalIsApproved() throws Exception {
+        Map<String, Object> element = approvedReply("update-element",
+                Map.of("id", "actor-1", "name", "Approved Rename"));
+        assertEquals("the approved reply must name the element as the approval left it, not as the "
+                + "proposal found it. Reply was: " + element, "Approved Rename", element.get("name"));
+        assertConceptMatchesModel("update-element approved", element);
+
+        Map<String, Object> viewReply = approvedReply("update-view",
+                Map.of("viewId", view.getId(), "name", "Approved View Rename"));
+        assertEquals("the same for a view. Reply was: " + viewReply, "Approved View Rename",
+                viewReply.get("name"));
+        assertConceptMatchesModel("update-view approved", viewReply);
+    }
+
+    /** {@code update-view} and {@code update-model} on each path. */
+    @Test
+    public void shouldReplyWithTheStateTheModelHolds_whenAViewOrTheModelIsUpdated() throws Exception {
+        assertConceptMatchesModel("update-view immediate", immediateReply("update-view",
+                Map.of("viewId", view.getId(), "documentation", "Now docs")));
+        // A queued update's preview is the entity as the commit leaves it: compared with a fresh read
+        // once the batch has committed.
+        Map<String, Object> queuedView = committedPreview("update-view", Map.of("viewId", view.getId(),
+                "name", "Queued View Rename", "documentation", "Queued docs", "connectionRouterType", "manhattan"));
+        assertEquals("and the queued rename must have landed", "Queued View Rename", view.getName());
+        assertConceptMatchesModel("update-view queued", queuedView);
+        assertEquals("the preview's documentation is the view's now", view.getDocumentation(),
+                queuedView.get("documentation"));
+        assertEquals("and so is its router", "manhattan", queuedView.get("connectionRouterType"));
+        Map<String, Object> queuedElement = committedPreview("update-element",
+                Map.of("id", "actor-1", "name", "Queued Rename", "properties", Map.of("tier", "gold")));
+        assertConceptMatchesModel("update-element queued", queuedElement);
+        assertEquals("the preview's properties are the element's now. Preview was: " + queuedElement,
+                List.of(Map.of("key", "tier", "value", "gold")), queuedElement.get("properties"));
+        assertConceptMatchesModel("update-relationship queued", committedPreview("update-relationship",
+                Map.of("id", "rel-1", "name", "Queued Serves", "documentation", "Queued rel docs")));
+
+        Map<String, Object> now = immediateReply("update-model", Map.of("purpose", "Now purpose"));
+        assertEquals("update-model must report the name the model holds, never supplied here. Reply was: "
+                + now, model.getName(), now.get("name"));
+        Map<String, Object> approved = approvedReply("update-model", Map.of("name", "Approved Model"));
+        assertEquals("the model must hold the approved name", "Approved Model", model.getName());
+        assertEquals("and the approved reply must report it. Reply was: " + approved,
+                model.getName(), approved.get("name"));
+        Map<String, Object> queued = committedPreview("update-model", Map.of("name", "Queued Model"));
+        assertEquals("a queued rename's preview must equal the name the model holds once committed",
+                model.getName(), queued.get("name"));
+    }
+
+    /**
+     * {@code create-model} and {@code save-model}, immediate and approved: neither can be queued. Each reply is
+     * compared with the open model and, for a save, with the file as it is on disk.
+     */
+    @Test
+    public void shouldReplyWithTheModelAndItsFileAsTheyAre_whenAModelIsCreatedOrSaved() throws Exception {
+        java.nio.file.Path root = java.nio.file.Files.createTempDirectory("effective-state").toRealPath();
+        ArchiModelAccessorImpl fixture = accessor;
+        ModelFilesTest.Archi archi = new ModelFilesTest.Archi();
+        dispatcher = new MutationDispatcher(() -> archi.open.isEmpty() ? null : archi.open.get(0));
+        dispatcher.setApprovalModeProvider(() -> false);
+        accessor = new HeadlessSeamAccessor(archi.manager, dispatcher);
+        dispatcher.modelFiles().setArchi(archi);
+        dispatcher.modelFiles().setUiThread(Runnable::run);
+        dispatcher.modelFiles().configure(() -> false, root::toString, () -> root.resolve("state"), false);
+        try {
+            for (String path : List.of("immediate", "approved")) {
+                boolean approve = "approved".equals(path);
+                Map<String, Object> asked = Map.of("name", "Made " + path);
+                Map<String, Object> created = approve ? approvedReply("create-model", asked)
+                        : immediateReply("create-model", asked);
+                assertEquals("exactly one model is open", 1, archi.open.size());
+                IArchimateModel live = archi.open.get(0);
+                assertEquals("create-model " + path + " id", live.getId(), created.get("id"));
+                assertEquals("create-model " + path + " name", live.getName(), created.get("name"));
+
+                Map<String, Object> file = Map.of("file", path + ".archimate");
+                Map<String, Object> saved = approve ? approvedReply("save-model", file)
+                        : immediateReply("save-model", file);
+                assertEquals("save-model " + path + " file", live.getFile().getPath(), saved.get("file"));
+                assertEquals("save-model " + path + " size", live.getFile().length(),
+                        ((Number) saved.get("fileSize")).longValue());
+                assertTrue("something was written", live.getFile().length() > 0);
+                assertEquals("save-model " + path + " unsaved state", archi.isDirty(live), saved.get("dirty"));
+                archi.close(live);
+            }
+        } finally {
+            accessor.dispose();
+            accessor = fixture;
+            try (var files = java.nio.file.Files.walk(root)) {
+                files.sorted(java.util.Comparator.reverseOrder()).forEach(each -> each.toFile().delete());
+            }
+        }
+    }
+
+    /** {@code move-to-folder}: the reported destination is the folder the object now sits in. */
+    @Test
+    public void shouldReportTheFolderTheObjectNowSitsIn_onEveryPathMoveToFolderTakes() throws Exception {
+        String target = parityFolderIn(FolderType.BUSINESS, "Moved Into");
+        for (String path : List.of("immediate", "approved", "queued")) {
+            String actor = parityElement("actor-move-" + path);
+            Map<String, Object> args = Map.of("objectId", actor, "targetFolderId", target);
+            Map<String, Object> reply = switch (path) {
+                case "immediate" -> immediateReply("move-to-folder", args);
+                case "approved" -> approvedReply("move-to-folder", args);
+                default -> committedPreview("move-to-folder", args);
+            };
+            IArchimateElement live = (IArchimateElement) ArchimateModelUtils.getObjectByID(model, actor);
+            assertEquals("move-to-folder " + path + ": the reported destination must be the folder the "
+                    + "element sits in. Reply was: " + reply,
+                    FolderOperations.buildFolderPath((IFolder) live.eContainer()), reply.get("targetFolderPath"));
+            assertEquals("move-to-folder " + path + ": and the element must have moved", target,
+                    ((IFolder) live.eContainer()).getId());
+        }
+    }
+
+    /**
+     * {@code add-image-to-model} writes the archive, not the command stack, so its only path is
+     * immediate. The size it reports must be the size of the image the archive now holds under the
+     * reported path.
+     */
+    @Test
+    public void shouldReportTheImageTheArchiveHolds_whenAnImageIsAddedToTheModel() throws Exception {
+        Map<String, byte[]> archive = new LinkedHashMap<>();
+        model.setAdapter(com.archimatetool.editor.model.IArchiveManager.class,
+                java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {com.archimatetool.editor.model.IArchiveManager.class},
+                        (proxy, method, margs) -> switch (method.getName()) {
+                            case "addImageFromFile" -> {
+                                String path = "images/stored-" + archive.size() + ".png";
+                                archive.put(path, Files.readAllBytes(((File) margs[0]).toPath()));
+                                yield path;
+                            }
+                            case "getBytesFromEntry" -> archive.get(margs[0]);
+                            default -> method.getReturnType() == boolean.class ? Boolean.FALSE : null;
+                        }));
+        Map<String, Object> reply = immediateReply("add-image-to-model", Map.of(
+                "imageData", java.util.Base64.getEncoder().encodeToString(pngBytes(7, 5)),
+                "filename", "tiny.png"));
+
+        byte[] stored = archive.get(reply.get("imagePath"));
+        assertNotNull("the reported path must name an entry the archive holds. Reply was: " + reply, stored);
+        org.eclipse.swt.graphics.ImageData held =
+                new org.eclipse.swt.graphics.ImageData(new java.io.ByteArrayInputStream(stored));
+        assertEquals("the reported width must be the stored image's", held.width, reply.get("width"));
+        assertEquals("the reported height must be the stored image's", held.height, reply.get("height"));
+    }
+
+    /** A PNG of the given size, encoded through SWT's loader so no display is needed. */
+    private static byte[] pngBytes(int width, int height) {
+        org.eclipse.swt.graphics.ImageData data = new org.eclipse.swt.graphics.ImageData(width, height, 24,
+                new org.eclipse.swt.graphics.PaletteData(0xFF0000, 0x00FF00, 0x0000FF));
+        org.eclipse.swt.graphics.ImageLoader loader = new org.eclipse.swt.graphics.ImageLoader();
+        loader.data = new org.eclipse.swt.graphics.ImageData[] {data};
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        loader.save(out, org.eclipse.swt.SWT.IMAGE_PNG);
+        return out.toByteArray();
+    }
+
+    private String parityFolderIn(FolderType root, String name) {
+        IFolder folder = factory.createFolder();
+        folder.setId("folder-" + name.replace(' ', '-'));
+        folder.setName(name);
+        model.getFolder(root).getFolders().add(folder);
+        return folder.getId();
+    }
+
+    /**
+     * The oracle for a concept, view or folder reply: the id it reports resolves in the model, and
+     * every identifying field it reports is the value a fresh read of that object gives.
+     */
+    private void assertConceptMatchesModel(String path, Map<String, Object> reply) {
+        Object id = reply.containsKey("id") ? reply.get("id") : reply.get("entityId");
+        assertNotNull(path + ": the reply must name what it wrote. Reply was: " + reply, id);
+        org.eclipse.emf.ecore.EObject live = ArchimateModelUtils.getObjectByID(model, (String) id);
+        assertNotNull(path + ": the reported id must resolve in the model after the write. Reply was: "
+                + reply, live);
+        Object name = reply.containsKey("name") ? reply.get("name") : reply.get("entityName");
+        if (name != null) {
+            assertEquals(path + ": reported name must be the name the model holds",
+                    ((com.archimatetool.model.INameable) live).getName(), name);
+        }
+        if (live instanceof com.archimatetool.model.IArchimateConcept concept) {
+            if (reply.containsKey("type")) {
+                assertEquals(path + ": reported type", concept.eClass().getName(), reply.get("type"));
+            }
+            IProfile profile = concept.getPrimaryProfile();
+            assertEquals(path + ": reported specialization must be the one the model holds. Reply was: "
+                    + reply, profile == null ? null : profile.getName(), reply.get("specialization"));
+            if (reply.get("documentation") != null) {
+                assertEquals(path + ": reported documentation", concept.getDocumentation(),
+                        reply.get("documentation"));
+            } else {
+                assertTrue(path + ": a reply that leaves documentation out must mean the model holds "
+                        + "none. Reply was: " + reply, concept.getDocumentation().isEmpty());
+            }
+        }
+        if (live instanceof IArchimateDiagramModel liveView) {
+            assertEquals(path + ": reported folder path must be the folder the view sits in. Reply was: "
+                    + reply, FolderOperations.buildFolderPath((IFolder) liveView.eContainer()),
+                    reply.get("folderPath"));
+            String viewpoint = liveView.getViewpoint();
+            assertEquals(path + ": reported viewpoint", viewpoint == null || viewpoint.isEmpty() ? null
+                    : viewpoint, reply.get("viewpointType"));
+        }
+    }
+
+    /** The result of a call made with nothing pending: the immediate path. */
+    private Map<String, Object> immediateReply(String tool, Map<String, Object> args) throws Exception {
+        return resultOf(invokeTool(registryOverLiveAccessor(), tool, args));
+    }
+
+    /**
+     * The preview a queued call replies with, returned once the batch has committed, so the caller
+     * compares it with the model the batch left.
+     */
+    private Map<String, Object> committedPreview(String tool, Map<String, Object> args) throws Exception {
+        CommandRegistry registry = registryOverLiveAccessor();
+        dispatcher.beginBatch(HANDLER_SESSION, "queued " + tool);
+        Map<String, Object> result;
+        try {
+            result = resultOf(invokeTool(registry, tool, args));
+        } finally {
+            dispatcher.endBatch(HANDLER_SESSION, true);
+        }
+        assertTrue(tool + ": a queued reply must carry its batch sibling. Result was: " + result,
+                result.containsKey("batch"));
+        return nested(result, "preview");
+    }
+
+    /**
+     * The reply the human's approval produces: the call is proposed, then approved, and the
+     * entity the approval returns is what the caller compares with the model.
+     */
+    private Map<String, Object> approvedReply(String tool, Map<String, Object> args) throws Exception {
+        CommandRegistry registry = registryOverLiveAccessor();
+        dispatcher.setApprovalModeProvider(() -> true);
+        Map<String, Object> result;
+        try {
+            result = resultOf(invokeTool(registry, tool, args));
+        } finally {
+            dispatcher.setApprovalModeProvider(() -> false);
+        }
+        String proposalId = (String) nested(result, "proposal").get("proposalId");
+        ApprovalResult approved = dispatcher.approveProposal(HANDLER_SESSION, proposalId);
+        Object entity = approved.entity();
+        if (entity instanceof Map<?, ?> map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> asMap = (Map<String, Object>) map;
+            return asMap;
+        }
+        return new com.fasterxml.jackson.databind.ObjectMapper().convertValue(entity,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+    }
+
+    // ---- The post-write read-back: counts, measured against the model ---------------------------
+
+    /** What the whole model holds, by the kinds a deletion's counts name. */
+    private record ModelCount(int elements, int relationships, int views, int folders, int boxes,
+            int connections) {
+        static ModelCount of(IArchimateModel model) {
+            int[] n = new int[6];
+            model.eAllContents().forEachRemaining(each -> {
+                if (each instanceof IArchimateElement) n[0]++;
+                else if (each instanceof IArchimateRelationship) n[1]++;
+                else if (each instanceof com.archimatetool.model.IDiagramModel) n[2]++;
+                else if (each instanceof IFolder) n[3]++;
+                else if (each instanceof IDiagramModelArchimateObject
+                        || each instanceof com.archimatetool.model.IDiagramModelReference) n[4]++;
+                else if (each instanceof IDiagramModelConnection) n[5]++;
+            });
+            return new ModelCount(n[0], n[1], n[2], n[3], n[4], n[5]);
+        }
+    }
+
+    /** A call on one of the three paths a counted tool supports, as the reply its caller reads. */
+    private Map<String, Object> onPath(String path, String tool, Map<String, Object> args) throws Exception {
+        return switch (path) {
+            case "immediate" -> immediateReply(tool, args);
+            case "approved" -> approvedReply(tool, args);
+            default -> committedPreview(tool, args);
+        };
+    }
+
+    private static final List<String> COUNTED_PATHS = List.of("immediate", "approved", "queued");
+
+    /** Two fresh actors, both on the view, joined by a drawn relationship; returns the first actor. */
+    private String drawnPair(String suffix) {
+        String[] ends = parityConnectableEndpoints(suffix);
+        accessor.addConnectionToView(HANDLER_SESSION, view.getId(), ends[0], ends[1], ends[2],
+                null, null, null, null, null);
+        return "actor-conn-from-" + suffix;
+    }
+
+    @Test
+    public void shouldReportWhatTheModelLost_onEveryPathDeleteElementTakes() throws Exception {
+        for (String path : COUNTED_PATHS) {
+            String doomed = drawnPair("del-el-" + path);
+            ModelCount before = ModelCount.of(model);
+            Map<String, Object> reply = onPath(path, "delete-element", Map.of("elementId", doomed));
+            ModelCount after = ModelCount.of(model);
+            assertNull(path + ": the element must be gone", ArchimateModelUtils.getObjectByID(model, doomed));
+            assertEquals(path + ": relationshipsRemoved must be what the model lost. Reply was: " + reply,
+                    before.relationships() - after.relationships(), reply.get("relationshipsRemoved"));
+            assertEquals(path + ": viewReferencesRemoved must be what the views lost. Reply was: " + reply,
+                    before.boxes() - after.boxes(), reply.get("viewReferencesRemoved"));
+            assertEquals(path + ": viewConnectionsRemoved must be what the views lost. Reply was: " + reply,
+                    before.connections() - after.connections(), reply.get("viewConnectionsRemoved"));
+            assertEquals(path + ": the fixture must cascade, or these zeros discriminate nothing", 1,
+                    before.relationships() - after.relationships());
+        }
+    }
+
+    @Test
+    public void shouldReportWhatTheModelLost_onEveryPathDeleteViewTakes() throws Exception {
+        for (String path : COUNTED_PATHS) {
+            IArchimateDiagramModel doomed = factory.createArchimateDiagramModel();
+            doomed.setId("view-doomed-" + path);
+            doomed.setName("Doomed " + path);
+            model.getFolder(FolderType.DIAGRAMS).getElements().add(doomed);
+            String a = accessor.addToView(HANDLER_SESSION, doomed.getId(), "actor-1", 10, 10, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            String b = accessor.addToView(HANDLER_SESSION, doomed.getId(), "actor-2", 10, 200, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            accessor.addConnectionToView(HANDLER_SESSION, doomed.getId(), "rel-1", a, b, null, null, null,
+                    null, null);
+            accessor.addViewReferenceToView(HANDLER_SESSION, view.getId(), doomed.getId(), 700, 700, null,
+                    null, null, null, null);
+            ModelCount before = ModelCount.of(model);
+            Map<String, Object> reply = onPath(path, "delete-view", Map.of("viewId", doomed.getId()));
+            ModelCount after = ModelCount.of(model);
+            assertEquals(path + ": viewConnectionsRemoved must be the connections that went with the view. "
+                    + "Reply was: " + reply, before.connections() - after.connections(),
+                    reply.get("viewConnectionsRemoved"));
+            assertEquals(path + ": viewReferencesRemoved counts only the placeholders other views lost. "
+                    + "Reply was: " + reply, 1, reply.get("viewReferencesRemoved"));
+            assertEquals(path + ": and the view's own boxes went with it, uncounted", 3,
+                    before.boxes() - after.boxes());
+            assertEquals(path + ": no relationship goes with a view", before.relationships(), after.relationships());
+        }
+    }
+
+    @Test
+    public void shouldReportWhatTheModelLost_onEveryPathDeleteFolderTakes() throws Exception {
+        for (String path : COUNTED_PATHS) {
+            String folderId = parityFolderIn(FolderType.BUSINESS, "Doomed Folder " + path);
+            IFolder folder = (IFolder) ArchimateModelUtils.getObjectByID(model, folderId);
+            String doomed = drawnPair("del-folder-" + path);
+            folder.getElements().add((IArchimateElement) ArchimateModelUtils.getObjectByID(model, doomed));
+            IFolder sub = factory.createFolder();
+            sub.setId("sub-" + folderId);
+            sub.setName("Sub");
+            folder.getFolders().add(sub);
+            ModelCount before = ModelCount.of(model);
+            Map<String, Object> reply = onPath(path, "delete-folder",
+                    Map.of("folderId", folderId, "force", true));
+            ModelCount after = ModelCount.of(model);
+            assertEquals(path + ": elementsRemoved. Reply was: " + reply,
+                    before.elements() - after.elements(), reply.get("elementsRemoved"));
+            assertEquals(path + ": relationshipsRemoved. Reply was: " + reply,
+                    before.relationships() - after.relationships(), reply.get("relationshipsRemoved"));
+            assertEquals(path + ": foldersRemoved counts the folders inside, not the subject. Reply was: "
+                    + reply, before.folders() - after.folders() - 1, reply.get("foldersRemoved"));
+            assertEquals(path + ": viewReferencesRemoved. Reply was: " + reply,
+                    before.boxes() - after.boxes(), reply.get("viewReferencesRemoved"));
+            assertEquals(path + ": viewConnectionsRemoved. Reply was: " + reply,
+                    before.connections() - after.connections(), reply.get("viewConnectionsRemoved"));
+        }
+    }
+
+    @Test
+    public void shouldReportWhatTheViewLost_onEveryPathClearViewTakes() throws Exception {
+        for (String path : COUNTED_PATHS) {
+            IArchimateDiagramModel target = factory.createArchimateDiagramModel();
+            target.setId("view-clear-" + path);
+            target.setName("Clear " + path);
+            model.getFolder(FolderType.DIAGRAMS).getElements().add(target);
+            String a = accessor.addToView(HANDLER_SESSION, target.getId(), "actor-1", 10, 10, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            String g = accessor.addGroupToView(HANDLER_SESSION, target.getId(), "G", 300, 0, 300, 300, null,
+                    null, null).entity().viewObjectId();
+            String b = accessor.addToView(HANDLER_SESSION, target.getId(), "actor-2", 10, 30, 120, 55, false,
+                    g, null, null).entity().viewObject().viewObjectId();
+            accessor.addConnectionToView(HANDLER_SESSION, target.getId(), "rel-1", a, b, null, null, null,
+                    null, null);
+            int connectionsBefore = ModelCount.of(model).connections();
+            Map<String, Object> reply = onPath(path, "clear-view", Map.of("viewId", target.getId()));
+            assertTrue(path + ": the view must be empty", target.getChildren().isEmpty());
+            assertEquals(path + ": elementsRemoved counts the top-level objects the view lost. Reply was: "
+                    + reply, 2, reply.get("elementsRemoved"));
+            assertEquals(path + ": nonArchimateObjectsRemoved. Reply was: " + reply, 1,
+                    reply.get("nonArchimateObjectsRemoved"));
+            assertEquals(path + ": connectionsRemoved, nested ones included. Reply was: " + reply,
+                    connectionsBefore - ModelCount.of(model).connections(), reply.get("connectionsRemoved"));
+        }
+    }
+
+    @Test
+    public void shouldReportTheConceptsItCleared_onEveryPathDeleteSpecializationTakes() throws Exception {
+        for (String path : COUNTED_PATHS) {
+            String name = "Doomed Spec " + path;
+            IProfile profile = factory.createProfile();
+            profile.setName(name);
+            profile.setConceptType("BusinessActor");
+            model.getProfiles().add(profile);
+            for (String id : List.of(parityElement("spec-a-" + path), parityElement("spec-b-" + path))) {
+                ((IArchimateElement) ArchimateModelUtils.getObjectByID(model, id)).getProfiles().add(profile);
+            }
+            Map<String, Object> reply = onPath(path, "delete-specialization",
+                    Map.of("name", name, "conceptType", "BusinessActor", "force", true));
+            assertFalse(path + ": the profile must be gone", model.getProfiles().contains(profile));
+            assertEquals(path + ": deleted must be what the model shows. Reply was: " + reply, true,
+                    reply.get("deleted"));
+            assertEquals(path + ": clearedFromConcepts must be the concepts that lost it. Reply was: " + reply,
+                    2, reply.get("clearedFromConcepts"));
+        }
+    }
+
+    /**
+     * {@code remove-from-view} on a group holding two elements, with three connections between and
+     * out of them and a fourth that stays. The reply lists what went in two fields, one per kind;
+     * each id it lists is gone from a fresh read of the view; the approval card counts both kinds;
+     * and one undo puts every connection back where it sat in its ends' lists.
+     */
+    @Test
+    public void shouldReportEachKindItRemoved_andUndoShouldRestoreConnectionOrder_whenAGroupIsRemoved()
+            throws Exception {
+        String g = accessor.addGroupToView(SESSION, view.getId(), "Doomed group", 0, 0, 400, 300, null, null,
+                null).entity().viewObjectId();
+        String a = accessor.addToView(SESSION, view.getId(), "actor-1", 10, 30, 120, 55, false, g, null, null)
+                .entity().viewObject().viewObjectId();
+        String b = accessor.addToView(SESSION, view.getId(), "actor-2", 200, 30, 120, 55, false, g, null, null)
+                .entity().viewObject().viewObjectId();
+        String c = accessor.addToView(SESSION, view.getId(), "actor-3", 600, 30, 120, 55, false, null, null,
+                null).entity().viewObject().viewObjectId();
+        String d = accessor.addToView(SESSION, view.getId(), "actor-4", 600, 300, 120, 55, false, null, null,
+                null).entity().viewObject().viewObjectId();
+        crossRelationship("rel-ac", "actor-1", "actor-3");
+        crossRelationship("rel-bc", "actor-2", "actor-3");
+        crossRelationship("rel-dc", "actor-4", "actor-3");
+        Set<String> connections = new LinkedHashSet<>();
+        connections.add(accessor.addConnectionToView(SESSION, view.getId(), "rel-1", a, b, null, null, null,
+                null, null).entity().viewConnectionId());
+        connections.add(accessor.addConnectionToView(SESSION, view.getId(), "rel-ac", a, c, null, null, null,
+                null, null).entity().viewConnectionId());
+        connections.add(accessor.addConnectionToView(SESSION, view.getId(), "rel-bc", b, c, null, null, null,
+                null, null).entity().viewConnectionId());
+        accessor.addConnectionToView(SESSION, view.getId(), "rel-dc", d, c, null, null, null, null, null);
+        List<String> orderBefore = connectionIds(find(view, c).getTargetConnections());
+
+        dispatcher.setApprovalModeProvider(() -> true);
+        String card;
+        try {
+            card = accessor.removeFromView(SESSION, view.getId(), g).proposalContext().description();
+        } finally {
+            dispatcher.setApprovalModeProvider(() -> false);
+        }
+        assertTrue("the card must count the view objects the removal takes. Card was: " + card,
+                card.contains("2 view objects"));
+        assertTrue("and the connections. Card was: " + card, card.contains("3 attached connections"));
+
+        Map<String, Object> reply = immediateReply("remove-from-view",
+                Map.of("viewId", view.getId(), "viewObjectId", g));
+        assertEquals("descendants are listed apart from connections. Reply was: " + reply,
+                Set.of(a, b), new TreeSet<>(stringList(reply.get("cascadeRemovedViewObjectIds"))));
+        assertEquals("and the connections in their own field. Reply was: " + reply,
+                new TreeSet<>(connections), new TreeSet<>(stringList(reply.get("cascadeRemovedConnectionIds"))));
+        for (String id : stringList(reply.get("cascadeRemovedViewObjectIds"))) {
+            assertNull("a listed view object must be gone from the view: " + id, find(view, id));
+        }
+        for (String id : stringList(reply.get("cascadeRemovedConnectionIds"))) {
+            assertFalse("a listed connection must be gone from the view: " + id,
+                    connectionIds(allConnections()).contains(id));
+        }
+
+        stack.undo();
+        assertEquals("one undo must put each connection back where it sat in its ends' lists",
+                orderBefore, connectionIds(find(view, c).getTargetConnections()));
+    }
+
+    /**
+     * {@code remove-from-view} approved and queued: on a box with a connection, and a line drawn to
+     * that connection, the reply lists both connections, and each is gone from the view once the
+     * write has landed.
+     */
+    @Test
+    public void shouldListTheConnectionsItTook_whenARemovalIsApprovedOrQueued() throws Exception {
+        for (String path : List.of("approved", "queued")) {
+            String a = accessor.addToView(HANDLER_SESSION, view.getId(), "actor-1", 10, 400, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            String b = accessor.addToView(HANDLER_SESSION, view.getId(), "actor-2", 300, 400, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            String conn = accessor.addConnectionToView(HANDLER_SESSION, view.getId(), "rel-1", a, b, null, null,
+                    null, null, null).entity().viewConnectionId();
+            IDiagramModelConnection line = factory.createDiagramModelConnection();
+            line.connect(find(view, b), liveConnection(conn));
+
+            Map<String, Object> reply = onPath(path, "remove-from-view", Map.of("viewId", view.getId(),
+                    "viewObjectId", a));
+            assertEquals(path + ": the reply lists the connection and the line drawn to it. Reply was: " + reply,
+                    new TreeSet<>(List.of(conn, line.getId())),
+                    new TreeSet<>(stringList(reply.get("cascadeRemovedConnectionIds"))));
+            assertNull(path + ": the box is gone", find(view, a));
+            for (String id : stringList(reply.get("cascadeRemovedConnectionIds"))) {
+                assertFalse(path + ": a listed connection is gone from the view: " + id,
+                        connectionIds(allConnections()).contains(id));
+            }
+            accessor.removeFromView(HANDLER_SESSION, view.getId(), b);
+        }
+    }
+
+    /**
+     * A queued {@code clear-view} after a queued removal of a connection that has a line drawn to it:
+     * the removal takes both, so the clear has none left to count.
+     */
+    @Test
+    public void shouldNotCountTheConnectionsAnEarlierQueuedRemovalTook_whenAQueuedClearViewFollows()
+            throws Exception {
+        IArchimateDiagramModel target = factory.createArchimateDiagramModel();
+        target.setId("view-staged-clear");
+        target.setName("Staged clear");
+        model.getFolder(FolderType.DIAGRAMS).getElements().add(target);
+        String a = accessor.addToView(HANDLER_SESSION, target.getId(), "actor-1", 10, 10, 120, 55, false,
+                null, null, null).entity().viewObject().viewObjectId();
+        String b = accessor.addToView(HANDLER_SESSION, target.getId(), "actor-2", 300, 10, 120, 55, false,
+                null, null, null).entity().viewObject().viewObjectId();
+        String conn = accessor.addConnectionToView(HANDLER_SESSION, target.getId(), "rel-1", a, b, null, null,
+                null, null, null).entity().viewConnectionId();
+        IDiagramModelObject boxB = find(target, b);
+        IDiagramModelConnection drawn = (IDiagramModelConnection) find(target, a).getSourceConnections().get(0);
+        assertEquals(conn, drawn.getId());
+        IDiagramModelConnection line = factory.createDiagramModelConnection();
+        line.connect(boxB, drawn);
+
+        CommandRegistry registry = registryOverLiveAccessor();
+        Map<String, Object> removed;
+        Map<String, Object> cleared;
+        dispatcher.beginBatch(HANDLER_SESSION, "remove then clear");
+        try {
+            removed = resultOf(invokeTool(registry, "remove-from-view",
+                    Map.of("viewId", target.getId(), "viewObjectId", conn)));
+            cleared = resultOf(invokeTool(registry, "clear-view", Map.of("viewId", target.getId())));
+        } finally {
+            dispatcher.endBatch(HANDLER_SESSION, true);
+        }
+        assertTrue("the removal names the line it took with the connection. Reply was: " + removed,
+                stringList(nested(removed, "preview").get("cascadeRemovedConnectionIds")).contains(line.getId()));
+        Map<String, Object> preview = nested(cleared, "preview");
+        assertEquals("the clear has no connection left to remove. Preview was: " + preview, 0,
+                preview.get("connectionsRemoved"));
+        assertEquals("and both boxes. Preview was: " + preview, 2, preview.get("elementsRemoved"));
+        assertTrue("and the view is empty once committed", target.getChildren().isEmpty());
+    }
+
+    /** {@code search-and-create} approved: the element the approval created, as the model holds it. */
+    @Test
+    public void shouldReplyWithTheElementTheModelHolds_whenASearchAndCreateIsApproved() throws Exception {
+        Map<String, Object> reply = approvedReply("search-and-create", Map.of("query", "zzz-approved-nothing",
+                "createType", "BusinessRole", "createName", "Approved Searched Role"));
+        Map<String, Object> element = reply.get("element") instanceof Map<?, ?> ? nested(reply, "element") : reply;
+        assertEquals("the approved reply names the element it created. Reply was: " + reply,
+                "Approved Searched Role", element.get("name"));
+        assertConceptMatchesModel("search-and-create approved", element);
+    }
+
+    /**
+     * An approved {@code create-relationship} whose relationship was created by someone else while it
+     * waited: the approval re-prepares, finds the duplicate and writes nothing, so the reply must say
+     * the relationship already existed.
+     */
+    @Test
+    public void shouldSayTheRelationshipAlreadyExisted_whenAnApprovedCreateFindsItsDuplicate() throws Exception {
+        Map<String, Object> args = Map.of("type", "AssociationRelationship", "sourceId", "actor-2",
+                "targetId", "actor-4", "name", "Raced");
+        CommandRegistry registry = registryOverLiveAccessor();
+        dispatcher.setApprovalModeProvider(() -> true);
+        Map<String, Object> result;
+        try {
+            result = resultOf(invokeTool(registry, "create-relationship", args));
+        } finally {
+            dispatcher.setApprovalModeProvider(() -> false);
+        }
+        Map<String, Object> made = immediateReply("create-relationship", args);
+        Object entity = dispatcher.approveProposal(HANDLER_SESSION,
+                (String) nested(result, "proposal").get("proposalId")).entity();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> approved = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(entity,
+                Map.class);
+        assertEquals("the approval found the relationship made meanwhile. Reply was: " + approved,
+                made.get("id"), approved.get("id"));
+        assertEquals("and must say it already existed. Reply was: " + approved, true,
+                approved.get("alreadyExisted"));
+    }
+
+    private static List<String> stringList(Object value) {
+        assertTrue("expected a list, got: " + value, value instanceof List);
+        List<String> out = new ArrayList<>();
+        for (Object each : (List<?>) value) {
+            out.add((String) each);
+        }
+        return out;
+    }
+
+    private static List<String> connectionIds(List<? extends IDiagramModelConnection> connections) {
+        return connections.stream().map(IDiagramModelConnection::getId).toList();
+    }
+
+    private List<IDiagramModelConnection> allConnections() {
+        List<IDiagramModelConnection> all = new ArrayList<>();
+        view.eAllContents().forEachRemaining(each -> {
+            if (each instanceof IDiagramModelConnection conn) {
+                all.add(conn);
+            }
+        });
+        return all;
+    }
+
+    // ---- The post-write read-back: every rectangle a geometry tool reports ----------------------
+
+    /**
+     * A fresh view with two groups of three elements each, wired across, and an ungrouped pair, so
+     * every layout and spacing tool has something to move, resize and route.
+     *
+     * @return {viewId, left group, right group, narrow element in the left group}
+     */
+    private String[] geometryFixture(String viewId) {
+        IArchimateDiagramModel target = factory.createArchimateDiagramModel();
+        target.setId(viewId);
+        target.setName(viewId);
+        model.getFolder(FolderType.DIAGRAMS).getElements().add(target);
+        for (String id : List.of("actor-5", "actor-6")) {
+            if (ArchimateModelUtils.getObjectByID(model, id) == null) {
+                IBusinessActor extra = factory.createBusinessActor();
+                extra.setId(id);
+                extra.setName(id);
+                model.getFolder(FolderType.BUSINESS).getElements().add(extra);
+            }
+        }
+        String left = accessor.addGroupToView(HANDLER_SESSION, viewId, "Left", 0, 0, 400, 340, null, null, null)
+                .entity().viewObjectId();
+        String right = accessor.addGroupToView(HANDLER_SESSION, viewId, "Right", 500, 0, 400, 340, null, null,
+                null).entity().viewObjectId();
+        String narrow = place(viewId, "actor-1", 20, 40, 60, 55, left);
+        String wide = place(viewId, "actor-3", 20, 140, 300, 55, left);
+        String third = place(viewId, "actor-5", 20, 240, 120, 55, left);
+        String peerA = place(viewId, "actor-2", 20, 40, 120, 55, right);
+        String peerB = place(viewId, "actor-4", 20, 140, 120, 55, right);
+        String peerC = place(viewId, "actor-6", 20, 240, 120, 55, right);
+        for (String[] edge : new String[][] {{"actor-1", "actor-6", narrow, peerC},
+                {"actor-3", "actor-4", wide, peerB}, {"actor-5", "actor-2", third, peerA}}) {
+            String relId = "rel-geo-" + edge[0] + "-" + edge[1];
+            if (ArchimateModelUtils.getObjectByID(model, relId) == null) {
+                crossRelationship(relId, edge[0], edge[1]);
+            }
+            accessor.addConnectionToView(HANDLER_SESSION, viewId, relId, edge[2], edge[3],
+                    null, null, null, null, null);
+        }
+        return new String[] {viewId, left, right, narrow};
+    }
+
+    /**
+     * Two bands of wide boxes 40 px apart, each lower box wired across to an upper one: a view both
+     * spacing arms find short of their targets, and sparse enough overall that the density
+     * pre-check lets each loop run and commit rather than declining before it starts.
+     */
+    private String[] spacingFixture(String viewId) {
+        IArchimateDiagramModel target = factory.createArchimateDiagramModel();
+        target.setId(viewId);
+        target.setName(viewId);
+        model.getFolder(FolderType.DIAGRAMS).getElements().add(target);
+        String upper = accessor.addGroupToView(HANDLER_SESSION, viewId, "Upper", 20, 20, 1700, 200, null, null,
+                null).entity().viewObjectId();
+        String lower = accessor.addGroupToView(HANDLER_SESSION, viewId, "Lower", 20, 260, 1700, 560, null, null,
+                null).entity().viewObjectId();
+        int[] columns = {1, 2, 4, 5, 1, 2, 3, 5};
+        String[] tops = new String[6];
+        for (int i = 0; i < tops.length; i++) {
+            tops[i] = place(viewId, spacingActor(viewId + "-top-" + i), 20 + i * 260, 60, 220, 90, upper);
+        }
+        String first = null;
+        for (int i = 0; i < columns.length; i++) {
+            String actor = spacingActor(viewId + "-under-" + i);
+            String box = place(viewId, actor, 20 + columns[i] * 260, i < 4 ? 60 : 420, 220, 80, lower);
+            first = first == null ? box : first;
+            String relId = viewId + "-rel-" + i;
+            // Wired across, so the routes cross and the view rates poorly; on the group arm's view straight down.
+            int across = viewId.endsWith("-apply-group-spacing-recommendations") ? columns[i] : 5 - columns[i];
+            crossRelationship(relId, actor, viewId + "-top-" + across);
+            accessor.addConnectionToView(HANDLER_SESSION, viewId, relId, box, tops[across],
+                    null, null, null, null, null);
+        }
+        return new String[] {viewId, upper, lower, first};
+    }
+
+    private String spacingActor(String id) {
+        IBusinessActor actor = factory.createBusinessActor();
+        actor.setId(id);
+        actor.setName(id);
+        model.getFolder(FolderType.BUSINESS).getElements().add(actor);
+        return id;
+    }
+
+    private String place(String viewId, String elementId, int x, int y, int w, int h, String parent) {
+        return accessor.addToView(HANDLER_SESSION, viewId, elementId, x, y, w, h, false, parent, null, null)
+                .entity().viewObject().viewObjectId();
+    }
+
+    /**
+     * The geometry oracle over a whole reply: every object it reports with a rectangle — the entity,
+     * a grown ancestor, a moved follower, a laid-out child — is at that rectangle in the model now.
+     * Structural rather than per-field, so a rectangle added to a reply later is held to it too.
+     */
+    private int assertEveryReportedRectangleMatchesTheModel(String path, Object reply) {
+        int[] checked = {0};
+        walkRectangles(reply, rect -> {
+            IDiagramModelObject live = findAnywhere((String) rect.get("viewObjectId"));
+            assertNotNull(path + ": a reported object must exist in the model: " + rect, live);
+            IBounds b = live.getBounds();
+            assertEquals(path + ": reported rectangle must be the one the model holds: " + rect,
+                    List.of(b.getX(), b.getY(), b.getWidth(), b.getHeight()),
+                    List.of(rect.get("x"), rect.get("y"), rect.get("width"), rect.get("height")));
+            checked[0]++;
+        });
+        return checked[0];
+    }
+
+    /**
+     * Visits every rectangle in a reply, in either of the two shapes replies use: an object's own
+     * {@code x/y/width/height}, or the {@code newX/newY/newWidth/newHeight} of an object the call
+     * moved or re-sized. Each is handed over as {@code viewObjectId, x, y, width, height}.
+     */
+    @SuppressWarnings("unchecked")
+    private static void walkRectangles(Object node, java.util.function.Consumer<Map<String, Object>> visit) {
+        if (node instanceof Map<?, ?> map) {
+            for (String prefix : List.of("", "new")) {
+                String x = prefix.isEmpty() ? "x" : "newX", y = prefix.isEmpty() ? "y" : "newY";
+                String w = prefix.isEmpty() ? "width" : "newWidth", h = prefix.isEmpty() ? "height" : "newHeight";
+                if (map.get("viewObjectId") instanceof String id && map.get(x) instanceof Integer
+                        && map.get(y) instanceof Integer && map.get(w) instanceof Integer
+                        && map.get(h) instanceof Integer) {
+                    visit.accept(Map.of("viewObjectId", id, "x", map.get(x), "y", map.get(y),
+                            "width", map.get(w), "height", map.get(h)));
+                }
+            }
+            map.values().forEach(value -> walkRectangles(value, visit));
+        } else if (node instanceof List<?> list) {
+            list.forEach(value -> walkRectangles(value, visit));
+        }
+    }
+
+    /** A view object by id on any view of the model. */
+    private IDiagramModelObject findAnywhere(String id) {
+        return ArchimateModelUtils.getObjectByID(model, id) instanceof IDiagramModelObject object ? object : null;
+    }
+
+    /** An archive holding one PNG, so the image tools have something to place. */
+    private String installImageArchive() {
+        byte[] png = pngBytes(32, 24);
+        model.setAdapter(com.archimatetool.editor.model.IArchiveManager.class,
+                java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {com.archimatetool.editor.model.IArchiveManager.class},
+                        (proxy, method, margs) -> "getBytesFromEntry".equals(method.getName())
+                                ? ("images/geo.png".equals(margs[0]) ? png : null)
+                                : method.getReturnType() == boolean.class ? Boolean.FALSE : null));
+        return "images/geo.png";
+    }
+
+    /** Each geometry tool, its arguments on a fresh fixture view, keyed by tool. */
+    private Map<String, Object> geometryArgs(String tool, String[] f, String imagePath) {
+        return switch (tool) {
+            case "add-group-to-view" -> Map.of("viewId", f[0], "label", "Added", "x", 10, "y", 30,
+                    "width", 200, "height", 90, "parentViewObjectId", f[1]);
+            case "add-note-to-view" -> Map.of("viewId", f[0], "content", "A note", "x", 30, "y", 300,
+                    "width", 150, "height", 30, "parentViewObjectId", f[1]); // sized: a fit needs a display
+            case "add-view-reference-to-view" -> Map.of("viewId", f[0], "referencedViewId", view.getId(),
+                    "x", 30, "y", 290, "parentViewObjectId", f[2]);
+            case "add-image-to-view" -> Map.of("viewId", f[0], "imagePath", imagePath, "x", 200, "y", 290,
+                    "parentViewObjectId", f[1]);
+            case "apply-positions" -> Map.of("viewId", f[0], "positions",
+                    List.of(Map.of("viewObjectId", f[3], "x", 20, "y", 330, "width", 90, "height", 60)));
+            case "auto-connect-view" -> Map.of("viewId", f[0]);
+            case "layout-flat-view" -> Map.of("viewId", f[0], "arrangement", "row");
+            case "optimize-group-order" -> Map.of("viewId", f[0], "arrangement", "grid", "columns", 2);
+            case "auto-layout-and-route" -> Map.of("viewId", f[0], "mode", "grouped");
+            case "auto-layout-and-route/flat" -> Map.of("viewId", f[0], "mode", "auto");
+            case "adjust-view-spacing" -> Map.of("viewId", f[0], "interElementDelta", 40);
+            default -> Map.of("viewId", f[0]); // the three tools that work out their own spacing
+        };
+    }
+
+    private static final List<String> GEOMETRY_TOOLS = List.of("add-group-to-view", "add-note-to-view",
+            "add-view-reference-to-view", "add-image-to-view", "apply-positions", "auto-connect-view",
+            "layout-flat-view", "optimize-group-order", "auto-layout-and-route", "auto-layout-and-route/flat",
+            "adjust-view-spacing", "apply-spacing-recommendations", "apply-element-spacing-recommendations",
+            "apply-group-spacing-recommendations");
+
+    /** The paths a geometry tool is driven down, each returning the reply to compare. */
+    private enum GeometryPath { IMMEDIATE, APPROVED, QUEUED }
+
+    /**
+     * The reply the tool gives on {@code path}. A call that changed nothing — a spacing arm that
+     * reverted every step it tried — queues and proposes nothing, so its reply is the one to
+     * compare: it must then describe the model as it was left, which is as it was found.
+     */
+    private Map<String, Object> geometryReply(GeometryPath path, String tool, Map<String, Object> args)
+            throws Exception {
+        CommandRegistry registry = registryOverLiveAccessor();
+        if (path == GeometryPath.IMMEDIATE) {
+            return resultOf(invokeTool(registry, tool, args));
+        }
+        Map<String, Object> result;
+        if (path == GeometryPath.QUEUED) {
+            dispatcher.beginBatch(HANDLER_SESSION, "queued " + tool);
+            try {
+                result = resultOf(invokeTool(registry, tool, args));
+            } finally {
+                dispatcher.endBatch(HANDLER_SESSION, true);
+            }
+            assertTrue(tool + " QUEUED: the call must queue, or the queued arm was not taken: " + result,
+                    result.get("preview") instanceof Map<?, ?>);
+            return nested(result, "preview");
+        }
+        dispatcher.setApprovalModeProvider(() -> true);
+        try {
+            result = resultOf(invokeTool(registry, tool, args));
+        } finally {
+            dispatcher.setApprovalModeProvider(() -> false);
+        }
+        assertTrue(tool + " APPROVED: the call must propose, or the approval arm was not taken: " + result,
+                result.get("proposal") instanceof Map<?, ?>);
+        String proposalId = (String) nested(result, "proposal").get("proposalId");
+        Object entity = dispatcher.approveProposal(HANDLER_SESSION, proposalId).entity();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> approved = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(entity,
+                Map.class);
+        return approved;
+    }
+
+    /** Every view object's rectangle on {@code viewId}, by id. */
+    private Map<String, List<Integer>> rectangles(String viewId) {
+        Map<String, List<Integer>> all = new LinkedHashMap<>();
+        ((IArchimateDiagramModel) ArchimateModelUtils.getObjectByID(model, viewId)).eAllContents()
+                .forEachRemaining(o -> {
+                    if (o instanceof IDiagramModelObject object) {
+                        IBounds b = object.getBounds();
+                        all.put(object.getId(), List.of(b.getX(), b.getY(), b.getWidth(), b.getHeight()));
+                    }
+                });
+        return all;
+    }
+
+    /** The tools whose reply names every object whose size the call changed. */
+    private static final Set<String> REPORTS_EVERY_RESIZE = Set.of("optimize-group-order",
+            "auto-layout-and-route", "adjust-view-spacing", "apply-spacing-recommendations",
+            "apply-element-spacing-recommendations",
+            "apply-group-spacing-recommendations");
+
+    /**
+     * The tools whose reply names every object the call moved or re-sized, at the rectangle it
+     * landed at: a count of positions is not where anything is.
+     */
+    private static final Set<String> REPORTS_EVERY_MOVE = Set.of("apply-positions", "layout-flat-view");
+
+    /**
+     * On every path a geometry tool supports, every rectangle its reply carries — the entity, a
+     * grown ancestor, a re-sized element, a moved follower — is the rectangle the model holds once
+     * the write has landed; and a tool whose reply is the list of what it re-sized leaves out none.
+     * The spacing tools run their trial loop through the accessor's seams, so this lane executes
+     * them rather than excusing them.
+     */
+    @Test
+    public void shouldReportOnlyRectanglesTheModelHolds_onEveryPathEachGeometryToolTakes() throws Exception {
+        String imagePath = installImageArchive();
+        Map<String, Integer> checked = new LinkedHashMap<>();
+        for (GeometryPath path : GeometryPath.values()) {
+            for (String tool : GEOMETRY_TOOLS) {
+                String viewId = "geo-" + path.name().toLowerCase() + "-" + tool.replace('/', '-');
+                String[] f = tool.contains("spacing") ? spacingFixture(viewId) : geometryFixture(viewId);
+                if (tool.equals("apply-group-spacing-recommendations")) {
+                    // The bands 10 px apart, well short of the group arm's target.
+                    find((IArchimateDiagramModel) ArchimateModelUtils.getObjectByID(model, viewId), f[2]).getBounds()
+                            .setY(230);
+                }
+                if (tool.equals("auto-layout-and-route/flat")) {
+                    // ELK mode reports the objects anchored to what it moved; give it one to report.
+                    String note = accessor.addNoteToView(HANDLER_SESSION, viewId, "Anchored", null, null, 0, 360,
+                            150, 30, null, null, null).entity().viewObjectId();
+                    accessor.updateViewObject(HANDLER_SESSION, note, null, null, null, null, null, null, null, null,
+                            f[1], "below", 0, 15);
+                }
+                Map<String, List<Integer>> before = rectangles(viewId);
+                Map<String, Object> reply = geometryReply(path, tool.replace("/flat", ""),
+                        geometryArgs(tool, f, imagePath));
+                String label = tool + " " + path;
+                int rectanglesChecked = assertEveryReportedRectangleMatchesTheModel(label, reply);
+                assertTrue(label + ": the reply carries no rectangle, so this oracle checked nothing: " + reply,
+                        rectanglesChecked > 0 || tool.equals("auto-connect-view"));
+                checked.merge(tool, rectanglesChecked, Integer::sum);
+                if (REPORTS_EVERY_RESIZE.contains(tool)) {
+                    Set<String> reported = new HashSet<>();
+                    walkRectangles(reply, rect -> reported.add((String) rect.get("viewObjectId")));
+                    rectangles(viewId).forEach((id, now) -> {
+                        List<Integer> was = before.get(id);
+                        boolean resized = was != null && (!was.get(2).equals(now.get(2))
+                                || !was.get(3).equals(now.get(3)));
+                        assertTrue(label + ": the call re-sized " + id + " from " + was + " to " + now
+                                + " and the reply does not say so: " + reply, !resized || reported.contains(id));
+                    });
+                }
+                if (REPORTS_EVERY_MOVE.contains(tool)) {
+                    Set<String> reported = new HashSet<>();
+                    walkRectangles(reply, rect -> reported.add((String) rect.get("viewObjectId")));
+                    int[] moved = {0};
+                    rectangles(viewId).forEach((id, now) -> {
+                        if (!now.equals(before.get(id))) {
+                            moved[0]++;
+                            assertTrue(label + ": the call moved " + id + " from " + before.get(id) + " to " + now
+                                    + " and the reply does not name it: " + reply, reported.contains(id));
+                        }
+                    });
+                    assertTrue(label + ": the fixture must move something, or this checked nothing", moved[0] > 0);
+                }
+                if (tool.equals("auto-connect-view")) {
+                    assertEquals(label + ": drawing connections moves no object", before, rectangles(viewId));
+                    IArchimateDiagramModel drawn = (IArchimateDiagramModel) ArchimateModelUtils.getObjectByID(model,
+                            viewId);
+                    Set<String> onView = new HashSet<>();
+                    drawn.eAllContents().forEachRemaining(o -> {
+                        if (o instanceof com.archimatetool.model.IDiagramModelArchimateConnection c) {
+                            onView.add(c.getArchimateRelationship().getId());
+                        }
+                    });
+                    @SuppressWarnings("unchecked")
+                    List<String> connected = (List<String>) reply.get("relationshipIdsConnected");
+                    assertTrue(label + ": the reply names the relationships it drew: " + reply,
+                            connected != null && !connected.isEmpty());
+                    assertTrue(label + ": each relationship it names is drawn on the view: " + connected,
+                            onView.containsAll(connected));
+                }
+            }
+        }
+        for (String placing : List.of("add-group-to-view", "add-note-to-view", "add-view-reference-to-view",
+                "add-image-to-view")) {
+            assertEquals(placing + ": the placement must report the rectangle it landed at on all three "
+                    + "paths, or this oracle checked nothing. Checked: " + checked, Integer.valueOf(3),
+                    checked.get(placing));
+        }
+    }
+
+    // ---- the ELK pass names what it moved without placing it --------------------------------
+
+    /**
+     * ELK places the elements; a note anchored to one of them is not a layout node, so the layout
+     * moves it with its anchor rather than placing it. The reply must name it at the rectangle it
+     * lands at, or the caller plans against where the note was.
+     */
+    @Test
+    public void shouldNameTheAnchoredNoteItMoved_whenTheElkLayoutMovesItsAnchor() throws Exception {
+        // Once as one ELK pass, once through the quality loop a targetRating starts.
+        for (String targetRating : java.util.Arrays.asList(null, "excellent")) {
+            IArchimateDiagramModel target = factory.createArchimateDiagramModel();
+            target.setId("view-elk-" + targetRating);
+            target.setName("ELK " + targetRating);
+            model.getFolder(FolderType.DIAGRAMS).getElements().add(target);
+            String a = accessor.addToView(HANDLER_SESSION, target.getId(), "actor-1", 900, 900, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            String b = accessor.addToView(HANDLER_SESSION, target.getId(), "actor-2", 1300, 900, 120, 55, false,
+                    null, null, null).entity().viewObject().viewObjectId();
+            accessor.addConnectionToView(HANDLER_SESSION, target.getId(), "rel-1", a, b, null, null, null, null,
+                    null);
+            String note = accessor.addNoteToView(HANDLER_SESSION, target.getId(), "Anchored", null, null, 900, 970,
+                    150, 30, null, null, null).entity().viewObjectId();
+            accessor.updateViewObject(HANDLER_SESSION, note, null, null, null, null, null, null, null, null, a,
+                    "below", 0, 15);
+            List<Integer> noteBefore = rectangles(target.getId()).get(note);
+            Map<String, Object> args = new LinkedHashMap<>(Map.of("viewId", target.getId()));
+            if (targetRating != null) {
+                args.put("targetRating", targetRating);
+            }
+
+            Map<String, Object> reply = immediateReply("auto-layout-and-route", args);
+
+            String label = "auto-layout-and-route anchored, targetRating " + targetRating;
+            assertNotEquals(label + ": fixture: the layout must move the anchor, or the note stays put",
+                    noteBefore, rectangles(target.getId()).get(note));
+            assertTrue(label + ": the reply must name the note the layout moved with its anchor: " + reply,
+                    String.valueOf(reply.get("movedObjects")).contains(note));
+            assertEveryReportedRectangleMatchesTheModel(label, reply);
+        }
+    }
+
+    // ---- a specialization icon Archi will draw larger than an icon ------------------------------
+
+    /** An archive holding a large, a small and an unreadable image; only the first two decode. */
+    private void installIconArchive() {
+        Map<String, byte[]> entries = Map.of("images/big.png", pngBytes(64, 32), "images/small.png",
+                pngBytes(32, 24), "images/broken.png", new byte[] {1, 2, 3});
+        model.setAdapter(com.archimatetool.editor.model.IArchiveManager.class,
+                java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {com.archimatetool.editor.model.IArchiveManager.class},
+                        (proxy, method, margs) -> switch (method.getName()) {
+                            case "getBytesFromEntry" -> entries.get(margs[0]);
+                            case "createImageData" -> {
+                                byte[] bytes = entries.get(margs[0]);
+                                try {
+                                    yield bytes == null ? null : new org.eclipse.swt.graphics.ImageData(
+                                            new java.io.ByteArrayInputStream(bytes));
+                                } catch (org.eclipse.swt.SWTException unreadable) {
+                                    yield null;
+                                }
+                            }
+                            default -> method.getReturnType() == boolean.class ? Boolean.FALSE : null;
+                        }));
+    }
+
+    /**
+     * Archi draws a specialization's image at its natural size rather than scaling it to an icon, so
+     * an image wider or taller than 48 px covers the figure it decorates. Create and update both say
+     * so, naming the size; an image of icon size, or one whose size cannot be read, draws no warning.
+     */
+    @Test
+    public void shouldWarnWithTheNaturalSize_whenASpecializationImageIsLargerThanAnIcon() throws Exception {
+        installIconArchive();
+        Map<String, Object> big = immediateReply("create-specialization",
+                Map.of("name", "Big Icon", "conceptType", "BusinessActor", "imagePath", "images/big.png"));
+        assertIconWarning("create, 64x32", big, "64×32");
+        Map<String, Object> small = immediateReply("create-specialization",
+                Map.of("name", "Small Icon", "conceptType", "BusinessActor", "imagePath", "images/small.png"));
+        assertFalse("an icon-sized image draws no warning: " + small, small.containsKey("structuredWarnings"));
+        Map<String, Object> broken = immediateReply("create-specialization",
+                Map.of("name", "Broken Icon", "conceptType", "BusinessActor", "imagePath", "images/broken.png"));
+        assertFalse("a size that cannot be read is not reported as too large: " + broken,
+                broken.containsKey("structuredWarnings"));
+        Map<String, Object> updated = immediateReply("update-specialization", Map.of("name", "Small Icon",
+                "conceptType", "BusinessActor", "imagePath", "images/big.png"));
+        assertIconWarning("update, 64x32", updated, "64×32");
+    }
+
+    /** The same warning on a {@code bulk-mutate} row, which carries a specialization's warnings too. */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void shouldWarnOnTheBulkRow_whenABulkSpecializationImageIsLargerThanAnIcon() throws Exception {
+        installIconArchive();
+        Map<String, Object> result = resultOf(invokeTool(registryOverLiveAccessor(), "bulk-mutate",
+                Map.of("operations", List.of(Map.of("tool", "create-specialization", "params", Map.of("name",
+                        "Bulk Big Icon", "conceptType", "BusinessActor", "imagePath", "images/big.png"))),
+                        "description", "a large specialization image")));
+        List<Map<String, Object>> operations = (List<Map<String, Object>>) result.get("operations");
+        assertIconWarning("bulk create, 64x32", operations.get(0), "64×32");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertIconWarning(String label, Map<String, Object> reply, String size) {
+        assertTrue(label + ": the reply must warn: " + reply, reply.get("structuredWarnings") instanceof List);
+        Map<String, Object> warning = ((List<Map<String, Object>>) reply.get("structuredWarnings")).get(0);
+        assertEquals(label, StructuredWarningCodes.SPECIALIZATION_IMAGE_LARGER_THAN_ICON, warning.get("code"));
+        assertTrue(label + ": the warning must name the natural size: " + warning,
+                ((String) warning.get("message")).contains(size));
+    }
+
+    // ---- undo and redo: the stack the reply describes is the stack the model has ----------------
+
+    /**
+     * One undo and one redo through the tools, over a dispatcher that keeps what production keeps:
+     * each entry is stamped as the agent's, and undo and redo resolve the stack exactly as
+     * production does, only without marshalling to a display. The reply's stack fields must be the
+     * stack's, its labels the entry it stepped over, and the model must be back to, then forward to,
+     * the state either side of that entry.
+     */
+    @Test
+    public void shouldDescribeTheStackAndMoveTheModelOneStep_whenUndoThenRedoIsCalled() throws Exception {
+        accessor.dispose();
+        model.setAdapter(CommandStack.class, stack);
+        dispatcher = new MutationDispatcher(() -> model) {
+            @Override
+            public void dispatchImmediate(Command command) {
+                stack.execute(new AgentAuthoredCompoundCommand(AccessorViewFixture.plain(command)));
+            }
+            @Override
+            protected void dispatchCommand(Command command) {
+                dispatchImmediate(command);
+            }
+            @Override
+            public UndoRedoState undo(int steps) {
+                return stackOperation(steps, true).get();
+            }
+            @Override
+            public UndoRedoState redo(int steps) {
+                return stackOperation(steps, false).get();
+            }
+        };
+        dispatcher.setApprovalModeProvider(() -> false);
+        accessor = new HeadlessSeamAccessor(stubModelManager, dispatcher);
+
+        String id = (String) immediateReply("create-element",
+                Map.of("type", "BusinessActor", "name", "Stepped Actor")).get("id");
+        assertNotNull("fixture: the create must land before it can be undone",
+                ArchimateModelUtils.getObjectByID(model, id));
+
+        Map<String, Object> undone = immediateReply("undo", Map.of());
+        assertNull("one undo must take the model back to before the create",
+                ArchimateModelUtils.getObjectByID(model, id));
+        assertStackDescribed("undo", undone);
+
+        Map<String, Object> redone = immediateReply("redo", Map.of());
+        assertNotNull("one redo must put the created element back",
+                ArchimateModelUtils.getObjectByID(model, id));
+        assertStackDescribed("redo", redone);
+        assertEquals("both steps name the one entry they stepped over", undone.get("labels"), redone.get("labels"));
+    }
+
+    private void assertStackDescribed(String tool, Map<String, Object> reply) {
+        assertEquals(tool + ": steps performed", 1, reply.get("operationsPerformed"));
+        assertEquals(tool + ": canUndoAfter must be the stack's", stack.canUndo(), reply.get("canUndoAfter"));
+        assertEquals(tool + ": canRedoAfter must be the stack's", stack.canRedo(), reply.get("canRedoAfter"));
+        assertEquals(tool + ": the label must be the entry's",
+                List.of((tool.equals("undo") ? stack.getRedoCommand() : stack.getUndoCommand()).getLabel()),
+                reply.get("labels"));
     }
 
     // ---- The counts oracle ---------------------------------------------------------------------
@@ -3019,18 +4649,7 @@ public class EffectiveStateContractTest {
      * for a ratchet is to quietly stop ratcheting.</p>
      */
     private static Path locateRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the repository checkout so it can read the committed gap registry; "
-                + "running it from elsewhere would silently disable the effective-state ratchet.");
+        return RepoFiles.path(relative);
     }
 
     // ---- Connection oracles ---------------------------------------------------------------------
@@ -3629,6 +5248,57 @@ public class EffectiveStateContractTest {
                     + "what this operation did to it");
         }
 
+        String viewMetadata = "view metadata the uniform envelope does not carry: it names the view "
+                + "by entityId and its re-read entityName only. Not collateral change, and re-readable "
+                + "with get-views against that entityId";
+        for (String tool : List.of("create-view", "update-view")) {
+            d.put(tool + ".id", id);
+            d.put(tool + ".name", name);
+            d.put(tool + ".folderPath", viewMetadata);
+        }
+        d.put("update-view.documentation", "the value the operation wrote, which the uniform envelope "
+                + "has no view report to carry: " + viewMetadata);
+        d.put("move-to-folder.objectType", "the coarse noun; the envelope's entityType carries the "
+                + "subject's exact type, and its concept report the rest");
+        d.put("move-to-folder.elementType", type);
+        d.put("move-to-folder.sourceFolderPath", "where the subject was, which the operation did not "
+                + "change and a bulk caller named in its request");
+        d.put("move-to-folder.targetFolderPath", "the folder the subject now sits in, which a bulk "
+                + "caller named as targetFolderId; re-readable with get-folders against it");
+        d.put("update-model.name", name);
+        d.put("update-model.purpose", "the value the operation wrote; the envelope names the model by "
+                + "its re-read entityName only, and get-model-info reads the purpose back");
+        for (String count : List.of("elementCount", "relationshipCount", "viewCount", "specializationCount",
+                "elementTypeDistribution", "layerDistribution", "relationshipTypeDistribution",
+                "AssociationRelationship", "Business", "BusinessActor")) {
+            d.put("update-model." + count, "a count or distribution of what the model holds, not of "
+                    + "what this operation changed; get-model-info reads it");
+        }
+
+        d.put("clear-view.viewId", id);
+        d.put("clear-view.viewName", name);
+        d.put("remove-from-view.removedObjectId", id);
+        d.put("remove-from-view.removedObjectType", "arrives as the envelope's entityType, translated to "
+                + "the Archi type name");
+        d.put("delete-specialization.name", name);
+        d.put("delete-specialization.conceptType", "arrives inside the envelope's entityType, which is "
+                + "rendered as \"Specialization:<conceptType>\"");
+        d.put("delete-specialization.conceptTypeLayer", "derived from conceptType, which the envelope "
+                + "already carries, so it is recomputable rather than lost");
+        d.put("delete-specialization.deleted", "a constant true on the delete path; the envelope's action "
+                + "field carries the same fact as \"deleted\"");
+
+        for (String placing : List.of("add-group-to-view", "add-note-to-view", "add-view-reference-to-view",
+                "add-image-to-view")) {
+            d.put(placing + ".viewObjectId", id);
+        }
+        d.put("add-group-to-view.label", name);
+        String asSent = "the value the caller named, stored as given: the model cannot hold a different one, "
+                + "so the envelope leaves it out rather than repeat the request";
+        d.put("add-note-to-view.content", asSent);
+        d.put("add-view-reference-to-view.referencedViewId", asSent);
+        d.put("add-image-to-view.imagePath", asSent);
+
         for (String tool : List.of("create-specialization", "update-specialization")) {
             d.put(tool + ".name", name);
             d.put(tool + ".conceptType", "arrives inside the envelope's entityType, which is "
@@ -3639,7 +5309,16 @@ public class EffectiveStateContractTest {
         d.put("create-specialization.created", "a constant true on the create path; the envelope's "
                 + "action field carries the same fact for every tool uniformly");
 
-        // NOTHING is declared for update-element or update-relationship. Both once declared their
+        // The compact bulk row leaves its own id out of the state report beside it.
+        for (String tool : List.of("create-element", "create-relationship", "move-to-folder", "update-element",
+                "update-relationship")) {
+            d.put(tool + ".id", id);
+        }
+        for (String tool : List.of("add-connection-to-view", "update-view-connection")) {
+            d.put(tool + ".viewConnectionId", id);
+        }
+
+        // Nothing else is declared for update-element or update-relationship. Both once declared their
         // whole standalone leaf set here — most of it as benign renames, and two entries
         // (update-element.documentation, update-relationship.associationDirected) as explicit OPEN
         // GAPs, because they named state the bulk path could change and reported nothing about.
@@ -3663,9 +5342,12 @@ public class EffectiveStateContractTest {
      * so each side gets its own target of the same shape.
      */
     private Set<String> declaredParityTools() {
-        return Set.of("add-connection-to-view", "add-to-view", "create-folder",
-                "create-specialization", "delete-relationship", "update-element",
-                "update-folder", "update-relationship", "update-specialization",
+        return Set.of("add-connection-to-view", "add-to-view", "clear-view", "create-element", "create-folder",
+                "create-relationship", "create-specialization", "create-view", "delete-element",
+                "delete-folder", "delete-relationship", "delete-specialization", "delete-view",
+                "move-to-folder", "remove-from-view", "add-group-to-view", "add-note-to-view",
+                "add-view-reference-to-view", "add-image-to-view", "update-element", "update-folder", "update-model",
+                "update-relationship", "update-specialization", "update-view",
                 "update-view-connection", "update-view-object");
     }
 
@@ -3714,14 +5396,16 @@ public class EffectiveStateContractTest {
 
         for (String tool : bulkReachableOracleCovered()) {
             CommandRegistry registry = registryOverLiveAccessor();
-            Set<String> standalone =
-                    leafNames(resultOf(invokeTool(registry, tool, standalonePayload(tool))));
-            Set<String> bulk = leafNames(firstBulkOperation(
+            Map<String, Object> standaloneReply = resultOf(invokeTool(registry, tool, standalonePayload(tool)));
+            Map<String, Object> bulkRow = firstBulkOperation(
                     invokeTool(registry, "bulk-mutate", Map.of(
                             "operations", List.of(Map.of("tool", tool, "params", bulkPayload(tool))),
-                            "description", "path parity for " + tool))));
+                            "description", "path parity for " + tool)));
+            Set<String> standalone = leafNames(standaloneReply);
+            Set<String> bulk = leafNames(bulkRow);
 
             assertFixtureExercisesCollateralReporting(tool, standalone);
+            assertRemovalFactsAgree(tool, standaloneReply, bulkRow);
 
             for (String key : standalone) {
                 if (bulk.contains(key)) {
@@ -3768,8 +5452,59 @@ public class EffectiveStateContractTest {
         }
     }
 
+    /**
+     * What a removal took, compared by value and not only by name: the two sides act on targets of the
+     * same shape, so a count reads the same on both, and a list of ids names as many. Each fixture takes
+     * something, or a zero on both sides would agree about nothing.
+     */
+    @SuppressWarnings("unchecked")
+    private static void assertRemovalFactsAgree(String tool, Map<String, Object> standalone, Map<String, Object> bulk) {
+        List<String> facts = switch (tool) {
+            case "clear-view" -> List.of("elementsRemoved", "connectionsRemoved", "nonArchimateObjectsRemoved");
+            case "remove-from-view" -> List.of("cascadeRemovedViewObjectIds", "cascadeRemovedConnectionIds");
+            case "delete-specialization" -> List.of("clearedFromConcepts");
+            case "add-group-to-view" -> List.of("childViewObjectIds");
+            default -> List.of();
+        };
+        for (String fact : facts) {
+            Map<String, Object> reply = standalone.get("entity") instanceof Map<?, ?> entity
+                    ? (Map<String, Object>) entity : standalone;
+            Object said = reply.get(fact) instanceof List<?> ids ? ids.size() : reply.get(fact);
+            Object inBulk = bulk.get(fact) instanceof List<?> ids ? ids.size() : bulk.get(fact);
+            assertNotNull(tool + "." + fact + " must be in the standalone reply: " + standalone, said);
+            assertEquals(tool + "." + fact, said, inBulk);
+            if (!tool.equals("add-group-to-view")) {
+                assertTrue(tool + "." + fact + ": the fixture must take something", (Integer) said > 0);
+            }
+        }
+    }
+
     private Map<String, Object> standalonePayload(String tool) {
         return switch (tool) {
+            case "add-group-to-view" -> Map.of("viewId", view.getId(), "label", "Parity group A",
+                    "x", 1200, "y", 1200, "width", 200, "height", 120);
+            case "add-note-to-view" -> Map.of("viewId", view.getId(), "content", "Parity note A",
+                    "x", 1200, "y", 1400, "width", 150, "height", 30);
+            case "add-view-reference-to-view" -> Map.of("viewId", view.getId(),
+                    "referencedViewId", parityFilledView("parity-ref-A"), "x", 1200, "y", 1500);
+            case "add-image-to-view" -> Map.of("viewId", view.getId(), "imagePath", installImageArchive(),
+                    "x", 1200, "y", 1600);
+            case "clear-view" -> Map.of("viewId", parityFilledView("parity-clear-A"));
+            case "delete-view" -> Map.of("viewId", parityFilledView("parity-del-view-A"));
+            case "delete-element" -> Map.of("elementId", drawnPair("parity-del-el-A"));
+            case "delete-folder" -> Map.of("folderId", parityFilledFolder("Parity Doomed A"), "force", true);
+            case "delete-specialization" -> Map.of("name", parityUsedSpecialization("ParityDelA"),
+                    "conceptType", "BusinessActor", "force", true);
+            case "remove-from-view" -> Map.of("viewId", view.getId(),
+                    "viewObjectId", parityGroupWithChild("Parity removed A"));
+            case "create-element" -> Map.of("type", "BusinessActor", "name", "Parity Made A");
+            case "create-relationship" -> Map.of("type", "AssociationRelationship",
+                    "sourceId", "actor-1", "targetId", "actor-3", "name", "Parity Rel A");
+            case "create-view" -> Map.of("name", "Parity View A");
+            case "update-model" -> Map.of("purpose", "Parity purpose A");
+            case "update-view" -> Map.of("viewId", view.getId(), "documentation", "Parity docs A");
+            case "move-to-folder" -> Map.of("objectId", parityElement("actor-parity-move-A"),
+                    "targetFolderId", parityFolderIn(FolderType.BUSINESS, "Parity Move A"));
             case "add-to-view" -> Map.of("viewId", view.getId(), "elementId", "actor-1",
                     "parentViewObjectId", parityIconBandContainer("parity-add-a"),
                     "x", 0, "y", 270, "width", 50, "height", 30);
@@ -3811,6 +5546,30 @@ public class EffectiveStateContractTest {
 
     private Map<String, Object> bulkPayload(String tool) {
         return switch (tool) {
+            case "add-group-to-view" -> Map.of("viewId", view.getId(), "label", "Parity group B",
+                    "x", 1600, "y", 1200, "width", 200, "height", 120);
+            case "add-note-to-view" -> Map.of("viewId", view.getId(), "content", "Parity note B",
+                    "x", 1600, "y", 1400, "width", 150, "height", 30);
+            case "add-view-reference-to-view" -> Map.of("viewId", view.getId(),
+                    "referencedViewId", parityFilledView("parity-ref-B"), "x", 1600, "y", 1500);
+            case "add-image-to-view" -> Map.of("viewId", view.getId(), "imagePath", installImageArchive(),
+                    "x", 1600, "y", 1600);
+            case "clear-view" -> Map.of("viewId", parityFilledView("parity-clear-B"));
+            case "delete-view" -> Map.of("viewId", parityFilledView("parity-del-view-B"));
+            case "delete-element" -> Map.of("elementId", drawnPair("parity-del-el-B"));
+            case "delete-folder" -> Map.of("folderId", parityFilledFolder("Parity Doomed B"), "force", true);
+            case "delete-specialization" -> Map.of("name", parityUsedSpecialization("ParityDelB"),
+                    "conceptType", "BusinessActor", "force", true);
+            case "remove-from-view" -> Map.of("viewId", view.getId(),
+                    "viewObjectId", parityGroupWithChild("Parity removed B"));
+            case "create-element" -> Map.of("type", "BusinessActor", "name", "Parity Made B");
+            case "create-relationship" -> Map.of("type", "AssociationRelationship",
+                    "sourceId", "actor-2", "targetId", "actor-4", "name", "Parity Rel B");
+            case "create-view" -> Map.of("name", "Parity View B");
+            case "update-model" -> Map.of("purpose", "Parity purpose B");
+            case "update-view" -> Map.of("viewId", view.getId(), "documentation", "Parity docs B");
+            case "move-to-folder" -> Map.of("objectId", parityElement("actor-parity-move-B"),
+                    "targetFolderId", parityFolderIn(FolderType.BUSINESS, "Parity Move B"));
             case "add-to-view" -> Map.of("viewId", view.getId(), "elementId", "actor-3",
                     "parentViewObjectId", parityIconBandContainer("parity-add-b"),
                     "x", 0, "y", 270, "width", 50, "height", 30);
@@ -3869,6 +5628,55 @@ public class EffectiveStateContractTest {
                 10, 10, 300, 300, false, groupId, null,
                 new ImageParams(null, "bottom-left", null))
                 .entity().viewObject().viewObjectId();
+    }
+
+    /** A fresh view holding two drawn-together boxes, so a clear or delete has something to count. */
+    private String parityFilledView(String id) {
+        IArchimateDiagramModel filled = factory.createArchimateDiagramModel();
+        filled.setId(id);
+        filled.setName(id);
+        model.getFolder(FolderType.DIAGRAMS).getElements().add(filled);
+        String a = accessor.addToView(HANDLER_SESSION, id, "actor-1", 10, 10, 120, 55, false, null, null, null)
+                .entity().viewObject().viewObjectId();
+        String b = accessor.addToView(HANDLER_SESSION, id, "actor-2", 10, 200, 120, 55, false, null, null, null)
+                .entity().viewObject().viewObjectId();
+        accessor.addConnectionToView(HANDLER_SESSION, id, "rel-1", a, b, null, null, null, null, null);
+        accessor.addNoteToView(HANDLER_SESSION, id, "Parity filler", null, null, 10, 400, 120, 55, null, null, null);
+        return id;
+    }
+
+    /** A user folder holding an element that is drawn on the view. */
+    private String parityFilledFolder(String name) {
+        String folderId = parityFolderIn(FolderType.BUSINESS, name);
+        String element = drawnPair(name.replace(' ', '-'));
+        ((IFolder) ArchimateModelUtils.getObjectByID(model, folderId)).getElements()
+                .add((IArchimateElement) ArchimateModelUtils.getObjectByID(model, element));
+        return folderId;
+    }
+
+    /** A group on the view holding one element, so a removal takes something nested with it. */
+    private String parityGroupWithChild(String label) {
+        String groupId = accessor.addGroupToView(HANDLER_SESSION, view.getId(), label, 900, 900, 300, 200,
+                null, null, null).entity().viewObjectId();
+        // Joined to a box that stays, so the removal takes a connection as well as the nested box.
+        String[] ends = parityConnectableEndpoints(label.replace(' ', '-'));
+        accessor.addConnectionToView(HANDLER_SESSION, view.getId(), ends[0], ends[1], ends[2],
+                null, null, null, null, null);
+        IDiagramModelObject joined = find(view, ends[1]);
+        view.getChildren().remove(joined);
+        ((IDiagramModelContainer) find(view, groupId)).getChildren().add(joined);
+        return groupId;
+    }
+
+    /** A specialization that two concepts carry, so deleting it has something to clear. */
+    private String parityUsedSpecialization(String name) {
+        paritySpecialization(name);
+        IProfile profile = model.getProfiles().get(model.getProfiles().size() - 1);
+        for (String suffix : List.of("-1", "-2")) {
+            String id = parityElement("actor-" + name + suffix);
+            ((IArchimateElement) ArchimateModelUtils.getObjectByID(model, id)).getProfiles().add(profile);
+        }
+        return name;
     }
 
     private String parityRootFolderId() {
@@ -4068,6 +5876,8 @@ public class EffectiveStateContractTest {
 
     private CommandRegistry registryOverLiveAccessor() {
         CommandRegistry registry = new CommandRegistry();
+        // The shipped default: compact replies, which leave out untouched documentation and properties.
+        registry.setFullReplies(false);
         SessionManager sessions =
                 new SessionManager(SearchHandler.VALID_TYPES, SearchHandler.VALID_LAYERS);
         HandlerRegistrar.registerAll(accessor, new ResponseFormatter(), registry, sessions);

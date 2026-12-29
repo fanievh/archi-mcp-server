@@ -9,43 +9,47 @@ import net.vheerden.archi.mcp.model.geometry.GeometryUtils;
  * layout-quality assessor reports with, so a label the optimizer places clear of other connections' lines is the
  * label the assessor does not flag.
  *
- * <p>The box is shrunk by the same insets as the label-overlap test ({@code min(10, width / 3)} across,
- * {@code min(10, height / 3)} down, about 6.67 px on a 20 px label), so a line must run through the label's text
- * band, not graze its padding. The shrunk box is open: a line lying exactly on its edge does not cross it, as a
- * box touching the inset label does not overlap it. A segment with no length tests as a point, which crosses when
- * it is strictly inside. A line {@link GeometryUtils#drawsNoSegment} says draws nothing (a self-connection with no
+ * <p>The box tested is {@link LabelInset#shrunk}: the label box shrunk on each edge the estimated label size places
+ * and kept on each anchored edge, where a Source or Target label's text starts. So a line through any glyph counts,
+ * the first one of an endpoint label included, and one in the last pixel beside the estimated end does not. The shrunk box is open: a line lying exactly on its edge does not cross it, as a box
+ * touching the shrunk label does not overlap it. A segment with no length tests as a point, which crosses when it is
+ * strictly inside. A line {@link GeometryUtils#drawsNoSegment} says draws nothing (a self-connection with no
  * bendpoints) crosses nothing.</p>
  *
  * <p>Callers count one hit per (label, line) pair however many of the line's segments cross the box, and never
- * pass a connection's own line: a Middle label is drawn centred on it.</p>
+ * pass a connection's own line: that is excluded by which connection it is, never by where it lies. A Middle label
+ * is drawn centred on it.</p>
  *
  * <p>Pure geometry over doubles; nothing here measures text.</p>
  */
 public final class ForeignLineHits {
 
-    /** Inset (px) the label box is shrunk by on each side, capped at a third of each dimension. */
-    public static final double LABEL_INSET = 10.0;
+    /** Inset (px) the label box is shrunk by on each edge that is not anchored: {@link LabelInset#INSET}. */
+    public static final double LABEL_INSET = LabelInset.INSET;
 
     private ForeignLineHits() {
     }
 
     /**
-     * True when any segment of {@code line} has a point strictly inside the label box shrunk by
-     * {@link #LABEL_INSET}.
+     * True when any segment of {@code line} has a point strictly inside the label box shrunk on every edge not in
+     * {@code anchoredEdges} ({@link LabelInset#shrunk}).
      *
-     * @param x      label box left
-     * @param y      label box top
-     * @param width  label box width
-     * @param height label box height
-     * @param line   the drawn line's points, in order
+     * @param x             label box left
+     * @param y             label box top
+     * @param width         label box width
+     * @param height        label box height
+     * @param anchoredEdges the {@link LabelInset} edges that do not depend on the label's size:
+     *                      {@link LabelAnchor#endpointAnchoredEdges} for a Source or Target label,
+     *                      {@link LabelInset#NONE} for a Middle one
+     * @param line          the drawn line's points, in order
      */
-    public static boolean crosses(double x, double y, double width, double height, List<double[]> line) {
-        double xInset = Math.min(LABEL_INSET, width / 3.0);
-        double yInset = Math.min(LABEL_INSET, height / 3.0);
-        double left = x + xInset;
-        double top = y + yInset;
-        double right = x + width - xInset;
-        double bottom = y + height - yInset;
+    public static boolean crosses(double x, double y, double width, double height, int anchoredEdges,
+            List<double[]> line) {
+        double[] box = LabelInset.shrunk(x, y, width, height, anchoredEdges);
+        double left = box[0];
+        double top = box[1];
+        double right = box[2];
+        double bottom = box[3];
         if (!(right > left) || !(bottom > top) || line.size() < 2 || GeometryUtils.drawsNoSegment(line)) {
             return false;
         }

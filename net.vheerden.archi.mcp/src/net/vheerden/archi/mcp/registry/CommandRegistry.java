@@ -68,6 +68,27 @@ public class CommandRegistry {
     private volatile Pattern withheldNamePattern;
 
     /**
+     * Tools whose compact reply keeps {@code nextSteps}: their steps say what this call found, changed or
+     * left to fix, and how to deal with it, which the rest of the reply does not.
+     */
+    static final Set<String> KEEP_NEXT_STEPS = Set.of("assess-layout", "detect-hub-elements",
+            "apply-spacing-recommendations", "apply-element-spacing-recommendations",
+            "apply-group-spacing-recommendations", "auto-layout-and-route", "auto-route-connections",
+            "optimize-group-order", "find-concept-usage", "merge-elements", "change-element-type",
+            "change-relationship-type", "get-specialization-usage", "delete-specialization");
+
+    /**
+     * True for the full reply: the envelope and change replies as they were before compact replies.
+     * False for the compact reply: a success leaves out {@code nextSteps} (except the tools in
+     * {@link #KEEP_NEXT_STEPS}), {@code _meta.sessionActive},
+     * {@code _meta.resultCount} and {@code _meta.durationMs}, and carries its warnings in a top-level
+     * {@code warnings} array. Error replies are the same in both. The server sets it from the
+     * {@code mcp.server.fullReplies} preference, compact by default, every time it starts; a registry
+     * nothing configures (a test's) keeps the full reply.
+     */
+    private volatile boolean fullReplies = true;
+
+    /**
      * Registers a tool specification for MCP tool discovery and invocation.
      *
      * <p>If the MCP servers are already built (post-startup), the tool is also
@@ -232,6 +253,16 @@ public class CommandRegistry {
         this.toolAdmission = admission;
     }
 
+    /** Chooses the full reply ({@code true}) or the compact one ({@code false}). */
+    public void setFullReplies(boolean full) {
+        this.fullReplies = full;
+    }
+
+    /** Whether replies are full; handlers read it to decide whether a change reply leaves out untouched fields. */
+    public boolean repliesAreFull() {
+        return fullReplies;
+    }
+
     /**
      * Returns the names of the tools the admission refused since the tools were last cleared.
      *
@@ -267,13 +298,15 @@ public class CommandRegistry {
                 timedHandler = (exchange, request) -> {
             long startNanos = System.nanoTime();
             ToolCallScope scope = this.callScope;
+            CallWarnings.begin();
             try {
                 McpSchema.CallToolResult refusal = scope == null ? null : scope.enter(exchange, request);
                 McpSchema.CallToolResult result = refusal != null ? refusal
                         : originalHandler.apply(exchange, request);
                 long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
                 return injectMeta(result, durationMs, scope == null ? null : scope.responseMeta(),
-                        this.withheldNamePattern);
+                        this.withheldNamePattern, this.fullReplies, CallWarnings.take(),
+                        KEEP_NEXT_STEPS.contains(original.tool().name()));
             } finally {
                 if (scope != null) {
                     exitScope(scope);
@@ -317,9 +350,25 @@ public class CommandRegistry {
      *
      * @param withheld matches the name of a tool this server withholds, or null to keep every entry
      */
-    @SuppressWarnings("unchecked")
     static McpSchema.CallToolResult injectMeta(McpSchema.CallToolResult result, long durationMs,
             Map<String, Object> extra, Pattern withheld) {
+        return injectMeta(result, durationMs, extra, withheld, true, List.of(), true);
+    }
+
+    /**
+     * Adds the call's {@code _meta} entries to a reply, and in compact mode ({@code full} false) shapes a
+     * success reply: {@code nextSteps}, {@code _meta.sessionActive}, {@code _meta.resultCount} and
+     * {@code _meta.durationMs} are left out, and the steps recorded as warnings (see {@link CallWarnings})
+     * and {@code _meta.warning} move to a top-level {@code warnings} array, omitted when empty. An error
+     * reply is shaped the same in both modes.
+     *
+     * @param keepNextSteps whether a compact success keeps the {@code nextSteps} that did not move to
+     *                      {@code warnings}; they follow {@code warnings}, and are omitted when none is left
+     */
+    @SuppressWarnings("unchecked")
+    static McpSchema.CallToolResult injectMeta(McpSchema.CallToolResult result, long durationMs,
+            Map<String, Object> extra, Pattern withheld, boolean full, List<String> recordedWarnings,
+            boolean keepNextSteps) {
         if (result == null || result.content() == null || result.content().isEmpty()) {
             return result;
         }
@@ -356,6 +405,10 @@ public class CommandRegistry {
                         .collect(Collectors.toCollection(ArrayList::new)));
             }
 
+            if (!full && !Boolean.TRUE.equals(result.isError())) {
+                envelope = compact(envelope, meta, recordedWarnings, keepNextSteps);
+            }
+
             String updatedJson = OBJECT_MAPPER.writeValueAsString(envelope);
 
             // Preserve all content items — replace only the first TextContent
@@ -370,6 +423,50 @@ public class CommandRegistry {
             logger.warn("injectDurationMs: failed to parse/re-serialise JSON, skipping injection", e);
             return result;
         }
+    }
+
+    /** The compact form of a success envelope; see {@link #injectMeta}. */
+    private static Map<String, Object> compact(Map<String, Object> envelope, Map<String, Object> meta,
+            List<String> recordedWarnings, boolean keepNextSteps) {
+        List<Object> warnings = new ArrayList<>();
+        List<Object> kept = new ArrayList<>();
+        if (envelope.get("nextSteps") instanceof List<?> steps && recordedWarnings != null) {
+            for (Object step : steps) {
+                if (step instanceof String text && recordedWarnings.contains(text)) {
+                    warnings.add(text);
+                } else if (keepNextSteps) {
+                    kept.add(step);
+                }
+            }
+        }
+        Object metaWarning = meta.remove("warning");
+        if (metaWarning != null) {
+            warnings.add(metaWarning);
+        }
+        meta.remove("sessionActive");
+        meta.remove("resultCount");
+        meta.remove("durationMs");
+        Map<String, Object> shaped = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : envelope.entrySet()) {
+            String key = entry.getKey();
+            if ("nextSteps".equals(key)) {
+                continue;
+            }
+            if ("_meta".equals(key)) {
+                if (!warnings.isEmpty()) {
+                    shaped.put("warnings", warnings);
+                }
+                if (!kept.isEmpty()) {
+                    shaped.put("nextSteps", kept);
+                }
+                if (!meta.isEmpty()) {
+                    shaped.put(key, meta);
+                }
+                continue;
+            }
+            shaped.put(key, entry.getValue());
+        }
+        return shaped;
     }
 
     /** A pattern matching any of {@code names} as a whole tool-name token, or null when there are none. */

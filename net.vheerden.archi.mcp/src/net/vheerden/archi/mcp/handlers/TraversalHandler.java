@@ -142,11 +142,10 @@ public class TraversalHandler {
 
         Map<String, Object> directionProp = new LinkedHashMap<>();
         directionProp.put("type", "string");
-        directionProp.put("description", "Direction to follow relationships during traversal. "
-                + "'outgoing': follow from source to target. "
-                + "'incoming': follow from target to source. "
-                + "'both': follow in both directions (default). "
-                + "Only used when traverse is true.");
+        directionProp.put("description",
+                "Direction to follow relationships during traversal. 'outgoing': follow from source to "
+                + "target. 'incoming': follow from target to source. 'both': follow in both directions "
+                + "(default). Only used when traverse is true.");
         properties.put("direction", directionProp);
 
         // Filter parameters
@@ -200,11 +199,7 @@ public class TraversalHandler {
         Map<String, Object> excludeFieldItems = new LinkedHashMap<>();
         excludeFieldItems.put("type", "string");
         excludeProp.put("items", excludeFieldItems);
-        excludeProp.put("description", "Fields to exclude from expanded element data. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, layer, type, "
-                + "viewpointType, folderPath, visualMetadata. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("expanded element data", FieldSelector.ELEMENT_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         Map<String, Object> dryRunProp = new LinkedHashMap<>();
@@ -223,32 +218,32 @@ public class TraversalHandler {
         formatProp.put("enum", List.of("json", "graph", "summary"));
         properties.put("format", formatProp);
 
+        properties.put(PropertyKeys.KEY, PropertyKeys.parameter());
+
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
                 "object", properties, List.of("elementId"), null, null, null);
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("get-relationships")
-                .description("[Traversal] Retrieve relationships for an ArchiMate element. "
-                        + "Two modes: (1) depth mode (default) — returns direct relationships "
-                        + "with configurable depth 0-3 for element expansion. "
-                        + "(2) traverse=true — follows relationship chains across multiple hops "
-                        + "with direction filtering, cycle detection, and progress indication. "
-                        + "Supports filtering by relationship type (excludeTypes/includeTypes), "
-                        + "connected element layer (filterLayer), and field selection (fields/exclude). "
-                        + "Set dryRun=true to get a cost estimate without returning results. "
-                        + "Set format=graph for deduplicated node/edge structure, format=summary for condensed text overview. "
-                        + "Relationships include specialization field showing primary specialization name (null if none). "
-                        + "A relationship reports properties only when the relationship has any, "
-                        + "so an absent properties field means it carries none — not that the "
-                        + "field was left out of the selection. "
-                        + "Related: get-element (full element details), "
+                .description("[Traversal] Retrieve relationships for an ArchiMate element."
+                        + ResourceHandler.toolTopicPointer("get-relationships")
+                        + " Two modes: (1) depth mode (default) — returns direct relationships with configurable depth "
+                        + "0-3 for element expansion. (2) traverse=true — follows relationship chains across multiple "
+                        + "hops with direction filtering, cycle detection, and progress indication. Supports filtering "
+                        + "by relationship type (excludeTypes/includeTypes), connected element layer (filterLayer), "
+                        + "and field selection (fields/exclude). Set dryRun=true to get a cost estimate without "
+                        + "returning results. Set format=graph for deduplicated node/edge structure, format=summary "
+                        + "for condensed text overview. Relationships include specialization field showing primary "
+                        + "specialization name (null if none). A relationship reports properties only when the "
+                        + "relationship has any, so an absent properties field means it carries none — not that the "
+                        + "field was left out of the selection. Related: get-element (full element details), "
                         + "search-elements (find elements by name).")
                 .inputSchema(inputSchema)
                 .build();
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(tool)
-                .callHandler(this::handleGetRelationships)
+                .callHandler(PropertyKeys.filtering(this::handleGetRelationships, formatter))
                 .build();
     }
 
@@ -286,14 +281,7 @@ public class TraversalHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = args.get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
+                excludeParam = ToolArguments.excludeFields(args, FieldSelector.ELEMENT_EXCLUDE_FIELDS);
             }
 
             // Extract dryRun
@@ -315,21 +303,6 @@ public class TraversalHandler {
                         return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
                     }
                     format = parsed;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
                 }
             }
 
@@ -484,7 +457,11 @@ public class TraversalHandler {
             // Dry-run early return for depth mode
             if (dryRun) {
                 logger.info("Dry-run depth mode: {} relationships after filters, depth={}", relationships.size(), depth);
-                int estimatedTokens = CostEstimator.estimateTokensForDepth(relationships.size(), depth, fieldPreset);
+                // Only a full row is long enough to be worth looking the other ends up for.
+                List<ElementDto> embedded = depth >= 2
+                        ? embeddedElements(relationships, queriedElement.get()) : List.of();
+                int estimatedTokens = CostEstimator.estimateTokensForDepth(relationships.size(), depth, fieldPreset,
+                        formatter.elementChars(embedded, fieldPreset, effectiveExclude));
                 String recommendedPreset = CostEstimator.recommendPreset(estimatedTokens);
                 // Projected with the depth-aware estimator, which follows the preset at every
                 // depth: the elements embedded in an expanded row are filtered by it. A caller
@@ -493,7 +470,8 @@ public class TraversalHandler {
                 String recommendation = CostEstimator.buildRecommendation(
                         relationships.size(), estimatedTokens, fieldPreset,
                         CostEstimator.estimateTokensForDepth(relationships.size(), depth,
-                                FieldSelector.FieldPreset.MINIMAL));
+                                FieldSelector.FieldPreset.MINIMAL, formatter.elementChars(embedded,
+                                        FieldSelector.FieldPreset.MINIMAL, effectiveExclude)));
                 List<String> dryRunNextSteps = new ArrayList<>();
                 dryRunNextSteps.add("Execute without dryRun to get full results");
                 if (relationships.size() > 20) {
@@ -504,7 +482,8 @@ public class TraversalHandler {
                 }
                 Map<String, Object> dryRunEnvelope = formatter.formatDryRun(
                         relationships.size(), estimatedTokens, recommendedPreset,
-                        recommendation, dryRunNextSteps, modelVersion);
+                        recommendation, dryRunNextSteps, modelVersion,
+                        CostEstimator.assumptions(format, relationships.size(), null, depth));
                 if (modelChanged) {
                     ResponseFormatter.addModelChangedFlag(dryRunEnvelope);
                 }
@@ -855,28 +834,64 @@ public class TraversalHandler {
 
     // ---- Non-Traverse Depth Shaping ----
 
-    private List<Map<String, Object>> buildExpandedResult(
-            List<RelationshipDto> relationships, ElementDto queriedElement, int depth,
-            FieldSelector.FieldPreset fieldPreset, Set<String> excludeFields) {
+    /** The source and the target of each relationship that is an element, as an expanded reply embeds them. */
+    private List<ElementDto> embeddedElements(List<RelationshipDto> relationships, ElementDto queriedElement) {
+        Map<String, ElementDto> elements = lookUp(relatedIds(relationships, queriedElement), queriedElement);
+        List<ElementDto> embedded = new ArrayList<>();
+        for (RelationshipDto rel : relationships) {
+            for (String id : new String[] {rel.sourceId(), rel.targetId()}) {
+                if (elements.containsKey(id)) {
+                    embedded.add(elements.get(id));
+                }
+            }
+        }
+        return embedded;
+    }
 
-        // Collect unique element IDs from all relationships
+    /** The summary of each element a traversal discovered, as its reply nests them. */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> connectedElements(Map<String, Object> traversalResult) {
+        List<Map<String, Object>> summaries = new ArrayList<>();
+        for (Map<String, Object> hop : (List<Map<String, Object>>) traversalResult.get("hops")) {
+            for (Map<String, Object> rel : (List<Map<String, Object>>) hop.get("relationships")) {
+                if (rel.get("connectedElement") instanceof Map<?, ?> summary) {
+                    summaries.add((Map<String, Object>) summary);
+                }
+            }
+        }
+        return summaries;
+    }
+
+    /** The id of every object at an end of {@code relationships} but the queried element itself. */
+    private static Set<String> relatedIds(List<RelationshipDto> relationships, ElementDto queriedElement) {
         Set<String> relatedIds = new HashSet<>();
         for (RelationshipDto rel : relationships) {
             if (rel.sourceId() != null) relatedIds.add(rel.sourceId());
             if (rel.targetId() != null) relatedIds.add(rel.targetId());
         }
         relatedIds.remove(queriedElement.id());
+        return relatedIds;
+    }
 
-        // Batch lookup related elements
-        Map<String, ElementDto> elementMap = new HashMap<>();
-        elementMap.put(queriedElement.id(), queriedElement);
+    /** The queried element and those of {@code relatedIds} that are elements, by id. */
+    private Map<String, ElementDto> lookUp(Set<String> relatedIds, ElementDto queriedElement) {
+        Map<String, ElementDto> elements = new HashMap<>();
+        elements.put(queriedElement.id(), queriedElement);
         if (!relatedIds.isEmpty()) {
-            List<ElementDto> relatedElements = accessor.getElementsByIds(
-                    new ArrayList<>(relatedIds));
-            for (ElementDto e : relatedElements) {
-                elementMap.put(e.id(), e);
+            for (ElementDto e : accessor.getElementsByIds(new ArrayList<>(relatedIds))) {
+                elements.put(e.id(), e);
             }
         }
+        return elements;
+    }
+
+    private List<Map<String, Object>> buildExpandedResult(
+            List<RelationshipDto> relationships, ElementDto queriedElement, int depth,
+            FieldSelector.FieldPreset fieldPreset, Set<String> excludeFields) {
+
+        // Collect unique element IDs from all relationships
+        Set<String> relatedIds = relatedIds(relationships, queriedElement);
+        Map<String, ElementDto> elementMap = lookUp(relatedIds, queriedElement);
 
         // For depth 3: get nested relationships for each connected element
         Map<String, List<RelationshipDto>> nestedRelationships = new HashMap<>();
@@ -1098,12 +1113,15 @@ public class TraversalHandler {
         if (dryRun) {
             logger.info("Dry-run traverse mode: {} elements, {} relationships discovered", totalElements, totalRels);
             int totalItems = totalElements + totalRels;
-            int estimatedTokens = CostEstimator.estimateTokensForTraversal(totalElements, totalRels, fieldPreset);
+            List<Map<String, Object>> summaries = connectedElements(traversalResult);
+            int estimatedTokens = CostEstimator.estimateTokensForTraversal(formatter.rowChars(summaries), totalRels);
             String recommendedPreset = CostEstimator.recommendPreset(estimatedTokens);
             String recommendation = CostEstimator.buildRecommendation(
                     totalItems, estimatedTokens, fieldPreset,
-                    CostEstimator.estimateTokensForTraversal(totalElements, totalRels,
-                            FieldSelector.FieldPreset.MINIMAL));
+                    CostEstimator.estimateTokensForTraversal(formatter.rowChars(summaries.stream()
+                            .map(summary -> FieldSelector.filterMap(new LinkedHashMap<>(summary),
+                                    TraversalEngine.summaryFields(FieldSelector.FieldPreset.MINIMAL), null))
+                            .toList()), totalRels));
             List<String> dryRunNextSteps = new ArrayList<>();
             dryRunNextSteps.add("Execute without dryRun to get full traversal results");
             if (totalItems > 50) {
@@ -1114,7 +1132,8 @@ public class TraversalHandler {
             }
             Map<String, Object> dryRunEnvelope = formatter.formatDryRun(
                     totalItems, estimatedTokens, recommendedPreset,
-                    recommendation, dryRunNextSteps, modelVersion);
+                    recommendation, dryRunNextSteps, modelVersion,
+                    CostEstimator.assumptions(format, totalItems, null, 0));
             if (modelChanged) {
                 ResponseFormatter.addModelChangedFlag(dryRunEnvelope);
             }

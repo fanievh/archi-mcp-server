@@ -1,6 +1,7 @@
 package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.TreeSet;
 import org.junit.Test;
 
 import net.vheerden.archi.mcp.model.routing.LabelBoxEstimate;
+import net.vheerden.archi.mcp.model.routing.LabelOwnershipFixture;
 import net.vheerden.archi.mcp.model.routing.LabelPositionOptimizer;
 import net.vheerden.archi.mcp.model.routing.OptimizerScores;
 import net.vheerden.archi.mcp.model.routing.RoutingPipeline;
@@ -23,12 +25,12 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 /**
  * The label optimizer and the layout-quality assessor agree on where a label is clear: the optimizer
  * scores the box the assessor measures, so the slot or offset it picks is one the assessor counts as
- * clear. Each fixture puts a blocker in the strip between the raw char-count box and the
- * render-calibrated one, where a narrower scoring box would call the label clear.
+ * clear, and it does not turn down a slot only the wider reserved box would reach past.
  *
- * <p>The label is 30 characters: it reserves 250 px and renders 334 px, 42 px more on each side. Each
- * blocker below is 15 px clear of the reserved box and inside the rendered one, and each test first
- * shows the assessor counting the label on the slot or offset the optimizer turns down.</p>
+ * <p>The label is 30 characters: it is drawn 201 px wide and reserves 250 px, about 24 px more on each side.
+ * Where the optimizer has to move, the blocker is inside the drawn label and the test first shows the
+ * assessor counting the label on the slot or offset the optimizer turns down; where it has to stay, the
+ * blocker is between the drawn label and the reserved box.</p>
  */
 public class LabelOptimizerAssessorAgreementTest {
 
@@ -43,13 +45,11 @@ public class LabelOptimizerAssessorAgreementTest {
     @Test
     public void optimizer_movesOffAMiddleSlotTheAssessorCountsOnABox() {
         // Source (0,0 100x50) to target (1000,0 100x50) along y = 25. The Middle label centres on x 550:
-        // it renders x 383..717 (inset 393..707), onto the blocker at x 690..720, while its raw box
-        // (x 425..675) is 15 px clear of it. The Source slot renders x 33..367: on no third party, and
-        // only a fifth of it on its own source box (under the 0.30 bar). Ties keep the current slot, so
-        // only a scorer that sees the blocker moves the label.
+        // it is drawn x 450..651, onto the blocker at x 640..670. The Source slot is drawn x 114..315, on
+        // nothing. Ties keep the current slot, so only a scorer that sees the blocker moves the label.
         RoutingRect source = new RoutingRect(0, 0, 100, 50, "s");
         RoutingRect target = new RoutingRect(1000, 0, 100, 50, "t");
-        RoutingRect blocker = new RoutingRect(690, 27, 30, 50, "blocker");
+        RoutingRect blocker = new RoutingRect(640, 27, 30, 50, "blocker");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
                 "c1", source, target, List.of(blocker), LABEL, 1);
         List<AbsoluteBendpointDto> path = List.of(
@@ -70,16 +70,40 @@ public class LabelOptimizerAssessorAgreementTest {
     }
 
     @Test
+    public void optimizer_keepsAMiddleSlotOnlyTheReservedBoxWouldReachPast() {
+        // As above with the blocker at x 660..690: 9 px clear of the drawn label (x 450..651), outside the 5 px
+        // near-miss band, and inside the 250 px the label reserves (x 425..675).
+        RoutingRect source = new RoutingRect(0, 0, 100, 50, "s");
+        RoutingRect target = new RoutingRect(1000, 0, 100, 50, "t");
+        RoutingRect blocker = new RoutingRect(660, 27, 30, 50, "blocker");
+        assertTrue("fixture: the blocker is inside the reserved width",
+                550 + LabelBoxEstimate.reservedWidth(LABEL) / 2 > blocker.x());
+        RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
+                "c1", source, target, List.of(blocker), LABEL, 1);
+        List<AbsoluteBendpointDto> path = List.of(
+                new AbsoluteBendpointDto(100, 25), new AbsoluteBendpointDto(1000, 25));
+
+        LabelPositionOptimizer.MultiTrialResult result = new LabelPositionOptimizer().optimizeMultiTrial(
+                List.of(conn), List.of(path), List.of(source, target, blocker),
+                Map.of("c1", Set.of("s", "t")), 1, new Random(0));
+
+        assertEquals("the assessor counts nothing at Middle", 0,
+                assessedOverlaps(conn, path, 1, CENTRE, source, target, blocker));
+        assertEquals("the label stays at Middle", Integer.valueOf(1), result.allPositions().get("c1"));
+        assertEquals("with no offset", Map.of(), result.offsets());
+    }
+
+    @Test
     public void optimizer_offsetsAMiddleLabelWhereTheAssessorScoresItClear() {
         // A vertical connection (source 400,0 100x60; target 400,400 100x60) with its Middle label on a
         // small box at the line (x 439..446), so the label needs an offset. On a vertical host West is
-        // tried first. West draws the rendered label at x 111..445, onto the box at x 140..180; the raw
-        // box would draw at x 195..445, 15 px clear of it. East draws it at x 455..789, clear of both
-        // boxes and 9 px from the small one, outside the 5 px near-miss band.
+        // tried first. West draws the label at x 245..446, onto the box at x 210..260 and still on the small
+        // one. East draws it at x 455..656, clear of both boxes and 9 px from the small one, outside the 5 px
+        // near-miss band.
         RoutingRect source = new RoutingRect(400, 0, 100, 60, "s");
         RoutingRect target = new RoutingRect(400, 400, 100, 60, "t");
         RoutingRect onLine = new RoutingRect(439, 222, 7, 16, "onLine");
-        RoutingRect west = new RoutingRect(140, 200, 40, 60, "west");
+        RoutingRect west = new RoutingRect(210, 200, 50, 60, "west");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
                 "c1", source, target, List.of(onLine, west), LABEL, 1);
         List<AbsoluteBendpointDto> path = List.of(
@@ -94,7 +118,7 @@ public class LabelOptimizerAssessorAgreementTest {
                 assessedOverlaps(conn, path, 1, WEST, source, target, onLine, west));
         assertEquals("the assessor counts nothing where the offset draws the label", 0,
                 assessedOverlaps(conn, path, 1, offset, source, target, onLine, west));
-        assertEquals("the label is offset East, not West, which only a narrower box clears", EAST, offset);
+        assertEquals("the label is offset East, not West", EAST, offset);
     }
 
     @Test
@@ -116,8 +140,8 @@ public class LabelOptimizerAssessorAgreementTest {
         RoutingRect b = new RoutingRect(500, 400, 100, 60, "B");
         RoutingRect c = new RoutingRect(270, 100, 60, 60, "c");
         RoutingRect d = new RoutingRect(270, 700, 60, 60, "d");
-        RoutingRect cClear = new RoutingRect(380, 100, 60, 60, "c");
-        RoutingRect dClear = new RoutingRect(380, 700, 60, 60, "d");
+        RoutingRect cClear = new RoutingRect(410, 100, 60, 60, "c");
+        RoutingRect dClear = new RoutingRect(410, 700, 60, 60, "d");
         RoutingRect x = new RoutingRect(0, 420, 100, 60, "X");
         RoutingRect hub = new RoutingRect(500, 400, 100, 100, "H");
         RoutingRect w = new RoutingRect(390, 700, 60, 60, "W");
@@ -132,7 +156,7 @@ public class LabelOptimizerAssessorAgreementTest {
         // A Target label on the hub's west end, crossed by a sibling leaving the same face 12 px lower.
         fixtures.put("hub", List.of(new Entry(endpoints("l", x, hub, "sends orders", 2), List.of()),
                 new Entry(endpoints("s", hub, w, "", 1), List.of(new AbsoluteBendpointDto(420, 462)))));
-        // The line moved to x 410: clear of the Middle and Source slots, through the Target slot.
+        // The line moved to x 440: clear of the Middle and Source slots, through the Target slot.
         fixtures.put("clear", List.of(new Entry(endpoints("l", a, b, "sends orders", 1), List.of()),
                 new Entry(endpoints("f", cClear, dClear, "", 1), List.of())));
 
@@ -179,6 +203,38 @@ public class LabelOptimizerAssessorAgreementTest {
         assertEquals("the assessor names the line at Middle", Set.of("f"), namedLines(entries, 0, 1));
         assertEquals("and nothing where the optimizer puts the label", Set.of(), namedLines(entries, 0, chosen));
         assertEquals("the label moves to Source", 0, chosen);
+    }
+
+    /** On the measured view, every label at every position: cramped for the optimizer exactly where the assessor says so. */
+    @Test
+    public void crampedLabels_theOptimizerCountsTheOnesTheAssessorReports() {
+        List<AssessmentNode> nodes = LabelOwnershipFixture.BOXES.stream().map(b -> new AssessmentNode(b.id(), b.x(),
+                b.y(), b.width(), b.height(), null, false, false, null, 0.0, null, null, 0.0, 0.0, 0.0)).toList();
+        List<String> mismatches = new ArrayList<>();
+        int cramped = 0;
+        for (LabelOwnershipFixture.Line labelled : LabelOwnershipFixture.LINES) {
+            for (int position = 0; position < 3 && !labelled.label().isEmpty(); position++) {
+                List<RoutingPipeline.ConnectionEndpoints> entries = new ArrayList<>();
+                List<AssessmentConnection> assessed = new ArrayList<>();
+                for (RoutingPipeline.ConnectionEndpoints e : LabelOwnershipFixture.entries(Map.of())) {
+                    LabelOwnershipFixture.Line l = LabelOwnershipFixture.line(e.connectionId());
+                    String label = l == labelled ? l.label() : "";
+                    entries.add(endpoints(l.id(), e.source(), e.target(), label, position));
+                    assessed.add(new AssessmentConnection(l.id(), l.source(), l.target(),
+                            LabelOwnershipFixture.centrePath(l), label, position, CENTRE));
+                }
+                int optimizer = new LabelPositionOptimizer().countCramped(entries, LabelOwnershipFixture.paths(),
+                        Map.of(), Map.of());
+                int reported = assessor.assess(nodes, assessed, false).crampedLabelCount();
+                cramped += reported;
+                if (optimizer != reported) {
+                    mismatches.add(labelled.id() + "@" + position + ": optimizer " + optimizer + ", assessor "
+                            + reported);
+                }
+            }
+        }
+        assertEquals(List.of(), mismatches);
+        assertTrue("the view must hold cramped labels: " + cramped, cramped > 2);
     }
 
     /** One optimizer entry and its bendpoints. */
@@ -263,12 +319,10 @@ public class LabelOptimizerAssessorAgreementTest {
 
     /**
      * The two move an offset Middle label by the same whole pixels on each axis, for every label length. A
-     * label of n characters renders 10.8n + 10 px wide; for n = 2, 7, 12 that width rounds up to an even
-     * number from an odd floor (31.6, 85.6, 139.6), which is where halving the rounded width and halving the
-     * unrounded one part by a pixel. 5 is a length where they agree either way; 4 and 9 (53.2, 107.2) have an
-     * odd floor and a fraction under a half, so a rule that rounds the width up parts from the assessor there. The shift is measured (drawn
-     * box less the Centre box), not the position, because the two boxes' own x differs by under half a pixel
-     * (whole-pixel versus unrounded) on every label, offset or not.
+     * label of n such characters is drawn 7n px wide, an odd number for n = 5, 7 and 9, where a rule that
+     * halves the width without dropping the half pixel, as Archi does, parts from this one. The shift is measured
+     * (drawn box less the Centre box), not the position, because an odd width or height centres the assessor's box
+     * on a half pixel, which the optimizer rounds.
      */
     @Test
     public void offsetShift_isTheSameWholePixelsInTheOptimizerAndTheAssessor() {
@@ -304,20 +358,20 @@ public class LabelOptimizerAssessorAgreementTest {
     }
 
     /**
-     * A 7-character label (85.6 px, 86 whole) on the Middle of a 300 px line, offset East, beside a box whose
-     * left edge is 1 px inside where the optimizer's drawn inset ends. The optimizer draws it 86 / 2 + 5 =
-     * 48 px East: x 255..341, inset to 331, on the box at x 330. Halving the unrounded width would draw it
-     * 47 px East, inset to 329.8, clear. Both must count it on the box.
+     * A 7-character label (49 px) on the Middle of a 300 px line, offset East, beside a box whose left edge is
+     * 1 px inside where the optimizer's inset ends. The optimizer draws it 49 / 2 + 5 = 29 px East: x 255..304,
+     * inset to 303, on the box at x 302. The assessor's box is half a pixel to the left, inset to 302.5. Both must
+     * count it on the box; one pixel less of lift and the assessor would not.
      */
     @Test
     public void offsetLabelAtABoxEdge_isOnTheBoxForBoth() {
         RoutingRect source = new RoutingRect(0, 0, 100, 50, "s");
         RoutingRect target = new RoutingRect(400, 0, 100, 50, "t");
-        RoutingRect box = new RoutingRect(330, 0, 40, 50, "box");
+        RoutingRect box = new RoutingRect(302, 0, 40, 50, "box");
         String label = "x".repeat(7);
 
         RoutingRect optimizer = OptimizerScores.drawnMiddleLabel(List.of(), source, target, label, EAST);
-        assertEquals(new RoutingRect(255, 15, 86, 20, null), optimizer);
+        assertEquals(new RoutingRect(255, 18, 49, 15, null), optimizer);
         assertEquals("the optimizer scores it on the box", true, OptimizerScores.onBox(optimizer, box));
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
                 "c1", source, target, List.of(box), label, 1);

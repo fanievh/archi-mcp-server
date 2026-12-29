@@ -17,6 +17,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Keeps the test tree free of probe-then-close port selection.
  *
@@ -139,16 +141,6 @@ public class EphemeralPortContractTest {
 
     /** Resolves a repo-relative path by walking upward from the working directory. */
     private static Path locateRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.path(relative);
     }
 }

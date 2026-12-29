@@ -68,6 +68,11 @@ import net.vheerden.archi.mcp.model.routing.ViewFixture;
  * bands move none. On the typed Meridian views, the closest to a live model here, 77 pairs are lost
  * and 1 gained, all from the corner anchor.
  *
+ * <p>That comparison was made when the oracle views were still routed in an order their ids decided. They are
+ * routed by position now, so the three oracle rows have moved since (v4 and hh 19,154 / 46,390 to 19,689 /
+ * 46,523, st 6,418 / 22,370 to 6,369 / 22,072) and the pinned rows read 374,153 on 173,723. The detector and
+ * the other 18 rows are as they were.
+ *
  * <p>The figures are printed, and every column of each view's row is pinned.
  */
 public class CorridorWarningAnchorCensusTest {
@@ -139,11 +144,11 @@ public class CorridorWarningAnchorCensusTest {
             Map.entry("corpus v4-integration-architecture-oracle",
                     new int[]{30, 0, 0, 37975, 12942, 39904}),
             Map.entry("oracle v4",
-                    new int[]{30, 0, 0, 38192, 19154, 46390}),
+                    new int[]{30, 0, 0, 38192, 19689, 46523}),
             Map.entry("oracle hh",
-                    new int[]{30, 0, 0, 38192, 19154, 46390}),
+                    new int[]{30, 0, 0, 38192, 19689, 46523}),
             Map.entry("oracle st",
-                    new int[]{30, 0, 0, 13310, 6418, 22370}));
+                    new int[]{30, 0, 0, 13310, 6369, 22072}));
 
     @Test
     public void census() throws IOException {
@@ -326,7 +331,7 @@ public class CorridorWarningAnchorCensusTest {
             boolean note) {
         return new AssessmentNode(id, x, y, w, h, null, false, note, id, 0.0, null, null, 0.0,
                 0.0, 0.0, false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     // ---- measurement ----

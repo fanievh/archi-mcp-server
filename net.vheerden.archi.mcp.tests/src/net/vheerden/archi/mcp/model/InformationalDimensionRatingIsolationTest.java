@@ -240,7 +240,90 @@ public class InformationalDimensionRatingIsolationTest {
         assertEquals(0, QualityTargetTermination.getMetricCount("labelOnForeignLine", with));
     }
 
+    /** A label 3 px from another connection's line, then 9: only the line's height differs, and no rating moves. */
+    @Test
+    public void shouldLeaveEveryRatingOutputIdentical_whenOnlyTheRoomBesideALabelDiffers() {
+        LayoutAssessmentResult cramped = besideALabel(441);
+        LayoutAssessmentResult clear = besideALabel(447);
+
+        assertEquals("the fixture must actually fire the dimension", 1, cramped.crampedLabelCount());
+        assertEquals(0, clear.crampedLabelCount());
+
+        assertEquals(clear.overallRating(), cramped.overallRating());
+        assertEquals(clear.layoutRating(), cramped.layoutRating());
+        assertEquals(clear.routingRating(), cramped.routingRating());
+        assertEquals(clear.ratingBreakdown(), cramped.ratingBreakdown());
+        for (String key : cramped.ratingBreakdown().keySet()) {
+            assertEquals("rating breakdown must not carry the dimension: " + key,
+                    false, key.toLowerCase().contains("cramped"));
+        }
+    }
+
+    @Test
+    public void shouldNotMoveTheTierScoreOrSteerTheLoop_whenOnlyTheCrampedLabelCountDiffers() throws Exception {
+        AssessLayoutResultDto without = dtoWith(0, 0);
+        AssessLayoutResultDto with = withCrampedLabels(without, 9999);
+        assertEquals(9999, with.crampedLabelCount());
+
+        assertEquals(QualityTargetTermination.tierWeightedScore(without),
+                QualityTargetTermination.tierWeightedScore(with));
+        assertEquals(false, QualityTargetTermination.hasTier1Regression(with, without));
+        assertNotEquals("crampedLabels", QualityTargetTermination.findLimitingFactor(with));
+        assertEquals(0, QualityTargetTermination.getMetricCount("crampedLabels", with));
+    }
+
+    /** The same record with only the cramped label count replaced. */
+    private static AssessLayoutResultDto withCrampedLabels(AssessLayoutResultDto base, int count) throws Exception {
+        java.lang.reflect.RecordComponent[] parts = AssessLayoutResultDto.class.getRecordComponents();
+        Class<?>[] types = new Class<?>[parts.length];
+        Object[] values = new Object[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            types[i] = parts[i].getType();
+            values[i] = parts[i].getName().equals("crampedLabelCount") ? count : parts[i].getAccessor().invoke(base);
+        }
+        return AssessLayoutResultDto.class.getDeclaredConstructor(types).newInstance(values);
+    }
+
+    /**
+     * An end stub 9 px from a line with no bendpoints, then 100: only where the stub runs differs, and no
+     * rating moves.
+     */
+    @Test
+    public void shouldLeaveEveryRatingOutputIdentical_whenOnlyTheGapBetweenParallelLinesDiffers() {
+        LayoutAssessmentResult narrow = besideAStraightLine(59);
+        LayoutAssessmentResult wide = besideAStraightLine(150);
+
+        assertEquals("the fixture must actually fire the dimension", 2, narrow.vAxisParallelGapNarrow25Count());
+        assertEquals(0, wide.vAxisParallelGapNarrow25Count());
+        assertEquals(9.0, narrow.vAxisParallelGapP10(), 0.001);
+        assertEquals(100.0, wide.vAxisParallelGapP10(), 0.001);
+
+        assertEquals(wide.overallRating(), narrow.overallRating());
+        assertEquals(wide.layoutRating(), narrow.layoutRating());
+        assertEquals(wide.routingRating(), narrow.routingRating());
+        assertEquals(wide.ratingBreakdown(), narrow.ratingBreakdown());
+    }
+
     // ---- Fixtures ----
+
+    /** A line drawn straight down at x 50, and one that turns into the same element at {@code x}. */
+    private LayoutAssessmentResult besideAStraightLine(double x) {
+        return assessor.assess(Arrays.asList(node("s", 0, 0, 100, 60), node("r", 200, 0, 100, 60),
+                node("t", 0, 400, 300, 60)),
+                List.of(new AssessmentConnection("straight", "s", "t",
+                                List.of(new double[]{50.0, 30.0}, new double[]{150.0, 430.0}), "", 1),
+                        new AssessmentConnection("stub", "r", "t",
+                                List.of(new double[]{250.0, 30.0}, new double[]{250.0, 200.0},
+                                        new double[]{x, 200.0}, new double[]{150.0, 430.0}), "", 1)), true);
+    }
+
+    private LayoutAssessmentResult besideALabel(double y) {
+        return assessor.assess(Arrays.asList(node("A", 0, 400, 100, 60), node("B", 500, 400, 100, 60),
+                node("c", 200, y - 2, 30, 5), node("d", 370, y - 2, 30, 5)),
+                List.of(foreignLineView(1).get(0), new AssessmentConnection("f", "c", "d",
+                        List.of(new double[]{215.0, y}, new double[]{385.0, y}),
+                        "", 1, RelativePositionFeature.CENTER, 0.0, 0.0)), true);
+    }
 
     private static AssessLayoutResultDto dtoWith(int anchorDrift, int lateralJog) {
         return dtoWith(anchorDrift, lateralJog, 0);

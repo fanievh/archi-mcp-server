@@ -334,6 +334,13 @@ public final class SpacingControlLoop {
     public static final String REASON_BUDGET_EXHAUSTED_SUFFIX =
             "_iterations";
 
+    /**
+     * The loop ran and undid every step it tried, so the view is as it was. Kept apart from
+     * {@link #REASON_BUDGET_EXHAUSTED_PREFIX}, which would read as "raise the budget and try again"
+     * with a count of 0.
+     */
+    public static final String REASON_NO_STEP_KEPT = "no_step_kept_view_unchanged";
+
     /** (c) prefix — aggregate thresholdsMet regressed; iteration reverted. */
     public static final String REASON_AGGREGATE_REGRESSED_PREFIX =
             "aggregate_threshold_regressed_at_iteration_";
@@ -653,9 +660,7 @@ public final class SpacingControlLoop {
                     // claim, and non-degrading ON THE STEP SCALAR — the
                     // wider rating comparison is taken by the accessor).
                     return finalizeWithReset(iterations, acceptedCommands,
-                            REASON_BUDGET_EXHAUSTED_PREFIX
-                                    + acceptedCommands.size()
-                                    + REASON_BUDGET_EXHAUSTED_SUFFIX,
+                            stepsSpentReason(iterations, acceptedCommands),
                             currentSpacing);
                 }
             }
@@ -674,9 +679,7 @@ public final class SpacingControlLoop {
                     // Escalation headroom exhausted (escalation-cap safety
                     // net) — preserved budget-exhausted terminal.
                     return finalizeWithReset(iterations, acceptedCommands,
-                            REASON_BUDGET_EXHAUSTED_PREFIX
-                                    + acceptedCommands.size()
-                                    + REASON_BUDGET_EXHAUSTED_SUFFIX,
+                            stepsSpentReason(iterations, acceptedCommands),
                             currentSpacing);
                 }
             } else {
@@ -748,9 +751,7 @@ public final class SpacingControlLoop {
                     }
                 }
                 return finalizeWithReset(iterations, acceptedCommands,
-                        REASON_BUDGET_EXHAUSTED_PREFIX
-                                + acceptedCommands.size()
-                                + REASON_BUDGET_EXHAUSTED_SUFFIX,
+                        stepsSpentReason(iterations, acceptedCommands),
                         currentSpacing);
             }
 
@@ -1187,10 +1188,15 @@ public final class SpacingControlLoop {
         // Budget exhausted (loop ran to iterationBudget without ladder
         // exhaustion or goal-reached or regression).
         return finalizeWithReset(iterations, acceptedCommands,
-                REASON_BUDGET_EXHAUSTED_PREFIX
-                        + acceptedCommands.size()
-                        + REASON_BUDGET_EXHAUSTED_SUFFIX,
+                stepsSpentReason(iterations, acceptedCommands),
                 currentSpacing);
+    }
+
+    /** The reason of a loop that has no step left to take: did it keep any of those it tried? */
+    private static String stepsSpentReason(List<SpacingIterationStep> iterations,
+            List<SpacingMutationCommand> acceptedCommands) {
+        return acceptedCommands.isEmpty() && !iterations.isEmpty() ? REASON_NO_STEP_KEPT
+                : REASON_BUDGET_EXHAUSTED_PREFIX + acceptedCommands.size() + REASON_BUDGET_EXHAUSTED_SUFFIX;
     }
 
     // ------------------------------------------------------------------
@@ -1391,9 +1397,10 @@ public final class SpacingControlLoop {
      * fan-out demands, never a size the resize is entitled to impose downwards.</p>
      *
      * <p>Returns {@code null} rather than a no-op rectangle when neither axis would move. The
-     * predicate reads the extent captured for the view's dominant hub while the bounds are the
-     * object's own, so the two can disagree; emitting a command that changes nothing would put a
-     * rectangle in the response reporting a change that never happened.</p>
+     * accessor reads the extent and the bounds from the same rectangle, the one an open batch leaves
+     * the hub at, so the predicate and this check agree. It is kept for a caller that passes two
+     * different sizes: a command that changes nothing would put a rectangle in the response
+     * reporting a change that never happened.</p>
      *
      * @return {@code {x, y, newW, newH}} — position carried through untouched — or {@code null}
      */

@@ -327,6 +327,10 @@ The aggregate `stats.totalElements` counts nested elements regardless of parent 
 
 The counters split deliberately at that line. `totalElements` stays one-for-one with `visualMetadata` and therefore keeps counting a `Grouping` as the ArchiMate element it is. `ungroupedElements` answers a different question — what is still sitting loose on the canvas — so a top-level container is excluded from it, being the thing loose elements get placed *into*. A non-`Grouping` element container such as an `ApplicationComponent` holding functions is a host rather than a zone: it nests in the tree and accepts `layout-within-group`, but carries no `isGroup` marker and does not move the group counts, because `arrange-groups` will not reposition **the host itself** by default — it does arrange the zones drawn inside it. Naming its `viewObjectId` in `groupIds` does arrange it — a per-call opt-in that deliberately leaves these counts alone, so they keep describing the default and stay comparable across calls.
 
+### Moving an Object to Another Container
+
+`update-view-object` with `parentViewObjectId` moves an object into another group or element on the same view, or onto the view itself when given the view's id. Its stored coordinates are converted to the new parent's space, so it keeps its place on the canvas unless `x`/`y` are given; moved into a container it sits above or left of, it goes to that container's top or left edge. Only a group grows to fit it. The move is refused in `bulk-mutate` and in an open batch, beside `anchorTarget`, for an object on another view, and for an object that is anchored or has objects anchored to it.
+
 ### Parent Container Resolution
 
 When placing elements, `resolveParentContainer()` handles three cases:
@@ -370,7 +374,7 @@ Available in both integer and double precision.
 | Constant | Value | Usage |
 |----------|-------|-------|
 | `DEFAULT_VIEW_OBJECT_WIDTH` | 120 | Default element width |
-| `DEFAULT_VIEW_OBJECT_HEIGHT` | 55 | Default element height |
+| `ElementSizer.DEFAULT_HEIGHT` | 55 | Default element height (a junction takes Archi's 15x15) |
 | `DEFAULT_GROUP_WIDTH` | 300 | Default group width |
 | `DEFAULT_GROUP_HEIGHT` | 200 | Default group height |
 | `DEFAULT_NOTE_WIDTH` | 185 | Default note width |

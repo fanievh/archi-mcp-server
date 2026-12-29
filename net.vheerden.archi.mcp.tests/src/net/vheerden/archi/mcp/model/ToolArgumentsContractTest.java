@@ -68,7 +68,7 @@ public class ToolArgumentsContractTest {
 
     @Test
     public void everyRegisteredTool_refusesAnUnknownArgument_byName_beforeItRuns() {
-        assertEquals("every tool the server registers", 74, tools().size());
+        assertEquals("every tool the server registers", 76, tools().size());
         for (McpSchema.Tool tool : tools()) {
             Map<String, Object> args = new LinkedHashMap<>();
             List<String> required = tool.inputSchema() == null || tool.inputSchema().required() == null ? List.of()

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
@@ -522,6 +523,46 @@ public class ModelAddressingTest {
         assertOwnedBySession((AgentAuthoredCompoundCommand) entry, "session-one");
     }
 
+    // ---- a commit with nothing queued names the model the batch was bound to ------------------
+
+    @Test
+    public void shouldNameTheBoundModel_whenTheEmptyCommittedBatchIsBoundToTheInactiveModel() {
+        bothOpenWithAActive();
+        createActor(two, "Moves B to a version of its own", "model-b");
+        Object versionOfB = meta(createActor(two, "Again", "model-b")).get("modelVersion");
+        call(one, "begin-batch", args("modelId", "model-b"));
+
+        Map<String, Object> committed = call(one, "end-batch", args());
+
+        assertEmptyCommit(committed);
+        assertModel(committed, "model-b", "Model B", ModelSelection.SESSION_DEFAULT);
+        assertEquals("the version reported is the bound model's", versionOfB, meta(committed).get("modelVersion"));
+    }
+
+    @Test
+    public void shouldReportTheEmptyCommitAsBefore_whenTheBoundModelIsTheActiveOne() {
+        bothOpenWithAActive();
+        Object versionOfA = meta(createActor(two, "Moves A to a version of its own", "model-a")).get("modelVersion");
+        call(one, "begin-batch", args("modelId", "model-a"));
+
+        Map<String, Object> committed = call(one, "end-batch", args());
+
+        assertEmptyCommit(committed);
+        assertModel(committed, "model-a", "Model A", ModelSelection.SESSION_DEFAULT);
+        assertEquals(versionOfA, meta(committed).get("modelVersion"));
+    }
+
+    /** The reply of a commit that had nothing to do; the bound-model fields stay a rollback's alone. */
+    @SuppressWarnings("unchecked")
+    private static void assertEmptyCommit(Map<String, Object> committed) {
+        assertNull(String.valueOf(committed), errorCode(committed));
+        Map<String, Object> result = (Map<String, Object>) committed.get("result");
+        assertEquals(Boolean.FALSE, result.get("rolledBack"));
+        assertEquals(0, result.get("operationCount"));
+        assertFalse(String.valueOf(result), result.containsKey("boundModelId"));
+        assertFalse(String.valueOf(result), result.containsKey("boundModelName"));
+    }
+
     // ---- approvals ----------------------------------------------------------------------------
 
     @Test
@@ -560,6 +601,187 @@ public class ModelAddressingTest {
 
         assertNull("a batch must always be discardable: " + rolledBack, errorCode(rolledBack));
         assertEquals(OperationalMode.GUI_ATTACHED, dispatcher.getMode("session-one"));
+    }
+
+    // ---- a read inside a batch whose model has closed -----------------------------------------
+
+    /**
+     * A read that names no model acts on the session's batch model. Once that model has closed, the read
+     * used to fall through to another open model and answer from it, as though nothing had changed.
+     */
+    @Test
+    public void shouldRefuseAReadThatNamesNoModel_whenTheBatchModelWasClosedWithWorkQueued() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        createActor(one, "Queued", null);
+        close(modelB);
+
+        Map<String, Object> read = call(one, "get-model-info", args());
+
+        assertEquals(String.valueOf(read), "BOUND_MODEL_CLOSED", errorCode(read));
+        assertTrue(errorText(read), errorText(read).contains("'Model B' (id model-b)"));
+        assertTrue("queued work keeps the commit's remedy: " + errorText(read),
+                errorText(read).contains("cannot be committed, even after it is reopened"));
+        assertRollbackNamesModelB(call(one, "end-batch", args("rollback", true)), 1);
+    }
+
+    @Test
+    public void shouldRefuseAReadThatNamesNoModel_whenTheBatchModelWasClosedWithNothingQueued() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        close(modelB);
+
+        Map<String, Object> read = call(one, "get-model-info", args());
+
+        assertEquals(String.valueOf(read), "BOUND_MODEL_CLOSED", errorCode(read));
+        assertRollbackNamesModelB(call(one, "end-batch", args("rollback", true)), 0);
+    }
+
+    @Test
+    public void shouldStillAnswerAReadThatNamesAnOpenModel_whenTheBatchModelWasClosed() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        close(modelB);
+
+        Map<String, Object> read = call(one, "get-model-info", args("modelId", "model-a"));
+
+        assertNull(String.valueOf(read), errorCode(read));
+        assertModel(read, "model-a", "Model A", ModelSelection.ADDRESSED);
+    }
+
+    @Test
+    public void shouldRecordAModelWithNoIdAsClosed_andRefuseAReadInItsBatch() throws Exception {
+        IArchimateModel unnamed = newModel(null, "No Id");
+        open(unnamed);
+        dispatcher.beginBatch("session-one", "work", null);
+        close(unnamed);
+
+        Map<String, Object> read = call(one, "get-model-info", args());
+
+        assertEquals(String.valueOf(read), "BOUND_MODEL_CLOSED", errorCode(read));
+        Map<String, Object> rolledBack = call(one, "end-batch", args("rollback", true));
+        assertNull("a batch must always be discardable: " + rolledBack, errorCode(rolledBack));
+        assertEquals("the rollback names the model with no id, not the active one: " + rolledBack,
+                "No Id", modelMeta(rolledBack).get("name"));
+    }
+
+    @Test
+    public void shouldRefuseTheCommit_whenAModelWithNoIdClosedWithWorkQueued() throws Exception {
+        IArchimateModel unnamed = newModel(null, "No Id");
+        open(unnamed);
+        dispatcher.beginBatch("session-one", "work", null);
+        createActor(one, "Queued", null);
+        close(unnamed);
+
+        try {
+            dispatcher.endBatch("session-one", true);
+            fail("work queued against a closed model must not be committed into another");
+        } catch (ModelAccessException e) {
+            assertEquals(net.vheerden.archi.mcp.response.ErrorCode.BOUND_MODEL_CLOSED, e.getErrorCode());
+        }
+        assertEquals("nothing reached the open model", 0, countActors(modelA));
+        assertEquals(0, stackA.getCommands().length);
+    }
+
+    @Test
+    public void shouldAnswerAReadFromTheReopenedModel_whenAnEmptyBatchsModelWasClosedAndReopened() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        close(modelB);
+        IArchimateModel reopened = newModel("model-b", "Model B");
+        open(reopened);
+        open(modelA);
+
+        Map<String, Object> read = call(one, "get-model-info", args());
+
+        assertNull(String.valueOf(read), errorCode(read));
+        assertEquals("the batch follows its file, not the active model: " + read, "model-b",
+                modelMeta(read).get("id"));
+        assertEquals("Model B", modelMeta(read).get("name"));
+    }
+
+    // ---- rollback names the model the batch was bound to --------------------------------------
+
+    /** The rollback's result names model B, whichever model is active, and so does its _meta.model. */
+    @SuppressWarnings("unchecked")
+    private static void assertRollbackNamesModelB(Map<String, Object> rolledBack, int discarded) {
+        assertNull("a batch must always be discardable: " + rolledBack, errorCode(rolledBack));
+        Map<String, Object> result = (Map<String, Object>) rolledBack.get("result");
+        assertEquals(Boolean.TRUE, result.get("rolledBack"));
+        assertEquals(discarded, result.get("operationCount"));
+        assertEquals("model-b", result.get("boundModelId"));
+        assertEquals("Model B", result.get("boundModelName"));
+        assertModel(rolledBack, "model-b", "Model B", ModelSelection.SESSION_DEFAULT);
+    }
+
+    private void assertNothingWritten() {
+        assertEquals(OperationalMode.GUI_ATTACHED, dispatcher.getMode("session-one"));
+        assertEquals(0, stackA.getCommands().length + stackB.getCommands().length);
+        assertEquals(0, countActors(modelA) + countActors(modelB));
+    }
+
+    @Test
+    public void shouldNameTheBoundModel_whenTheRolledBackBatchIsBoundToTheInactiveModel() {
+        bothOpenWithAActive();
+        createActor(two, "Moves B to a version of its own", "model-b");
+        Object versionOfB = meta(createActor(two, "Again", "model-b")).get("modelVersion");
+        call(one, "begin-batch", args("modelId", "model-b"));
+        createActor(one, "Queued", null);
+
+        Map<String, Object> rolledBack = call(one, "end-batch", args("rollback", true));
+
+        assertRollbackNamesModelB(rolledBack, 1);
+        assertEquals("the version reported is the bound model's", versionOfB, meta(rolledBack).get("modelVersion"));
+        assertEquals(2, countActors(modelB));
+    }
+
+    @Test
+    public void shouldNameTheBoundModel_whenTheRolledBackBatchIsBoundToTheActiveModel() throws Exception {
+        open(modelB);
+        assertSame(modelB, guiActive());
+        call(one, "begin-batch", args("modelId", "model-b"));
+        createActor(one, "Queued", null);
+
+        assertRollbackNamesModelB(call(one, "end-batch", args("rollback", true)), 1);
+        assertNothingWritten();
+    }
+
+    @Test
+    public void shouldDiscardTheQueueAndNameTheClosedModel_whenTheBoundModelWasClosedWithWorkQueued() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        createActor(one, "Queued", null);
+        close(modelB);
+
+        Map<String, Object> rolledBack = call(one, "end-batch", args("rollback", true));
+
+        assertRollbackNamesModelB(rolledBack, 1);
+        assertFalse("a closed model has no version to report, and another model's is not it: " + rolledBack,
+                meta(rolledBack).containsKey("modelVersion"));
+        assertNothingWritten();
+    }
+
+    @Test
+    public void shouldNameTheClosedModel_whenTheBoundModelWasClosedWithNothingQueued() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        close(modelB);
+
+        Map<String, Object> rolledBack = call(one, "end-batch", args("rollback", true));
+
+        assertRollbackNamesModelB(rolledBack, 0);
+        assertFalse(String.valueOf(rolledBack), meta(rolledBack).containsKey("modelVersion"));
+        assertNothingWritten();
+    }
+
+    @Test
+    public void shouldNameTheClosedModel_whenNoModelIsOpenAnyMore() {
+        bothOpenWithAActive();
+        call(one, "begin-batch", args("modelId", "model-b"));
+        close(modelB);
+        close(modelA);
+
+        assertRollbackNamesModelB(call(one, "end-batch", args("rollback", true)), 0);
     }
 
     @SuppressWarnings("unchecked")
@@ -632,7 +854,7 @@ public class ModelAddressingTest {
             Map<String, Object> properties = spec.tool().inputSchema().properties();
             boolean declares = properties != null && properties.containsKey("modelId");
             boolean expected = !List.of("get-guidance", "get-session-filters", "set-session-filter",
-                    "get-batch-status", "end-batch", "list-pending-approvals", "get-models",
+                    "get-batch-status", "end-batch", "list-pending-approvals", "get-models", "create-model",
                     "detect-hub-elements", "export-view", "get-specialization-usage").contains(name);
             if (declares != expected) {
                 missing.add(name + (expected ? " (missing)" : " (unexpected)"));
@@ -850,6 +1072,47 @@ public class ModelAddressingTest {
 
         assertNull(String.valueOf(undone), errorCode(undone));
         assertEquals(0, countActors(modelA));
+    }
+
+    @Test
+    public void shouldNameEveryWayTheModelIsReleased_inTheSharedRefusal() {
+        bothOpenWithAActive();
+        createActor(one, "One's change", "model-a");
+        call(two, "get-model-info", args("modelId", "model-a"));
+
+        String text = errorText(undo(one, "model-a"));
+
+        assertTrue(text, text.contains("act on another model"));
+        assertTrue(text, text.contains("15 minutes after its last call"));
+        assertTrue(text, text.contains("its client ends the session"));
+        assertTrue("a session on the /sse endpoint is released only by the first two: " + text,
+                text.contains("/sse"));
+    }
+
+    @Test
+    public void shouldAllowTheUndoAgain_onceTheOtherSessionHasEnded() {
+        bothOpenWithAActive();
+        createActor(one, "One's change", "model-a");
+        call(two, "get-model-info", args("modelId", "model-a"));
+        assertEquals("MODEL_SHARED", errorCode(undo(one, "model-a")));
+
+        sessions.sessionEnded("session-two");   // its client ended the session
+        Map<String, Object> undone = undo(one, "model-a");
+
+        assertNull(String.valueOf(undone), errorCode(undone));
+        assertEquals(0, countActors(modelA));
+    }
+
+    @Test
+    public void shouldStillRefuseTheUndo_whenAnUnrelatedSessionEnds() {
+        bothOpenWithAActive();
+        createActor(one, "One's change", "model-a");
+        call(two, "get-model-info", args("modelId", "model-a"));
+
+        sessions.sessionEnded("session-three");
+
+        assertEquals("MODEL_SHARED", errorCode(undo(one, "model-a")));
+        assertEquals(1, countActors(modelA));
     }
 
     // ---- shared stub --------------------------------------------------------------------------

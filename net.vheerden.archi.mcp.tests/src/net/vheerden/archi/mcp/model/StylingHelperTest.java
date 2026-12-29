@@ -401,7 +401,8 @@ public class StylingHelperTest {
         IDiagramModelArchimateConnection hiddenByBatch = freshArchimateConnection("serves");
         hiddenByBatch.setId("hidden-by-batch");
         hiddenByBatch.setNameVisible(true);
-        java.util.Map<String, Boolean> queued = java.util.Map.of("shown-by-batch", true, "hidden-by-batch", false);
+        QueuedLabels queued = new QueuedLabels(
+                java.util.Map.of("shown-by-batch", true, "hidden-by-batch", false), java.util.Map.of());
 
         assertEquals("a label the batch will show reserves its text", "serves",
                 StylingHelper.resolveConnectionLabelText(shownByBatch, queued));
@@ -412,7 +413,8 @@ public class StylingHelperTest {
         assertEquals("control: the model shows the second", "serves",
                 StylingHelper.resolveConnectionLabelText(hiddenByBatch, null));
         assertEquals("a map that does not name the connection reads the model", "serves",
-                StylingHelper.resolveConnectionLabelText(hiddenByBatch, java.util.Map.of("other", false)));
+                StylingHelper.resolveConnectionLabelText(hiddenByBatch,
+                        new QueuedLabels(java.util.Map.of("other", false), java.util.Map.of())));
     }
 
     // ------------------------------------------------------------------

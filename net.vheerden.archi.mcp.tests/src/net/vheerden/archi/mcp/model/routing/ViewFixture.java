@@ -2,6 +2,7 @@ package net.vheerden.archi.mcp.model.routing;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.RoutingRect;
 
 import java.io.IOException;
@@ -84,12 +85,7 @@ public class ViewFixture {
         if (is != null) {
             try { root = mapper.readTree(is); } finally { is.close(); }
         } else {
-            // Try relative to working directory (project root or test project root)
-            Path filePath = Path.of(resourcePath);
-            if (!Files.exists(filePath)) {
-                // Try from test project subdirectory
-                filePath = Path.of("net.vheerden.archi.mcp.tests", resourcePath);
-            }
+            Path filePath = RepoFiles.root().resolve("net.vheerden.archi.mcp.tests").resolve(resourcePath);
             if (!Files.exists(filePath)) {
                 throw new IOException("Fixture not found: " + resourcePath);
             }

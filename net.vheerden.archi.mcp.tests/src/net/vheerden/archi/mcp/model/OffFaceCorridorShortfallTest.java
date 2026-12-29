@@ -175,6 +175,11 @@ public class OffFaceCorridorShortfallTest {
         return deferred ? "deferred" : layout ? "layout" : "pre-gated";
     }
 
+    /** What every printed move leaves unmodelled, so a caller does not read it as a guarantee. */
+    private static final String MOVE_LIMITS = " — the move is a lower bound, not a promise: only that exact "
+            + "distance was checked against the other boxes, connections attached to a moved box are not "
+            + "re-routed, and a container's title band is not modelled.";
+
     private static final Pattern MOVE = Pattern.compile(
             "so move (it|'[^']*'(?: \\([^)]*\\))?) at least (\\d+)px (up|down|left|right)");
     private static final Pattern OWN_MOVE = Pattern.compile(
@@ -215,7 +220,7 @@ public class OffFaceCorridorShortfallTest {
             for (String end : List.of(c.sourceNodeId(), c.targetNodeId())) {
                 exclude.add(end);
                 exclude.addAll(RoutingExcludeSets.ancestorIds(end, byId));
-                exclude.addAll(RoutingExcludeSets.descendantIds(end, f.nodes()));
+                exclude.addAll(RoutingExcludeSets.subtreeIndex(f.nodes()).descendantIds(end));
             }
             List<RoutingRect> obstacles = new ArrayList<>();
             for (AssessmentNode n : f.nodes()) {
@@ -252,8 +257,7 @@ public class OffFaceCorridorShortfallTest {
         boolean vertical = f.face() == Side.TOP || f.face() == Side.BOTTOM;
         int away = (f.face() == Side.BOTTOM || f.face() == Side.RIGHT) ? 1 : -1;
         double s = sign * away * delta;
-        Set<String> moved = new HashSet<>(RoutingExcludeSets.descendantIds(id, f.nodes()));
-        moved.add(id);
+        Set<String> moved = RoutingExcludeSets.subtreeIndex(f.nodes()).subtreeIds(id);
         List<AssessmentNode> ns = new ArrayList<>();
         for (AssessmentNode n : f.nodes()) {
             if (!moved.contains(n.id())) {
@@ -431,8 +435,7 @@ public class OffFaceCorridorShortfallTest {
         String desc = hugDescription(f);
         assertTrue(desc, desc.endsWith("; no lift the router can make clears it — the corridor beside it is "
                 + "bounded by 'Kafka' (blk) 9.0px from the face, so move it at least 4px down, or move this "
-                + "element at least 4px up and re-route, then re-assess — the move is a lower bound, not a "
-                + "promise."));
+                + "element at least 4px up and re-route, then re-assess" + MOVE_LIMITS));
     }
 
     @Test
@@ -458,7 +461,7 @@ public class OffFaceCorridorShortfallTest {
         assertTrue(desc, desc.endsWith("; no lift the router can make clears it — the corridor beside it is "
                 + "bounded by connection 'n1' (n1-s → n1-t) 9.0px from the face, and moving any other one "
                 + "element will not open it, so move this element at least 14px up and re-route, then "
-                + "re-assess — the move is a lower bound, not a promise."));
+                + "re-assess" + MOVE_LIMITS));
     }
 
     @Test
@@ -511,14 +514,246 @@ public class OffFaceCorridorShortfallTest {
         }
     }
 
+    /**
+     * The blocker is nested and its container has room for the move, so nothing is said about the
+     * container: a move that needed it to grow would not have been printed.
+     */
     @Test
-    public void nestedBlockingElement_addsTheContainerClause() {
+    public void nestedBlockingElement_whoseContainerHasRoom_isMovedWithoutAContainerWarning() {
         Fixture f = hug(Side.BOTTOM).with(group("zone", "AZ eu-west-2b", 450, 115, 300, 250))
                 .with(blockAt(Side.BOTTOM, "blk", "Kafka", "zone", 9, 100));
         String desc = hugDescription(f);
-        assertTrue(desc, desc.contains("so move it at least 4px down (it sits inside 'AZ eu-west-2b' (zone) — "
-                + "that container may need to grow to take the move), or move this element at least 4px up "
+        assertTrue(desc, desc.contains("so move it at least 4px down, or move this element at least 4px up "
                 + "and re-route"));
+        assertFalse(desc, desc.contains("may need to grow"));
+    }
+
+    /** The zone ends 2px under the blocker, so the 4px move that would open the corridor leaves it. */
+    @Test
+    public void aMoveThatWouldLeaveItsContainer_isNotPrinted() {
+        Fixture f = hug(Side.BOTTOM).with(group("zone", "AZ eu-west-2b", 450, 115, 300, 106))
+                .with(blockAt(Side.BOTTOM, "blk", "Kafka", "zone", 9, 100));
+        assertTrue("oracle: the move would open the corridor", routerLifts(shifted(f, "blk", 4, +1, false)));
+        String desc = hugDescription(f);
+        assertTrue(desc, desc.contains("so move this element at least 4px up"));
+        assertFalse(desc, MOVE.matcher(desc).find());
+        assertTrue(desc, desc.contains("every move of another element that would open it hits another box, "
+                + "leaves its container or crosses the canvas edge"));
+    }
+
+    /** A box 2px under the blocker: the 4px move that would open the corridor lands on it. */
+    @Test
+    public void aMoveThatWouldCollide_isNotPrinted_andTheOtherOneIs() {
+        Fixture f = hug(Side.BOTTOM).with(blockAt(Side.BOTTOM, "blk", 9, 100))
+                .with(node("under", 500, 221, 80, 5));
+        assertTrue("oracle: the move would open the corridor", routerLifts(shifted(f, "blk", 4, +1, false)));
+        String desc = hugDescription(f);
+        assertFalse(desc, MOVE.matcher(desc).find());
+        assertTrue(desc, desc.contains("so move this element at least 4px up"));
+    }
+
+    /** A note under the blocker is hit like a box: a move onto it would cover its text. */
+    @Test
+    public void aMoveThatWouldCoverANote_isNotPrinted() {
+        Fixture f = hug(Side.BOTTOM).with(blockAt(Side.BOTTOM, "blk", 9, 100))
+                .with(new AssessmentNode("memo", 500, 221, 80, 5, null, false, true, null, 0.0, null, null, 0.0,
+                        0.0, 0.0));
+        assertTrue("oracle: the move would open the corridor", routerLifts(shifted(f, "blk", 4, +1, false)));
+        String desc = hugDescription(f);
+        assertFalse(desc, MOVE.matcher(desc).find());
+        assertTrue(desc, desc.contains("so move this element at least 4px up"));
+    }
+
+    /** The own move up needs 4px and the view starts 2px above the element, so it would leave the canvas. */
+    @Test
+    public void aMoveOffTheCanvas_isNotPrinted_unlessTheBoxIsAlreadyOffIt() {
+        Fixture blocked = hug(Side.BOTTOM).with(blockAt(Side.BOTTOM, "blk", 9, 100))
+                .with(node("under", 500, 221, 80, 5));
+        String desc = hugDescription(raised(blocked, 48));
+        assertFalse(desc, OWN_MOVE.matcher(desc).find());
+        assertTrue(desc, desc.contains("crosses the canvas edge"));
+
+        assertTrue("4px up from y 4 ends on the edge",
+                hugDescription(raised(blocked, 46)).contains("so move this element at least 4px up"));
+        assertTrue("a box above the edge already is not taken over it",
+                hugDescription(raised(blocked, 55)).contains("so move this element at least 4px up"));
+    }
+
+    /** The whole view {@code by} px higher. */
+    private static Fixture raised(Fixture f, int by) {
+        List<AssessmentNode> ns = new ArrayList<>();
+        for (AssessmentNode n : f.nodes()) {
+            ns.add(new AssessmentNode(n.id(), n.x(), n.y() - by, n.width(), n.height(), n.parentId(), n.isGroup(),
+                    n.isNote(), n.name(), 0.0, null, null, 0.0, 0.0, 0.0));
+        }
+        List<AssessmentConnection> cs = new ArrayList<>();
+        for (AssessmentConnection c : f.connections()) {
+            List<double[]> pts = new ArrayList<>();
+            for (double[] q : c.pathPoints()) pts.add(p(q[0], q[1] - by));
+            cs.add(new AssessmentConnection(c.id(), c.sourceNodeId(), c.targetNodeId(), pts, "", 1));
+        }
+        return new Fixture(ns, cs, f.face());
+    }
+
+    /**
+     * A 2px line right under a shallow blocker: 4px would open the corridor but lands on the line, and
+     * the first distance that opens it with the blocker wholly past the line is 43px. A deep box
+     * beside the blocker is what stops the router jumping the shallow one to begin with.
+     */
+    @Test
+    public void whenTheSmallestMoveCollides_aLargerClearOneIsPrinted() {
+        Fixture f = hug(Side.BOTTOM).with(blockAt(Side.BOTTOM, "blk", 9, 40))
+                .with(node("line", 500, 160, 80, 2)).with(node("wall", 590, 162, 40, 150));
+        assertTrue("oracle: 4px would open the corridor", routerLifts(shifted(f, "blk", 4, +1, false)));
+        assertEquals("oracle: but the smallest clear move is larger", Integer.valueOf(43),
+                smallestClear(f, "blk", +1, false));
+        String desc = hugDescription(f);
+        assertTrue(desc, desc.contains("so move it at least 43px down"));
+    }
+
+    @Test
+    public void whenEveryOpeningMoveIsObstructed_theTextSaysSoAndPrintsNone() {
+        Fixture f = hug(Side.BOTTOM).with(blockAt(Side.BOTTOM, "blk", 9, 100))
+                .with(node("under", 500, 221, 80, 5)).with(node("above", 400, -60, 100, 108));
+        String desc = hugDescription(f);
+        assertFalse(desc, MOVE.matcher(desc).find());
+        assertFalse(desc, OWN_MOVE.matcher(desc).find());
+        assertTrue(desc, desc.endsWith(", and every single-element move that would open it hits another box, "
+                + "leaves its container or crosses the canvas edge — widen the corridor (increase element spacing on that side) and "
+                + "re-route."));
+    }
+
+    /**
+     * An overlap that is there already is not the move's doing: a box lying wholly on the blocker
+     * before and after does not reject the move; one the blocker overlaps further does.
+     */
+    @Test
+    public void anExistingOverlap_rejectsTheMoveOnlyWhenTheMoveWorsensIt() {
+        Fixture f = hug(Side.BOTTOM).with(blockAt(Side.BOTTOM, "blk", 9, 100));
+        String unchanged = hugDescription(f.with(node("inside", 570, 160, 10, 30)));
+        assertTrue(unchanged, unchanged.contains("so move it at least 4px down"));
+        String worse = hugDescription(f.with(node("under", 500, 217, 80, 50)));
+        assertFalse(worse, MOVE.matcher(worse).find());
+    }
+
+    /**
+     * Every printed move over many random views, against a brute-force reading of the rule that
+     * shares no code with it: the move opens the corridor, worsens no overlap, takes no box further
+     * out of its container or over the canvas edge, and is the smallest that does. Where none is printed, none exists.
+     */
+    @Test
+    public void everyPrintedMove_isTheSmallestClearOne_onRandomViews() {
+        java.util.Random random = new java.util.Random(60L);
+        List<String> problems = new ArrayList<>();
+        int printed = 0;
+        int withheld = 0;
+        for (int round = 0; round < 400; round++) {
+            Fixture f = randomView(random);
+            String desc = hugDescription(f);
+            if (!branchOf(desc).equals("layout") || !desc.contains("bounded by")) continue;
+            Matcher m = MOVE.matcher(desc);
+            if (m.find()) {
+                String id = m.group(1).equals("it") ? boundNodeId(desc) : idOf(m.group(1));
+                int delta = Integer.parseInt(m.group(2));
+                printed++;
+                Integer smallest = smallestClear(f, id, +1, false);
+                if (smallest == null || smallest != delta) {
+                    problems.add(round + ": " + id + " printed " + delta + ", brute force " + smallest);
+                }
+            } else {
+                for (AssessmentNode n : f.nodes()) {
+                    if (n.id().equals("src") || n.isContainer()) continue;
+                    Integer missed = smallestClear(f, n.id(), +1, false);
+                    if (missed != null) problems.add(round + ": none printed, but " + n.id() + " by " + missed);
+                    if (firstOpening(f, n.id(), +1, false) != null) withheld++;
+                }
+            }
+            Matcher own = OWN_MOVE.matcher(desc);
+            Integer ownPrinted = own.find() ? Integer.valueOf(own.group(1)) : null;
+            Integer ownSmallest = smallestClear(f, "src", -1, true);
+            if (!java.util.Objects.equals(ownPrinted, ownSmallest)) {
+                problems.add(round + ": own move printed " + ownPrinted + ", brute force " + ownSmallest);
+            }
+        }
+        assertTrue(problems.size() + " problems:\n" + String.join("\n", problems), problems.isEmpty());
+        assertTrue("moves printed: " + printed, printed >= 40);
+        assertTrue("opening moves withheld: " + withheld, withheld >= 20);
+    }
+
+    /** A deep blocker (sometimes in a zone, sometimes carrying a child) among small boxes in its way. */
+    private static Fixture randomView(java.util.Random random) {
+        Fixture f = hug(Side.BOTTOM);
+        boolean zoned = random.nextInt(3) == 0;
+        double depth = 60 + random.nextInt(50);
+        double d = random.nextInt(12);
+        if (zoned) {
+            f = f.with(group("zone", "Zone", 495, 112, 90, depth + random.nextInt(30)));
+        }
+        f = f.with(blockAt(Side.BOTTOM, "blk", null, zoned ? "zone" : null, d, depth));
+        if (random.nextBoolean()) {
+            f = f.with(named("child", null, "blk", 505, 110 + d + depth - 20 + random.nextInt(25), 20, 15));
+        }
+        int extras = random.nextInt(4);
+        for (int i = 0; i < extras; i++) {
+            boolean above = random.nextInt(3) == 0;
+            f = above ? f.with(node("x" + i, 400 + random.nextInt(90), 5 + random.nextInt(40), 10, 2 + random.nextInt(8)))
+                    : f.with(node("x" + i, 500 + random.nextInt(70), 110 + d + depth + random.nextInt(25), 12,
+                            1 + random.nextInt(12)));
+        }
+        return raised(f, random.nextInt(3) == 0 ? 40 + random.nextInt(12) : 0);
+    }
+
+    private Integer firstOpening(Fixture f, String id, int sign, boolean own) {
+        for (int delta = 1; delta <= LayoutQualityAssessor.EGRESS_MAX_LIFT_PX; delta++) {
+            if (routerLifts(shifted(f, id, delta, sign, own))) return delta;
+        }
+        return null;
+    }
+
+    private Integer smallestClear(Fixture f, String id, int sign, boolean own) {
+        for (int delta = 1; delta <= LayoutQualityAssessor.EGRESS_MAX_LIFT_PX; delta++) {
+            Fixture after = shifted(f, id, delta, sign, own);
+            if (routerLifts(after) && worsensNothing(f, after, id)) return delta;
+        }
+        return null;
+    }
+
+    private static boolean worsensNothing(Fixture before, Fixture after, String movedId) {
+        Map<String, String> parentOf = new LinkedHashMap<>();
+        for (AssessmentNode n : before.nodes()) parentOf.put(n.id(), n.parentId());
+        for (int i = 0; i < before.nodes().size(); i++) {
+            for (int j = 0; j < before.nodes().size(); j++) {
+                AssessmentNode a = before.nodes().get(i);
+                AssessmentNode b = before.nodes().get(j);
+                if (i == j || within(a.id(), b.id(), parentOf) || within(b.id(), a.id(), parentOf)) continue;
+                if (shared(after.nodes().get(i), after.nodes().get(j)) > shared(a, b)) return false;
+            }
+        }
+        for (int i = 0; i < before.nodes().size(); i++) {
+            AssessmentNode n = before.nodes().get(i);
+            AssessmentNode at = after.nodes().get(i);
+            if (n.x() >= 0 && at.x() < 0 || n.y() >= 0 && at.y() < 0) return false;
+            if (!n.id().equals(movedId) || n.parentId() == null) continue;
+            AssessmentNode moved = after.nodes().get(i);
+            AssessmentNode parent = before.nodes().stream().filter(p -> p.id().equals(n.parentId()))
+                    .findFirst().orElseThrow();
+            double area = n.width() * n.height();
+            if (area - shared(moved, parent) > area - shared(n, parent)) return false;
+        }
+        return true;
+    }
+
+    private static boolean within(String id, String ancestor, Map<String, String> parentOf) {
+        for (String at = parentOf.get(id); at != null; at = parentOf.get(at)) {
+            if (at.equals(ancestor)) return true;
+        }
+        return false;
+    }
+
+    private static double shared(AssessmentNode a, AssessmentNode b) {
+        double w = Math.min(a.x() + a.width(), b.x() + b.width()) - Math.max(a.x(), b.x());
+        double h = Math.min(a.y() + a.height(), b.y() + b.height()) - Math.max(a.y(), b.y());
+        return w > 0 && h > 0 ? w * h : 0;
     }
 
     @Test

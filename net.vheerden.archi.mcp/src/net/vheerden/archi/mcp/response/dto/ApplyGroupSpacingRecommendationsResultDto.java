@@ -159,6 +159,15 @@ public record ApplyGroupSpacingRecommendationsResultDto(
     }
 
     /**
+     * This response with the assessment after the change, the size changes and the warnings replaced
+     * by ones read from the model. Only for a run that kept a step, which has an {@code adjustResult}.
+     */
+    public ApplyGroupSpacingRecommendationsResultDto asRead(AssessLayoutResultDto view,
+            List<MovedViewObjectDto> resized, List<MovedViewObjectDto> moved, List<StructuredWarningDto> warnings) {
+        return new ApplyGroupSpacingRecommendationsResultDto(viewId, dryRun, totalConnectionCount, interGroupConnectionCount, isConnected, currentSpacingPx, targetSpacingPx, interGroupDelta, noChangeReason, heuristicRecommendation, before, view, adjustResult.asRead(view, List.of(), resized, List.of(), moved), terminationReason, iterationCount, appliedDeltas, densityFloorDiagnosis, warnings, skippedContainers);
+    }
+
+    /**
      * Backwards-compatible constructor for every call site that predates the rating-regression
      * disclosure — the pre-loop short-circuit, dry-run and no-change paths, which take no
      * comparison and therefore have nothing to disclose.

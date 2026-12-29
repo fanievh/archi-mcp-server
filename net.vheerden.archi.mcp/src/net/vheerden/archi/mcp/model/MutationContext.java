@@ -12,10 +12,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.gef.commands.Command;
 import org.eclipse.gef.commands.CompoundCommand;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.archimatetool.editor.model.commands.NonNotifyingCompoundCommand;
 import com.archimatetool.model.IArchimateDiagramModel;
@@ -77,6 +80,8 @@ import net.vheerden.archi.mcp.response.dto.BatchSummaryDto;
  */
 class MutationContext {
 
+    private static final Logger logger = LoggerFactory.getLogger(MutationContext.class);
+
     static final int MAX_PENDING_PROPOSALS = 100;
 
     /**
@@ -121,6 +126,33 @@ class MutationContext {
     // ---- Approval state (mode bit globalised — proposals stay per-session) ----
     private final LinkedHashMap<String, PendingProposal> pendingProposals = new LinkedHashMap<>();
     private int proposalCounter = 0;
+    /**
+     * Where proposal ids are numbered from. The dispatcher hands every context it makes one shared
+     * counter, so an id is never issued twice, even after this context is dropped and a new one made
+     * for the same session while a card it issued is still being approved.
+     */
+    private final LongSupplier proposalIds;
+    /**
+     * The cards approved into this batch, by the operation number they were queued under. The batch
+     * puts a card back when it ends without applying it: rolled back, failed, or declined at commit.
+     */
+    private final LinkedHashMap<Integer, PendingProposal> approvedIntoBatch = new LinkedHashMap<>();
+
+    /** Stands for the open batch and no other, whichever context holds it; null when none is open. */
+    private Object openBatch;
+
+    /** How many operations the running commit holds, or -1 before one was taken: all of them. */
+    private int committed = -1;
+
+    /** A context that numbers its own proposal ids. */
+    MutationContext() {
+        this.proposalIds = () -> ++proposalCounter;
+    }
+
+    /** A context whose proposal ids come from {@code proposalIds}, shared with other contexts. */
+    MutationContext(LongSupplier proposalIds) {
+        this.proposalIds = proposalIds;
+    }
 
     // ---- Batch operations ----
 
@@ -147,6 +179,7 @@ class MutationContext {
             throw new IllegalStateException("Already in batch mode");
         }
         mode = OperationalMode.BATCH;
+        openBatch = new Object();
         batchStarted = Instant.now();
         batchDescription = description;
         batchIntent = intent;
@@ -203,7 +236,7 @@ class MutationContext {
      * id is a different instance, so closing it leaves this batch alone.
      */
     synchronized void onModelClosed(long modelEpoch) {
-        if (mode == OperationalMode.BATCH && boundModelId != null && boundModelEpoch == modelEpoch
+        if (mode == OperationalMode.BATCH && boundModelEpoch != 0L && boundModelEpoch == modelEpoch
                 && !commandQueue.isEmpty()) {
             boundModelOrphaned = true;
         }
@@ -217,6 +250,88 @@ class MutationContext {
     /** The agent-supplied batch intent, or null when none was given. */
     synchronized String getBatchIntent() {
         return batchIntent;
+    }
+
+    /** The open batch's identity, or null when none is open. Two batches never share one. */
+    synchronized Object openBatch() {
+        return openBatch;
+    }
+
+    /**
+     * Fixes what the commit about to run holds: the operations queued now. The dispatch does not hold this
+     * context's lock, so another thread can still queue; what it queues is not in the commit and does not run.
+     * Holds until the batch ends or {@link #releaseCommitSnapshot}.
+     *
+     * @return how many operations the commit holds
+     */
+    synchronized int takeCommitSnapshot() {
+        committed = commandQueue.size();
+        return committed;
+    }
+
+    /** Whether a commit is running on what {@link #takeCommitSnapshot} fixed. */
+    synchronized boolean isCommitting() {
+        return committed >= 0;
+    }
+
+    /**
+     * Ends the commit's hold where the commit was refused and {@code batch} is still open, so what was
+     * queued meanwhile counts again. Does nothing to a batch opened since.
+     */
+    synchronized void releaseCommitSnapshot(Object batch) {
+        if (openBatch == batch) {
+            committed = -1;
+        }
+    }
+
+    /** Whether the operation at {@code index} was queued too late for the commit to hold it. */
+    private boolean missedTheCommit(int index) {
+        return committed >= 0 && index >= committed;
+    }
+
+    /**
+     * Records that the card {@code proposal} was approved into this batch as operation {@code seq}. The
+     * caller holds this context's lock across the enqueue and this call.
+     */
+    synchronized void recordApprovedIntoBatch(int seq, PendingProposal proposal) {
+        if (mode == OperationalMode.BATCH) {
+            approvedIntoBatch.put(seq, proposal);
+        }
+    }
+
+    /**
+     * The cards approved into this batch that it did not apply: every one when {@code all} is set (a
+     * rollback), else those whose queued operation declined at commit and vouches it wrote nothing. Only
+     * meaningful after the commit ran. No card is queued while a commit runs, so the commit held them all.
+     */
+    synchronized List<PendingProposal> approvalsNotApplied(boolean all) {
+        List<PendingProposal> notApplied = new ArrayList<>();
+        for (Map.Entry<Integer, PendingProposal> approved : approvedIntoBatch.entrySet()) {
+            int index = approved.getKey() - 1;
+            if (all || (index >= 0 && index < commandQueue.size()
+                    && CommitSkippableCommand.vouchesNothingChanged(commandQueue.get(index)))) {
+                notApplied.add(approved.getValue());
+            }
+        }
+        return notApplied;
+    }
+
+    /**
+     * The cards approved into a batch whose commit failed and put the rest back: every one but the card of
+     * the operation that failed ({@code failedAt}, or -1 for none) and those of operations that left changes
+     * they could not undo, since part of what those cards approved may be in the model.
+     */
+    synchronized List<PendingProposal> approvalsNotAppliedAfterFailure(int failedAt) {
+        List<PendingProposal> notApplied = new ArrayList<>();
+        for (Map.Entry<Integer, PendingProposal> approved : approvedIntoBatch.entrySet()) {
+            int index = approved.getKey() - 1;
+            boolean leftChanges = index >= 0 && index < commandQueue.size()
+                    && !CommitSkippableCommand.collectReasonsForChangesLeft(commandQueue.get(index)).isEmpty();
+            if (index != failedAt && !leftChanges) {
+                notApplied.add(approved.getValue());
+            }
+        }
+        return notApplied;
     }
 
     synchronized int queueCommand(Command command, String description) {
@@ -481,7 +596,7 @@ class MutationContext {
         if (mode != OperationalMode.BATCH) {
             return null;
         }
-        Map<String, int[]> bounds = new LinkedHashMap<>();
+        QueuedRectangles bounds = new QueuedRectangles();
         for (Command queued : commandQueue) {
             forEachCommand(queued, leaf -> {
                 // An update that sets no bounds axis moves nothing when it runs, and its merged
@@ -492,6 +607,7 @@ class MutationContext {
                     if (target != null) {
                         bounds.put(target.getId(), new int[] { update.getNewX(), update.getNewY(),
                                 update.getNewWidth(), update.getNewHeight() });
+                        bounds.ask(target.getId(), update.getAskedWidth(), update.getAskedHeight());
                     }
                 }
             });
@@ -501,7 +617,7 @@ class MutationContext {
 
     /**
      * The {@code object id → anchor} {@code {target, edge, dx, dy}} this session's queued commands
-     * declare, or null outside batch mode.
+     * declare, and the objects they add, or null outside batch mode.
      *
      * <p>{@link #queuedBounds()} answers what the batch has decided an object's rectangle is. This
      * answers the prior question for the objects whose position is not a rectangle it chose but a
@@ -510,7 +626,8 @@ class MutationContext {
      * the batch is open no anchor it declares is readable from the model. The cascade that moves
      * every object anchored to a target whose bounds are changing reads exactly those features, so
      * inside a batch it sees only anchors that predate the batch and silently leaves the batch's own
-     * anchored objects behind.</p>
+     * anchored objects behind. An object the batch adds is itself on no view until the commit, so the same walk
+     * misses it whatever its anchor says; that is why the added objects are answered with the anchors.</p>
      *
      * <p>Derived from the queue, not recorded by a prepare, for the same reason as its siblings — and
      * with the same last-write-wins rule as {@link #queuedBounds()}: an anchor can be re-declared or
@@ -522,24 +639,9 @@ class MutationContext {
      *
      * @return the queued anchors, empty when nothing is queued, or null outside batch mode
      */
-    synchronized Map<String, String[]> queuedAnchors() {
-        if (mode != OperationalMode.BATCH) {
-            return null;
-        }
-        Map<String, String[]> anchors = new LinkedHashMap<>();
-        for (Command queued : commandQueue) {
-            forEachCommand(queued, leaf -> {
-                if (leaf instanceof UpdateViewObjectCommand update && update.hasAnchorChange()) {
-                    IDiagramModelObject target = update.getDiagramObject();
-                    if (target != null) {
-                        anchors.put(target.getId(), new String[] { update.getNewAnchorTarget(),
-                                update.getNewAnchorEdge(), update.getNewAnchorDx(),
-                                update.getNewAnchorDy() });
-                    }
-                }
-            });
-        }
-        return anchors;
+    synchronized QueuedAnchors queuedAnchors() {
+        List<Command> leaves = queuedLeafCommands();
+        return leaves == null ? null : QueuedAnchors.of(leaves);
     }
 
     /**
@@ -922,11 +1024,12 @@ class MutationContext {
      * tracker's indices are the queue's.
      */
     synchronized NonNotifyingCompoundCommand buildCompoundCommand() {
+        int held = committed < 0 ? commandQueue.size() : committed;
         String label = batchDescription != null
                 ? batchDescription
-                : "Batch mutation (" + commandQueue.size() + " operations)";
+                : "Batch mutation (" + held + " operations)";
         TrackedCompoundCommand queued = new TrackedCompoundCommand(label);
-        commandQueue.forEach(queued::add);
+        commandQueue.subList(0, held).forEach(queued::add);
         NonNotifyingCompoundCommand compound = new NonNotifyingCompoundCommand(label);
         compound.add(queued);
         return compound;
@@ -941,8 +1044,10 @@ class MutationContext {
     synchronized BatchSummaryDto buildCommitSummary() {
         Duration elapsed = Duration.between(batchStarted, Instant.now());
         String duration = formatDuration(elapsed);
-        boolean nothingApplied = !commandQueue.isEmpty()
-                && commandQueue.stream().allMatch(CommitSkippableCommand::vouchesNothingChanged);
+        boolean nothingApplied = !commandQueue.isEmpty();
+        for (int i = 0; i < commandQueue.size() && nothingApplied; i++) {
+            nothingApplied = missedTheCommit(i) || CommitSkippableCommand.vouchesNothingChanged(commandQueue.get(i));
+        }
         return new BatchSummaryDto(
                 commandQueue.size(),
                 List.copyOf(descriptions),
@@ -969,7 +1074,9 @@ class MutationContext {
     private List<String> collectSkippedOperations() {
         List<String> skipped = new ArrayList<>();
         for (int i = 0; i < commandQueue.size(); i++) {
-            List<String> reasons = CommitSkippableCommand.collectSkipReasons(commandQueue.get(i));
+            List<String> reasons = missedTheCommit(i)
+                    ? List.of("It was queued while the batch was being committed, so it did not run.")
+                    : CommitSkippableCommand.collectSkipReasons(commandQueue.get(i));
             if (!reasons.isEmpty()) {
                 String description = i < descriptions.size() ? descriptions.get(i) : "operation " + (i + 1);
                 skipped.add(description + " — " + String.join("; ", reasons));
@@ -1047,6 +1154,9 @@ class MutationContext {
         descriptions.clear();
         sequenceCounter = 0;
         closingCommands.clear();
+        approvedIntoBatch.clear();
+        openBatch = null;
+        committed = -1;
         batchStarted = null;
         batchDescription = null;
         batchIntent = null;
@@ -1097,7 +1207,7 @@ class MutationContext {
                     "Maximum pending proposals reached (" + MAX_PENDING_PROPOSALS
                     + "). Approve or reject existing proposals before creating new ones.");
         }
-        String id = "p-" + (++proposalCounter);
+        String id = "p-" + proposalIds.getAsLong();
         // Arity-proof copy that stamps the id (record-arity discipline) — preserves the deferred rebuild
         // handle + staleness capture + all card fields without re-listing them here.
         PendingProposal withId = proposal.withProposalId(id);
@@ -1144,11 +1254,20 @@ class MutationContext {
     /**
      * Puts back a proposal that was removed for dispatch and then refused, keeping its id and its place
      * in the queue, so approving oldest first still meets it before the proposals stored after it.
-     * Bypasses the cap: it was already counted when it was first stored.
+     * Bypasses the cap: it was already counted when it was first stored. Ids are never reissued, so
+     * another card holding the same id should not happen; if one does, the card is kept under a new id
+     * rather than dropped.
      */
     synchronized void restoreProposal(PendingProposal proposal) {
-        if (pendingProposals.containsKey(proposal.proposalId())) {
+        PendingProposal holder = pendingProposals.get(proposal.proposalId());
+        if (holder == proposal) {
             return;
+        }
+        if (holder != null) {
+            String reminted = "p-" + proposalIds.getAsLong();
+            logger.warn("Proposal id '{}' is already held by another card; the card put back is kept as '{}'",
+                    proposal.proposalId(), reminted);
+            proposal = proposal.withProposalId(reminted);
         }
         long sequence = sequenceOf(proposal.proposalId());
         List<PendingProposal> after = new ArrayList<>();

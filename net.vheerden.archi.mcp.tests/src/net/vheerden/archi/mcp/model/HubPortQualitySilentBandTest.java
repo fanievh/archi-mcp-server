@@ -191,6 +191,10 @@ public class HubPortQualitySilentBandTest {
      * crossings in its stored routes, which were counted before but never rated — pass-throughs pass
      * to fair. Its routing and overall were already poor, and no other view draws one.</p>
      *
+     * <p>Re-measured when a label's box was sized as Archi draws it, about half as wide: hh-source-clone,
+     * st-source-clone and v4-integration-architecture-oracle each lose overlaps with the old estimate's empty
+     * tail, label overlaps fair to good. No layout, routing or overall rating moved.</p>
+     *
      * <p>What DID move, on exactly one of the seven views, is the violator set: the fixture at
      * hub-port quality 0.60 sits inside the band the remedy could not previously reach, and its
      * hub is now named. That is the change this story exists to make, and it is pinned as a
@@ -207,6 +211,7 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "good"),
                         java.util.Map.entry("hubNeighbourCrowding", "pass"),
                         java.util.Map.entry("hubPortQuality", "pass"),
@@ -233,11 +238,12 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "fair"),
                         java.util.Map.entry("hubNeighbourCrowding", "pass"),
                         java.util.Map.entry("hubPortQuality", "pass"),
                         java.util.Map.entry("interiorTerminations", "pass"),
-                        java.util.Map.entry("labelOverlaps", "fair"),
+                        java.util.Map.entry("labelOverlaps", "good"),
                         java.util.Map.entry("labelTruncations", "pass"),
                         java.util.Map.entry("nonOrthogonalInteriorSegments", "pass"),
                         java.util.Map.entry("nonOrthogonalTerminals", "poor"),
@@ -259,6 +265,7 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "pass"),
                         java.util.Map.entry("hubNeighbourCrowding", "pass"),
                         java.util.Map.entry("hubPortQuality", "good"),
@@ -285,6 +292,7 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "good"),
                         java.util.Map.entry("hubNeighbourCrowding", "pass"),
                         java.util.Map.entry("hubPortQuality", "good"),
@@ -311,6 +319,7 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "pass"),
                         java.util.Map.entry("hubNeighbourCrowding", "fair"),
                         java.util.Map.entry("hubPortQuality", "fair"),
@@ -337,11 +346,12 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "good"),
                         java.util.Map.entry("hubNeighbourCrowding", "pass"),
                         java.util.Map.entry("hubPortQuality", "pass"),
                         java.util.Map.entry("interiorTerminations", "pass"),
-                        java.util.Map.entry("labelOverlaps", "fair"),
+                        java.util.Map.entry("labelOverlaps", "good"),
                         java.util.Map.entry("labelTruncations", "pass"),
                         java.util.Map.entry("nonOrthogonalInteriorSegments", "pass"),
                         java.util.Map.entry("nonOrthogonalTerminals", "poor"),
@@ -363,11 +373,12 @@ public class HubPortQualitySilentBandTest {
                         java.util.Map.entry("coincidentSegments", "pass"),
                         java.util.Map.entry("connectionEdgeCoincidence", "pass"),
                         java.util.Map.entry("connectionThroughNote", "pass"),
+                        java.util.Map.entry("connectionThroughTitle", "pass"),
                         java.util.Map.entry("edgeCrossings", "fair"),
                         java.util.Map.entry("hubNeighbourCrowding", "pass"),
                         java.util.Map.entry("hubPortQuality", "pass"),
                         java.util.Map.entry("interiorTerminations", "pass"),
-                        java.util.Map.entry("labelOverlaps", "fair"),
+                        java.util.Map.entry("labelOverlaps", "good"),
                         java.util.Map.entry("labelTruncations", "pass"),
                         java.util.Map.entry("nonOrthogonalInteriorSegments", "pass"),
                         java.util.Map.entry("nonOrthogonalTerminals", "poor"),

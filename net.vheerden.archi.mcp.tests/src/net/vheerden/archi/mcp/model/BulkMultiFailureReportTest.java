@@ -30,6 +30,7 @@ import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IBusinessActor;
 import com.archimatetool.model.IFolder;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.HandlerRegistrar;
 import net.vheerden.archi.mcp.handlers.SearchHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
@@ -1060,7 +1061,7 @@ public class BulkMultiFailureReportTest {
                 Map.of("operations", List.of(op("create-elemnt", Map.of("name", "A"))),
                         "description", "one misspelled tool name"));
         assertEquals("Use a supported tool: " + net.vheerden.archi.mcp.response.dto.BulkOperation
-                        .SUPPORTED_TOOLS,
+                        .SUPPORTED_TOOLS_ORDERED,
                 error(misspelled).get("suggestedCorrection"));
 
         setUp();
@@ -1068,7 +1069,7 @@ public class BulkMultiFailureReportTest {
                 Map.of("operations", List.of(Map.of("params", Map.of("name", "A"))),
                         "description", "one operation with no tool key"));
         assertEquals("Provide a valid tool name: " + net.vheerden.archi.mcp.response.dto.BulkOperation
-                        .SUPPORTED_TOOLS,
+                        .SUPPORTED_TOOLS_ORDERED,
                 error(missing).get("suggestedCorrection"));
     }
 
@@ -1212,6 +1213,8 @@ public class BulkMultiFailureReportTest {
                 // The sibling-overlap disclosure: guarded so it never throws (it logs and answers
                 // nothing), and its arm is read from two in-memory gates.
                 "CascadeOverlapWarning.forMoves", "DispatchArm.of",
+                // reads the placed object and the view only; the viewpoint lookup inside it catches its own failures
+                "PlacementWarnings.of",
                 "mutationDispatcher.isApprovalRequired", "isQueuedCall",
                 // Walks the prepared command for the recede report: reads only, never throws.
                 "RecedeContainerFillCommand.reportOf",
@@ -1252,22 +1255,7 @@ public class BulkMultiFailureReportTest {
 
     /** Reads a production source file, failing rather than silently covering nothing. */
     private static String readProductionSource(String relativePath) {
-        for (String candidate : new String[]{
-                "../net.vheerden.archi.mcp/src", "net.vheerden.archi.mcp/src"}) {
-            java.nio.file.Path path =
-                    java.nio.file.Paths.get(candidate, "net/vheerden/archi/mcp", relativePath);
-            if (java.nio.file.Files.isRegularFile(path)) {
-                try {
-                    return new String(java.nio.file.Files.readAllBytes(path),
-                            java.nio.charset.StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("Could not resolve " + relativePath
-                + " from " + java.nio.file.Paths.get("").toAbsolutePath()
-                + " — this gate cannot silently cover nothing");
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/" + relativePath);
     }
 
     // ---- named references land in the same report, under their own request indices -------------

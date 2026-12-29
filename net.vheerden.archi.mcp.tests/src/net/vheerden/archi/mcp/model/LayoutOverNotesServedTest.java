@@ -72,7 +72,7 @@ public class LayoutOverNotesServedTest {
     }
 
     private AutoLayoutAndRouteResultDto run(String mode, String targetRating) {
-        return f.accessor.autoLayoutAndRoute(SESSION, f.view.getId(), mode, "DOWN", 50, targetRating, null).entity();
+        return f.accessor.autoLayoutAndRoute(SESSION, f.view.getId(), mode, "DOWN", 50, targetRating, null, null).entity();
     }
 
     private static List<StructuredWarningDto> noteWarnings(AutoLayoutAndRouteResultDto dto) {

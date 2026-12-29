@@ -584,6 +584,50 @@ public class RenderHandlerTest {
     }
 
     @Test
+    public void shouldRefuseTheRender_whenTheViewGrowsPastTheBudgetBetweenTheCheckAndTheRender() throws Exception {
+        // The early check reads a small view; by the time the render runs, the view has grown. The check
+        // the render runs on the UI thread, on the state it draws, refuses it as the early check would have.
+        StubAccessor accessor = new StubAccessor(true, createDefaultPngResult()) {
+            @Override
+            public ExportResult exportView(String viewId, String format, double scale, int quality, boolean inline,
+                    String outputDirectory, java.util.function.Consumer<ContentBounds> rasterBoundsCheck) {
+                assertNotNull("a raster render is handed the bounds check", rasterBoundsCheck);
+                rasterBoundsCheck.accept(LARGE_VIEW_BOUNDS);
+                return super.exportView(viewId, format, scale, quality, inline, outputDirectory, rasterBoundsCheck);
+            }
+        };
+        new RenderHandler(accessor, formatter, registry, () -> CRASH_SITE_MEMORY).registerTools();
+
+        McpSchema.CallToolResult result = invokeExportView("view-1", "png", 2.0, null);
+
+        assertTrue("the in-render check refuses the grown view", result.isError());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) parseJson(result).get("error");
+        assertEquals("INVALID_PARAMETER", error.get("code"));
+        assertTrue((String) error.get("message"), ((String) error.get("message")).startsWith(
+                "Export refused before rendering: at scale 2.0"));
+        assertFalse("nothing was rendered", accessor.exportCalled);
+    }
+
+    @Test
+    public void shouldHandTheVectorFormatsNoBoundsCheck() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean checked = new java.util.concurrent.atomic.AtomicBoolean(true);
+        StubAccessor accessor = new StubAccessor(true, createDefaultPngResult()) {
+            @Override
+            public ExportResult exportView(String viewId, String format, double scale, int quality, boolean inline,
+                    String outputDirectory, java.util.function.Consumer<ContentBounds> rasterBoundsCheck) {
+                checked.set(rasterBoundsCheck != null);
+                return super.exportView(viewId, format, scale, quality, inline, outputDirectory, rasterBoundsCheck);
+            }
+        };
+        new RenderHandler(accessor, formatter, registry, () -> CRASH_SITE_MEMORY).registerTools();
+
+        invokeExportView("view-1", "svg", 1.0, null);
+
+        assertFalse("svg allocates no bitmap", checked.get());
+    }
+
+    @Test
     public void shouldNotDispatchRender_whenProjectedRasterExceedsBudget() {
         StubAccessor accessor = new StubAccessor(true, createDefaultPngResult());
         accessor.contentBounds = LARGE_VIEW_BOUNDS;
@@ -1585,8 +1629,8 @@ public class RenderHandlerTest {
 
         Map<String, Object> inline = (Map<String, Object>) findToolSpec("export-view").tool().inputSchema()
                 .properties().get("inline");
-        assertTrue(String.valueOf(inline.get("description")),
-                String.valueOf(inline.get("description")).contains("5242880 bytes (5 MiB)"));
+        String published = net.vheerden.archi.mcp.registry.PublishedText.withTopic("export-view", inline.get("description"));
+        assertTrue(published, published.contains("5242880 bytes (5 MiB)"));
     }
 
     private McpSchema.CallToolResult invokeExportView(

@@ -90,6 +90,36 @@ public final class FieldSelector {
             "visualMetadata", "connections", "groups", "notes", "images", "viewReferences",
             "nonArchimateConnections");
 
+    /*
+     * The exclude fields each tool's results can carry, so a tool refuses a field it never returns
+     * instead of accepting it and stripping nothing. Every set is a subset of VALID_EXCLUDE_FIELDS,
+     * which stays the union that set-session-filter accepts for the tools it applies to.
+     */
+
+    /** search-elements, get-element and get-relationships (whose deeper levels carry elements). */
+    public static final Set<String> ELEMENT_EXCLUDE_FIELDS = Set.of(
+            "type", "specialization", "layer", "documentation", "properties");
+
+    /** search-relationships. */
+    public static final Set<String> RELATIONSHIP_EXCLUDE_FIELDS = Set.of(
+            "type", "specialization", "documentation", "properties");
+
+    /** get-views. */
+    public static final Set<String> VIEW_EXCLUDE_FIELDS = Set.of(
+            "viewpointType", "connectionRouterType", "folderPath", "documentation", "properties");
+
+    /**
+     * get-view-contents: the element and relationship rows, and the visual arrays. The view's own
+     * top-level fields are never stripped, so viewpointType and connectionRouterType are not here.
+     */
+    public static final Set<String> VIEW_CONTENTS_EXCLUDE_FIELDS = Set.of(
+            "type", "specialization", "layer", "documentation", "properties",
+            "visualMetadata", "connections", "groups", "notes", "images", "viewReferences",
+            "nonArchimateConnections");
+
+    /** get-folders and get-folder-tree. */
+    public static final Set<String> FOLDER_EXCLUDE_FIELDS = Set.of("type");
+
     // ---- Preset field sets per DTO type ----
 
     private static final Set<String> ELEMENT_MINIMAL = Set.of("id", "name");
@@ -537,6 +567,22 @@ public final class FieldSelector {
      * @return the field names, alphabetically, comma-separated
      */
     public static String validExcludeFieldsAsProse() {
-        return VALID_EXCLUDE_FIELDS.stream().sorted().collect(Collectors.joining(", "));
+        return excludeFieldsAsProse(VALID_EXCLUDE_FIELDS);
+    }
+
+    /** {@code fields} as prose, alphabetically and comma-separated, for a schema text or a refusal. */
+    public static String excludeFieldsAsProse(Set<String> fields) {
+        return fields.stream().sorted().collect(Collectors.joining(", "));
+    }
+
+    /**
+     * The served description of a tool's {@code exclude} argument, generated from the fields that
+     * tool can strip so the schema cannot fall behind what the tool accepts.
+     *
+     * @param subject what the fields are stripped from, such as "element data"
+     */
+    public static String excludeDescription(String subject, Set<String> fields) {
+        return "Fields to exclude from " + subject + ". Applied after fields preset. Valid values: "
+                + excludeFieldsAsProse(fields) + ". Note: id and name cannot be excluded.";
     }
 }

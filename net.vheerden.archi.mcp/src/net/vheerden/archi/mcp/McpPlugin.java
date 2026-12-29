@@ -60,6 +60,21 @@ public class McpPlugin extends AbstractUIPlugin {
      * address. Read once each time the server starts; a change takes effect at the next start.
      */
     public static final String PREF_ALLOW_SERVER_IMAGE_SOURCES = "mcp.server.allowServerImageSources";
+    /**
+     * Whether tool replies keep the full envelope (nextSteps, which assess-layout keeps either way,
+     * sessionActive, resultCount, durationMs) and
+     * echo untouched documentation and properties in change replies, as before compact replies. Read once
+     * each time the server starts; a change takes effect at the next start.
+     */
+    public static final String PREF_FULL_REPLIES = "mcp.server.fullReplies";
+
+    /**
+     * Whether a save an agent asks for waits for a person's approval even when approval mode is off. Read at
+     * every save. The <em>only</em> writer is the preference page, which asks before it turns the setting off.
+     */
+    public static final String PREF_ASK_BEFORE_SAVING = "mcp.server.askBeforeSaving";
+    /** The one folder an agent may save a new model into. Blank: none. Read at every save. */
+    public static final String PREF_MODELS_FOLDER = "mcp.server.modelsFolder";
 
     // Default values
     public static final int DEFAULT_PORT = 18090;
@@ -77,6 +92,12 @@ public class McpPlugin extends AbstractUIPlugin {
     public static final boolean DEFAULT_READ_ONLY = false;
     /** A server reachable from other machines takes images only as data sent by the caller. */
     public static final boolean DEFAULT_ALLOW_SERVER_IMAGE_SOURCES = false;
+    /** Replies are compact unless the full reply is asked for. */
+    public static final boolean DEFAULT_FULL_REPLIES = false;
+    /** A save cannot be undone, so it asks unless a person decided otherwise. */
+    public static final boolean DEFAULT_ASK_BEFORE_SAVING = true;
+    /** Agents save no new files until a person chooses where. */
+    public static final String DEFAULT_MODELS_FOLDER = "";
 
     /** Singleton instance */
     private static McpPlugin plugin;
@@ -380,6 +401,16 @@ public class McpPlugin extends AbstractUIPlugin {
     }
 
     /**
+     * Checks whether replies are full rather than compact. The server reads this once as it starts.
+     *
+     * @return the stored setting; if it is missing or unusable, the preset default, or
+     *         {@link #DEFAULT_FULL_REPLIES}
+     */
+    public boolean isFullReplies() {
+        return booleanPreference(getPreferenceStore(), PREF_FULL_REPLIES, DEFAULT_FULL_REPLIES);
+    }
+
+    /**
      * Checks whether a server reachable from other machines may import an image from a file path on the
      * server or from a URL. The server reads this once as it starts, and consults it only for a
      * non-loopback bind.
@@ -390,6 +421,26 @@ public class McpPlugin extends AbstractUIPlugin {
      */
     public boolean isServerImageSourcesAllowed() {
         return allowServerImageSourcesPreference(getPreferenceStore());
+    }
+
+    /**
+     * Checks whether a save an agent asks for waits for approval even when approval mode is off.
+     *
+     * @return the stored setting; if it is missing, the preset default, or
+     *         {@link #DEFAULT_ASK_BEFORE_SAVING}; if it is not {@code true}/{@code false}, then with a warning
+     *         {@code true}. A preset default is not consulted for an unusable value
+     */
+    public boolean isAskBeforeSaving() {
+        return askBeforeSavingPreference(getPreferenceStore());
+    }
+
+    /**
+     * Gets the folder an agent may save new models into.
+     *
+     * @return the stored setting or the preset default; blank when no folder is set
+     */
+    public String getModelsFolder() {
+        return getPreferenceStore().getString(PREF_MODELS_FOLDER);
     }
 
     // ---- resolving a stored value -----------------------------------------------------------------
@@ -434,6 +485,15 @@ public class McpPlugin extends AbstractUIPlugin {
      */
     static boolean allowServerImageSourcesPreference(IPreferenceStore store) {
         return resolve(store, PREF_ALLOW_SERVER_IMAGE_SOURCES, McpPlugin::parseBoolean, false, false);
+    }
+
+    /**
+     * Like {@link #approvalModePreference} for {@link #PREF_ASK_BEFORE_SAVING}: an unusable value, or no value
+     * in either scope, means ask without consulting the default scope, so that a value nobody can read never
+     * lets a save through.
+     */
+    static boolean askBeforeSavingPreference(IPreferenceStore store) {
+        return resolve(store, PREF_ASK_BEFORE_SAVING, McpPlugin::parseBoolean, false, DEFAULT_ASK_BEFORE_SAVING);
     }
 
     static String bindAddressPreference(IPreferenceStore store) {

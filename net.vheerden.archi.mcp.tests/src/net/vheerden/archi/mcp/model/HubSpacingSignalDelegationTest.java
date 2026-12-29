@@ -17,6 +17,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Build-fired guard that every consumer of the large-hub boundary reads it from
  * {@link HubSpacingSignal} rather than from an expression or a literal of its
@@ -308,17 +310,7 @@ public class HubSpacingSignalDelegationTest {
      * the alternative failure mode for a guard is to quietly stop guarding.</p>
      */
     private static Path repoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working "
-                + "directory inside the checkout.");
+        return RepoFiles.path(relative);
     }
 
     private static String read(Path path) {

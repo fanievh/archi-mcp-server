@@ -59,6 +59,39 @@ public class AutoRouteWarningsTest {
         assertTrue("no structured warning when nothing rolled back", structured.isEmpty());
     }
 
+    /**
+     * With {@code autoNudge} each re-route writes routes for the connections the pass before it
+     * failed, so its outcome is reported with the first pass's: rollbacks summed, hugs named once.
+     */
+    @Test
+    public void emitEgressOutcomes_reportsEveryPassTheCallWrites_includingTheReRoute() {
+        List<String> warnings = new ArrayList<>();
+        List<StructuredWarningDto> structured = new ArrayList<>();
+
+        AutoRouteWarnings.emitEgressOutcomes(List.of(new EgressOutcome(2, null, List.of()),
+                new EgressOutcome(0, 6.5, List.of("c9")), new EgressOutcome(1, null, List.of())),
+                DispatchArm.APPLIED, warnings, structured);
+
+        assertEquals(List.of(StructuredWarningCodes.EGRESS_LIFT_LAYOUT_BOUND, StructuredWarningCodes.EGRESS_LIFT_PRE_GATED),
+                structured.stream().map(StructuredWarningDto::code).toList());
+        assertTrue("the rollbacks of both passes that ran: " + structured.get(0).message(),
+                structured.get(0).message().startsWith("3 "));
+        assertEquals("the re-route's hug is named", List.of("c9"), structured.get(1).remediationViolatorIds());
+        assertTrue(structured.get(1).message(), structured.get(1).message().contains("gap 6.5px"));
+    }
+
+    @Test
+    public void emitEgressOutcomes_namesTheHugsOfEveryPreGatedPassOnce_withTheLastGap() {
+        List<StructuredWarningDto> structured = new ArrayList<>();
+
+        AutoRouteWarnings.emitEgressOutcomes(List.of(new EgressOutcome(0, 7.2, List.of("c1", "c2")),
+                new EgressOutcome(0, 5.0, List.of("c2", "c3"))), DispatchArm.APPLIED, new ArrayList<>(), structured);
+
+        assertEquals(1, structured.size());
+        assertEquals(List.of("c1", "c2", "c3"), structured.get(0).remediationViolatorIds());
+        assertTrue(structured.get(0).message(), structured.get(0).message().contains("gap 5.0px"));
+    }
+
     // ==================== pre-gated egress lift ====================
 
     private static List<StructuredWarningDto> preGated(EgressOutcome outcome, List<String> warnings) {

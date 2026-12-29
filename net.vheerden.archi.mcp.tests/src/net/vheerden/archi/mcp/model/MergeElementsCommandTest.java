@@ -52,6 +52,7 @@ import com.archimatetool.model.IProfile;
 import com.archimatetool.model.IProperty;
 import com.archimatetool.model.util.ArchimateModelUtils;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.dto.MergeClusterRequest;
 import net.vheerden.archi.mcp.response.dto.MergeElementsResultDto;
@@ -1138,12 +1139,7 @@ public class MergeElementsCommandTest {
     }
 
     private static java.nio.file.Path repoFile(String relative) {
-        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
-        while (dir != null && !java.nio.file.Files.exists(dir.resolve(relative))) {
-            dir = dir.getParent();
-        }
-        assertNotNull("repository root not found above the working directory", dir);
-        return dir.resolve(relative);
+        return RepoFiles.path(relative);
     }
 
     private static MergeClusterRequest cluster(String targetId, String... sourceIds) {

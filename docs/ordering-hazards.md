@@ -48,7 +48,8 @@ The **terminating action** column carries the hazard's machine probe. Every span
 `backticks` in that column must appear verbatim in the **served surface** of every tool named in the
 **owning tool description** column — the tool's own description *and* its input-schema parameter
 descriptions, because an agent reads both in the same breath and one of the hazards below belongs on
-a parameter. `OrderingHazardPlacementParityTest` enforces exactly that, off this file, and fails the
+a parameter. For a tool whose description names an `archimate://tools/<name>` topic, the test reads that
+topic too, so it does not prove that a shortened description still carries the span: check that by hand. `OrderingHazardPlacementParityTest` enforces exactly that, off this file, and fails the
 build when a row names a tool whose surface does not carry it.
 
 A row's spans are **ANDed**: it passes only when every one of them is present. That is what lets a

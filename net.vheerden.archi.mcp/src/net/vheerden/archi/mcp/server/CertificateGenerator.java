@@ -3,18 +3,27 @@ package net.vheerden.archi.mcp.server;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Generates self-signed certificates and PKCS12 keystores using the {@code keytool}
@@ -30,12 +39,25 @@ import java.util.function.Consumer;
  *
  * <p>{@code keytool} runs as a child process with its stdin closed, so a {@code keytool}
  * that asks for input ends at once instead of waiting for an answer. A {@code keytool} that
- * does not finish within {@link #KEYTOOL_TIMEOUT_MS} is stopped, any keystore file at the path is
- * deleted, and the generation fails with an {@link IOException}. Stopping it and collecting its
- * output take at most {@link #EXIT_GRACE_MS} and {@link #DRAIN_GRACE_MS} more, so a call returns
- * within the sum of the three whatever {@code keytool} does.</p>
+ * does not finish within {@link #KEYTOOL_TIMEOUT_MS} is stopped and the generation fails with an
+ * {@link IOException}. Stopping it and collecting its output take at most {@link #EXIT_GRACE_MS}
+ * and {@link #DRAIN_GRACE_MS} more, so a call returns within the sum of the three whatever
+ * {@code keytool} does.</p>
+ *
+ * <p>{@code keytool} writes into a new temporary folder beside the keystore path. Only a run that
+ * exits with 0 and leaves a non-empty file there replaces the file at the path, by an atomic move;
+ * a move the file system refuses fails the generation. A generation that fails for any reason deletes the
+ * temporary folder and leaves the file at the path as it was, so a working keystore survives a
+ * failed attempt to replace it.</p>
+ *
+ * <p>A keystore is no use without its password, so a caller that stores the password does it in a
+ * {@link Keeper}, which runs once the new keystore is in place. When the keeper fails, the previous
+ * keystore, kept in the temporary folder until then, is moved back; without a previous one, the new file is
+ * deleted. A process that ends in between leaves the previous keystore in that folder.</p>
  */
 public class CertificateGenerator {
+
+    private static final Logger logger = LoggerFactory.getLogger(CertificateGenerator.class);
 
     /** Default keystore directory relative to user home. */
     private static final String KEYSTORE_DIR = ".archi-mcp";
@@ -75,7 +97,27 @@ public class CertificateGenerator {
      * @param keystorePath absolute path to the generated keystore file
      * @param password     the password used to protect the keystore
      */
-    public record Result(String keystorePath, String password) {}
+    public record Result(String keystorePath, String password) {
+
+        /** Names the path only: a log line that prints a result must not carry the password. */
+        @Override
+        public String toString() {
+            return "Result[keystorePath=" + keystorePath + ", password=(not shown)]";
+        }
+    }
+
+    /**
+     * Stores what must agree with the new keystore, its password above all. Runs with the new keystore at
+     * its path; when it throws, the generation fails with what it threw and the previous keystore is back.
+     */
+    @FunctionalInterface
+    public interface Keeper {
+        /**
+         * @param result the keystore now in place, and its password
+         * @throws IOException if {@code result} could not be stored; what was stored before must be back
+         */
+        void keep(Result result) throws IOException;
+    }
 
     /**
      * Generates a self-signed X.509 certificate and PKCS12 keystore.
@@ -95,9 +137,26 @@ public class CertificateGenerator {
     }
 
     /**
+     * Generates as {@link #generate()} does, and has {@code keeper} store the result before the previous
+     * keystore is given up.
+     *
+     * @throws IOException as {@link #generate()}, or as {@code keeper} throws it
+     */
+    public static Result generate(Keeper keeper) throws IOException, InterruptedException {
+        return generate(getDefaultKeystorePath(), keeper);
+    }
+
+    /** Generates as {@link #generate(Keeper)} does, at the specified keystore path. */
+    public static Result generate(String keystorePath, Keeper keeper) throws IOException, InterruptedException {
+        return generate(keystorePath, generatePassword(), System.getProperty("java.home"), command -> { },
+                KEYTOOL_TIMEOUT_MS, keeper);
+    }
+
+    /**
      * Generates a self-signed certificate at the specified keystore path.
      *
-     * @param keystorePath absolute path for the keystore file
+     * @param keystorePath path for the keystore file; a relative path is resolved against the
+     *                     working directory
      * @return the generation result
      * @throws IOException if generation fails, including when keytool does not finish within
      *         {@link #KEYTOOL_TIMEOUT_MS} and is stopped
@@ -113,7 +172,8 @@ public class CertificateGenerator {
      * <p>Package-private seam: lets tests pin a specific password instead of taking
      * whatever {@link #generatePassword()} happens to draw.</p>
      *
-     * @param keystorePath absolute path for the keystore file
+     * @param keystorePath path for the keystore file; a relative path is resolved against the
+     *                     working directory
      * @param password     the password to protect the keystore and its private key; must be non-null
      * @return the generation result
      * @throws IOException if generation fails, including when keytool does not finish within
@@ -132,18 +192,21 @@ public class CertificateGenerator {
      * <p>Package-private seam: lets tests change the built command just before it starts (to make
      * {@code keytool} prompt, or to run a child that never ends) and use a short bound.</p>
      *
-     * @param keystorePath  absolute path for the keystore file
+     * @param keystorePath  path for the keystore file; a relative path is resolved against the
+     *                      working directory
      * @param password      the password to protect the keystore and its private key; must be non-null
-     * @param adjustCommand applied to the fully built command just before it starts
+     * @param adjustCommand applied to the fully built command just before it starts; its
+     *                      {@code -keystore} argument names the temporary file, not the keystore path
      * @param timeoutMs     how long keytool may run before it is stopped, in milliseconds
-     * @return the generation result
+     * @return the generation result, carrying the absolute keystore path
      * @throws IOException if generation fails, including when keytool does not finish within
-     *         {@code timeoutMs} and is stopped, or when the runtime has no {@code keytool} and the one
-     *         on {@code PATH} cannot be started either (the message names both); when running keytool
-     *         fails this way, any keystore file at the path is deleted (a delete that fails is attached
-     *         to the exception as suppressed)
-     * @throws InterruptedException if the keytool process is interrupted; it is stopped and any
-     *         keystore file at the path deleted first
+     *         {@code timeoutMs} and is stopped, exits with a non-zero code, writes no keystore, or
+     *         when the runtime has no {@code keytool} and the one on {@code PATH} cannot be started
+     *         either (the message names both); on every failure the file at the keystore path is left
+     *         as it was and the temporary folder is deleted (a delete that fails is attached to the
+     *         exception as suppressed)
+     * @throws InterruptedException if the keytool process is interrupted; it is stopped and the
+     *         temporary folder deleted first
      * @throws NullPointerException if {@code password} is null
      */
     static Result generate(String keystorePath, String password, Consumer<ProcessBuilder> adjustCommand,
@@ -166,16 +229,102 @@ public class CertificateGenerator {
      */
     static Result generate(String keystorePath, String password, String javaHome,
             Consumer<ProcessBuilder> adjustCommand, long timeoutMs) throws IOException, InterruptedException {
+        return generate(keystorePath, password, javaHome, adjustCommand, timeoutMs, result -> { });
+    }
+
+    private static Result generate(String keystorePath, String password, String javaHome,
+            Consumer<ProcessBuilder> adjustCommand, long timeoutMs, Keeper keeper)
+            throws IOException, InterruptedException {
         // Fail here rather than several lines later inside the environment map, where a null
         // surfaces as an opaque NullPointerException from java.lang with no mention of a password.
         Objects.requireNonNull(password, "password");
 
-        Path path = Paths.get(keystorePath);
-        Files.createDirectories(path.getParent());
+        Path target = Paths.get(keystorePath).toAbsolutePath();
+        Path fileName = target.getFileName();
+        if (fileName == null) {
+            throw new IOException("Keystore path names no file: " + target);
+        }
+        Files.createDirectories(target.getParent());
 
-        // Delete existing keystore to avoid keytool alias collision
-        Files.deleteIfExists(path);
+        // keytool refuses an existing empty file, so it gets a new folder of its own to write in.
+        // The folder sits beside the target, so the final move stays on one file system, and a fresh
+        // keystore there also avoids an alias collision with the one at the target.
+        Path workDir = Files.createTempDirectory(target.getParent(), "." + fileName + "-");
+        Path staged = workDir.resolve(fileName);
+        Path previous = null;
+        try {
+            stageKeystore(staged, target, password, javaHome, adjustCommand, timeoutMs);
+            previous = keepPrevious(target, workDir);
+            replace(staged, target);
+        } catch (Throwable failure) {
+            // Whatever failed, the file at the target is untouched; what keytool wrote goes with
+            // the folder.
+            deleteTree(workDir, staged, failure);
+            throw failure;
+        }
+        Result result = new Result(target.toString(), password);
+        try {
+            keeper.keep(result);
+        } catch (Throwable failure) {
+            putBack(previous, target, failure);
+            deleteTree(workDir, staged, failure);
+            throw failure;
+        }
+        // The new keystore is in place and its password must reach the caller, so a folder that will not
+        // go does not fail the generation.
+        deleteTree(workDir, staged, new IOException());
+        if (Files.exists(workDir, LinkOption.NOFOLLOW_LINKS)) {
+            logger.warn("Could not delete the temporary folder {}. It may hold a copy of the previous keystore; "
+                    + "delete it by hand", workDir);
+        }
+        return result;
+    }
 
+    /**
+     * Copies the file at {@code target} into {@code workDir}, on the same file system, so it can be moved
+     * back; a symbolic link is copied as the link it is.
+     *
+     * @return the copy, or null when there is no file to keep
+     */
+    private static Path keepPrevious(Path target, Path workDir) throws IOException {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                || Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) {
+            return null;
+        }
+        return Files.copy(target, workDir.resolve("previous-" + target.getFileName()),
+                StandardCopyOption.COPY_ATTRIBUTES, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * Puts the target back as it was before the new keystore: {@code previous} in its place, or no file.
+     *
+     * @throws IOException if that failed. The message says where the previous keystore is, and it stays there
+     */
+    private static void putBack(Path previous, Path target, Throwable failure) throws IOException {
+        try {
+            if (previous == null) {
+                Files.deleteIfExists(target);
+            } else {
+                replace(previous, target);
+            }
+        } catch (IOException e) {
+            IOException stuck = new IOException("The new keystore's password could not be stored, and "
+                    + (previous == null ? "the new keystore could not be deleted from " + target
+                            : "the previous keystore could not be put back at " + target + "; it is kept at "
+                                    + previous), failure);
+            stuck.addSuppressed(e);
+            throw stuck;
+        }
+    }
+
+    /**
+     * Runs {@code keytool} to write a keystore at {@code staged}, and fails unless it exits with 0
+     * and leaves a non-empty regular file there.
+     *
+     * @param target the keystore path the caller asked for, named in the failure message
+     */
+    private static void stageKeystore(Path staged, Path target, String password, String javaHome,
+            Consumer<ProcessBuilder> adjustCommand, long timeoutMs) throws IOException, InterruptedException {
         boolean windows = isWindows();
         String keytool = keytoolProgram(javaHome, windows);
         ProcessBuilder pb = new ProcessBuilder(
@@ -186,7 +335,7 @@ public class CertificateGenerator {
                 "-keysize", "2048",
                 "-validity", "365",
                 "-storetype", "PKCS12",
-                "-keystore", keystorePath,
+                "-keystore", staged.toString(),
                 "-storepass:env", PASSWORD_ENV_VAR,
                 "-dname", "CN=localhost",
                 "-ext", "SAN=dns:localhost,ip:127.0.0.1"
@@ -200,30 +349,47 @@ public class CertificateGenerator {
         pb.redirectErrorStream(true);
         adjustCommand.accept(pb);
 
-        KeytoolRun run;
-        try {
-            run = runBounded(start(pb, keytool, javaHome, windows), timeoutMs);
-        } catch (IOException | InterruptedException e) {
-            // A stopped keytool may have left a half-written keystore where a TLS start would read it,
-            // and whatever failed, the password is never returned, so a keystore left here could not
-            // be opened.
-            try {
-                Files.deleteIfExists(path);
-            } catch (IOException deleteFailure) {
-                e.addSuppressed(deleteFailure);
-            }
-            throw e;
-        }
+        // A stopped keytool has exited (or been given EXIT_GRACE_MS to) before this throws, so the
+        // caller can delete what it wrote.
+        KeytoolRun run = runBounded(start(pb, keytool, javaHome, windows), timeoutMs);
 
         if (run.exitCode() != 0) {
             throw new IOException("keytool failed (exit code " + run.exitCode() + "): " + run.output().trim());
         }
 
-        if (!Files.exists(path)) {
-            throw new IOException("Keystore file was not created at: " + keystorePath);
+        if (!Files.isRegularFile(staged) || Files.size(staged) == 0) {
+            throw new IOException("Keystore file was not created at: " + target);
         }
+    }
 
-        return new Result(keystorePath, password);
+    /**
+     * Moves {@code staged} over {@code target} atomically. There is no non-atomic fallback: such a move
+     * can remove the target before the new file lands, so a refused move fails with the target as it was.
+     */
+    private static void replace(Path staged, Path target) throws IOException {
+        Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /**
+     * Deletes {@code dir} and everything in it, attaching each delete that fails to
+     * {@code failure} as suppressed. The folder is one this class created, so nothing else is in it;
+     * when it cannot be listed, {@code staged} and the folder itself are still tried.
+     */
+    private static void deleteTree(Path dir, Path staged, Throwable failure) {
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(dir)) {
+            paths = walk.sorted(Comparator.reverseOrder()).toList();
+        } catch (IOException | UncheckedIOException e) {
+            failure.addSuppressed(e);
+            paths = List.of(staged, dir);
+        }
+        for (Path p : paths) {
+            try {
+                Files.deleteIfExists(p);
+            } catch (IOException e) {
+                failure.addSuppressed(e);
+            }
+        }
     }
 
     /**

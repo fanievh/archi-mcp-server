@@ -649,12 +649,12 @@ public class ToolDiscoveryIntegrationTest {
         String bulkToolPropDescription = (String) bulkOpToolProp.get("description");
         assertNotNull("bulk-mutate operations 'tool' property should have a description",
                 bulkToolPropDescription);
-        String bulkMutateToolDescription = findTool("bulk-mutate").description();
+        String bulkMutateToolDescription = net.vheerden.archi.mcp.registry.PublishedText.of(findTool("bulk-mutate"));
         assertNotNull("bulk-mutate should have a tool-level description", bulkMutateToolDescription);
         for (String supportedTool : BulkOperation.SUPPORTED_TOOLS) {
-            assertTrue("bulk-mutate 'tool' property description must advertise supported tool '"
-                            + supportedTool + "'",
-                    advertisesBulkTool(bulkToolPropDescription, supportedTool));
+            assertTrue("bulk-mutate 'tool' property must list supported tool '"
+                            + supportedTool + "' in its enum",
+                    ((java.util.List<?>) bulkOpToolProp.get("enum")).contains(supportedTool));
             assertTrue("bulk-mutate tool-level description must advertise supported tool '"
                             + supportedTool + "'",
                     advertisesBulkTool(bulkMutateToolDescription, supportedTool));
@@ -897,7 +897,7 @@ public class ToolDiscoveryIntegrationTest {
     public void shouldHaveNonEmptyDescriptions() {
         for (McpServerFeatures.SyncToolSpecification spec : registry.getToolSpecifications()) {
             String toolName = spec.tool().name();
-            String description = spec.tool().description();
+            String description = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool());
             assertNotNull("Description null for " + toolName, description);
             assertFalse("Description empty for " + toolName, description.isBlank());
         }

@@ -17,6 +17,7 @@ import org.junit.Test;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.CostEstimator.ItemType;
 import net.vheerden.archi.mcp.response.PaginationCursor;
 import net.vheerden.archi.mcp.response.FieldSelector.FieldPreset;
@@ -348,6 +349,12 @@ public class CostEstimatorPayloadWidthContractTest {
 				error <= TOLERANCE);
 	}
 
+	/** What a caller measures for {@code count} element rows, through the method the handlers use. */
+	private static int elementChars(int count, FieldPreset preset) {
+		return new ResponseFormatter().elementChars(
+				fill(count, CostEstimatorPayloadWidthContractTest::elementFixture), preset, null);
+	}
+
 	// ---- relationships ----
 
 	@Test
@@ -370,11 +377,12 @@ public class CostEstimatorPayloadWidthContractTest {
 
 	@Test
 	public void shouldEstimateElementWidthWithinContract_atEveryPreset() throws Exception {
-		// Standard is the control that validates the method: its shipped width was set
-		// independently of this test and must land inside the contract. Minimal was a declared
-		// exclusion until its width was measured for the first time and corrected.
 		for (FieldPreset preset : FieldPreset.values()) {
-			assertWithinContract(elementFixture(), preset, ItemType.ELEMENT);
+			int measured = measuredTokens(elementFixture(), preset);
+			int estimated = CostEstimator.estimateTokensForElements(elementChars(SAMPLE_SIZE, preset));
+			double error = Math.abs(estimated - measured) / (double) measured;
+			assertTrue(String.format("elements at %s: estimator says %d tokens, the serializer emits %d",
+					preset, estimated, measured), error <= 0.01);
 		}
 	}
 
@@ -447,7 +455,9 @@ public class CostEstimatorPayloadWidthContractTest {
 			int measured = measuredEnvelopeTokens(
 					traversalResultFixture(SAMPLE_SIZE, SAMPLE_SIZE, preset), SAMPLE_SIZE,
 					nextStepsFor("traverse/complete"));
-			int estimated = CostEstimator.estimateTokensForTraversal(SAMPLE_SIZE, SAMPLE_SIZE, preset);
+			int estimated = CostEstimator.estimateTokensForTraversal(
+					new ResponseFormatter().rowChars(repeat(elementSummaryFixture(preset), SAMPLE_SIZE)),
+					SAMPLE_SIZE);
 			double error = Math.abs(estimated - measured) / (double) measured;
 			assertTrue(String.format(
 					"traverse at %s: estimator says %d tokens, the serializer emits %d (%.0f%% off, contract is %.0f%%)",
@@ -479,17 +489,11 @@ public class CostEstimatorPayloadWidthContractTest {
 	}
 
 	@Test
-	public void shouldNotMoveTheTraversalRelationshipHalfWithThePreset() throws Exception {
-		int estimatedStandard = CostEstimator.estimateTokensForTraversal(0, SAMPLE_SIZE,
-				FieldPreset.STANDARD);
+	public void shouldEstimateTheTraversalRelationshipHalfWithinContract_atEveryPreset() throws Exception {
+		int estimated = CostEstimator.estimateTokensForTraversal(0, SAMPLE_SIZE);
 		for (FieldPreset preset : FieldPreset.values()) {
-			assertEquals(
-					"the hop relationship carries no preset-dependent field, so its estimate must not move at "
-							+ preset,
-					estimatedStandard, CostEstimator.estimateTokensForTraversal(0, SAMPLE_SIZE, preset));
 			int measured = measuredEnvelopeTokens(traversalResultFixture(SAMPLE_SIZE, 0, preset),
 					SAMPLE_SIZE, nextStepsFor("traverse/complete"));
-			int estimated = CostEstimator.estimateTokensForTraversal(0, SAMPLE_SIZE, preset);
 			double error = Math.abs(estimated - measured) / (double) measured;
 			assertTrue(String.format(
 					"traverse relationship half at %s: estimator says %d tokens, the serializer emits %d (%.0f%% off)",
@@ -506,17 +510,19 @@ public class CostEstimatorPayloadWidthContractTest {
 	 * serializing a DTO, so the shape has to be reproduced here; the element halves still go
 	 * through the real {@link FieldSelector}, which is where the preset actually bites.
 	 *
-	 * @param nestedCount relationships attached to each embedded element at depth 3, which the
-	 *                    handler reads from the model and this class varies deliberately
+	 * @param nestedCount relationships attached to the other end at depth 3, which the handler reads
+	 *                    from the model and this class varies deliberately
+	 * @param rows        how many rows the reply holds: the queried element is one end of every one of
+	 *                    them, and at depth 3 it carries that many relationships in each
 	 */
 	private static Map<String, Object> expandedRelationshipFixture(int depth, FieldPreset preset,
-			int nestedCount) {
+			int nestedCount, int rows) {
 		RelationshipDto rel = relationshipFixture();
 		Map<String, Object> expanded = new LinkedHashMap<>();
 		expanded.put("id", rel.id());
 		expanded.put("name", rel.name());
 		expanded.put("type", rel.type());
-		expanded.put("source", embeddedElement(depth, preset, nestedCount));
+		expanded.put("source", embeddedElement(depth, preset, rows));
 		expanded.put("target", embeddedElement(depth, preset, nestedCount));
 		return expanded;
 	}
@@ -551,12 +557,23 @@ public class CostEstimatorPayloadWidthContractTest {
 		return FieldSelector.filterMap(summary, fields, null);
 	}
 
+	/** At depth 3 the reply grows with the square of its rows, so a smaller sample swamps the envelope. */
+	private static int depthSample(int depth) {
+		return depth == 3 ? 150 : SAMPLE_SIZE;
+	}
+
+	private static int depthEstimate(int depth, FieldPreset preset) {
+		int rows = depthSample(depth);
+		return CostEstimator.estimateTokensForDepth(rows, depth, preset, elementChars(2 * rows, preset));
+	}
+
 	private void assertDepthWithinContract(int depth, FieldPreset preset, int nestedCount)
 			throws Exception {
+		int rows = depthSample(depth);
 		int measured = measuredEnvelopeTokens(
-				repeat(expandedRelationshipFixture(depth, preset, nestedCount), SAMPLE_SIZE),
-				SAMPLE_SIZE, ANCHOR_NEXT_STEPS);
-		int estimated = CostEstimator.estimateTokensForDepth(SAMPLE_SIZE, depth, preset);
+				repeat(expandedRelationshipFixture(depth, preset, nestedCount, rows), rows),
+				rows, ANCHOR_NEXT_STEPS);
+		int estimated = depthEstimate(depth, preset);
 		double error = Math.abs(estimated - measured) / (double) measured;
 		assertTrue(String.format(
 				"depth %d at %s (%d nested per element): estimator says %d tokens, the serializer emits %d (%.0f%% off, contract is %.0f%%)",
@@ -581,7 +598,7 @@ public class CostEstimatorPayloadWidthContractTest {
 			throws Exception {
 		for (FieldPreset preset : FieldPreset.values()) {
 			int wholeRow = measuredEnvelopeTokens(
-					repeat(expandedRelationshipFixture(1, preset, 0), SAMPLE_SIZE), SAMPLE_SIZE,
+					repeat(expandedRelationshipFixture(1, preset, 0, SAMPLE_SIZE), SAMPLE_SIZE), SAMPLE_SIZE,
 					ANCHOR_NEXT_STEPS);
 			int summaries = measuredEnvelopeTokens(
 					repeat(elementSummaryFixture(preset), SAMPLE_SIZE), SAMPLE_SIZE, ANCHOR_NEXT_STEPS);
@@ -615,11 +632,10 @@ public class CostEstimatorPayloadWidthContractTest {
 	}
 
 	/**
-	 * Depth 3 attaches every embedded element's own relationships, so its width turns on how
-	 * connected the model is -- a quantity the estimator is never told. The shipped width is
-	 * anchored on the census incidence of 2.41 relationships per element, and this checks the
-	 * contract holds at both integers that bracket it. It does NOT hold far outside that
-	 * bracket, which is why the incidence is disclosed rather than buried.
+	 * Depth 3 attaches every embedded element's own relationships. The queried element's are known;
+	 * the other end's turn on how connected the model is, a quantity the estimator is never told. The
+	 * shipped width is anchored on the census incidence of 2.41 relationships per element, and this
+	 * checks the contract holds at both integers that bracket it. The reply states the assumption.
 	 */
 	@Test
 	public void shouldEstimateDepthThreeWidthWithinContract_acrossTheCensusNestedRange() throws Exception {
@@ -644,12 +660,13 @@ public class CostEstimatorPayloadWidthContractTest {
 	@Test
 	public void shouldNarrowEveryDepthAtTheMinimalPreset_becauseTheSerializerDoes() throws Exception {
 		for (int depth = 1; depth <= 3; depth++) {
+			int rows = depthSample(depth);
 			int measuredMinimal = measuredEnvelopeTokens(
-					repeat(expandedRelationshipFixture(depth, FieldPreset.MINIMAL, 2), SAMPLE_SIZE),
-					SAMPLE_SIZE, ANCHOR_NEXT_STEPS);
+					repeat(expandedRelationshipFixture(depth, FieldPreset.MINIMAL, 2, rows), rows),
+					rows, ANCHOR_NEXT_STEPS);
 			int measuredStandard = measuredEnvelopeTokens(
-					repeat(expandedRelationshipFixture(depth, FieldPreset.STANDARD, 2), SAMPLE_SIZE),
-					SAMPLE_SIZE, ANCHOR_NEXT_STEPS);
+					repeat(expandedRelationshipFixture(depth, FieldPreset.STANDARD, 2, rows), rows),
+					rows, ANCHOR_NEXT_STEPS);
 			assertTrue(String.format(
 					"the premise itself: at depth %d the serializer must emit less at minimal (%d) than at standard (%d)",
 					depth, measuredMinimal, measuredStandard),
@@ -658,9 +675,9 @@ public class CostEstimatorPayloadWidthContractTest {
 					"depth %d: the serializer emits %d tokens at minimal against %d at standard, so the "
 							+ "estimator must not charge %d at both",
 					depth, measuredMinimal, measuredStandard,
-					CostEstimator.estimateTokensForDepth(SAMPLE_SIZE, depth, FieldPreset.MINIMAL)),
-					CostEstimator.estimateTokensForDepth(SAMPLE_SIZE, depth, FieldPreset.MINIMAL)
-							< CostEstimator.estimateTokensForDepth(SAMPLE_SIZE, depth, FieldPreset.STANDARD));
+					depthEstimate(depth, FieldPreset.MINIMAL)),
+					depthEstimate(depth, FieldPreset.MINIMAL)
+							< depthEstimate(depth, FieldPreset.STANDARD));
 		}
 	}
 
@@ -668,7 +685,7 @@ public class CostEstimatorPayloadWidthContractTest {
 	public void shouldEstimateDepthZeroWidthWithinContract_atEveryPreset() throws Exception {
 		for (FieldPreset preset : FieldPreset.values()) {
 			int measured = measuredTokens(relationshipFixture(), preset);
-			int estimated = CostEstimator.estimateTokensForDepth(SAMPLE_SIZE, 0, preset);
+			int estimated = CostEstimator.estimateTokensForDepth(SAMPLE_SIZE, 0, preset, 0);
 			double error = Math.abs(estimated - measured) / (double) measured;
 			assertTrue(String.format("depth 0 at %s: estimator %d, serializer %d (%.0f%% off)",
 					preset, estimated, measured, error * 100), error <= TOLERANCE);
@@ -690,7 +707,7 @@ public class CostEstimatorPayloadWidthContractTest {
 				continue;
 			}
 			int measured = measuredEnvelopeTokens(List.of(), 0, c.nextSteps(), c.hasMore());
-			int estimated = CostEstimator.estimateTokens(0, FieldPreset.STANDARD, ItemType.ELEMENT);
+			int estimated = CostEstimator.estimateTokensForElements(0);
 			double error = Math.abs(estimated - measured) / (double) measured;
 			assertTrue(String.format(
 					"%s at zero results: estimator says %d tokens, the serializer emits %d (%.0f%% off, contract is %.0f%%)",
@@ -963,13 +980,7 @@ public class CostEstimatorPayloadWidthContractTest {
 	}
 
 	private static Path handlerSource(String fileName) {
-		Path dir = Path.of("").toAbsolutePath();
-		while (dir != null && !Files.isDirectory(dir.resolve("net.vheerden.archi.mcp/src"))) {
-			dir = dir.getParent();
-		}
-		assertNotNull("could not locate the plugin source tree", dir);
-		return dir.resolve("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/handlers")
-				.resolve(fileName);
+		return RepoFiles.path("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/handlers/" + fileName);
 	}
 
 	/** Block and line comments removed, so a quoted suggestion in a Javadoc cannot satisfy this. */
@@ -1006,7 +1017,7 @@ public class CostEstimatorPayloadWidthContractTest {
 					.findFirst().orElseThrow(() -> new AssertionError(
 							"a declared exclusion names a branch this class does not measure: " + label));
 			int measured = measuredEnvelopeTokens(List.of(), 0, excluded.nextSteps(), excluded.hasMore());
-			int estimated = CostEstimator.estimateTokens(0, FieldPreset.STANDARD, ItemType.ELEMENT);
+			int estimated = CostEstimator.estimateTokensForElements(0);
 			double error = (estimated - measured) / (double) measured;
 			assertTrue(String.format(
 					"%s is now within %.0f%% (estimator %d, serializer %d). The exclusion is stale: drop it "
@@ -1102,8 +1113,8 @@ public class CostEstimatorPayloadWidthContractTest {
 
 	private static int viewContentsEstimate(int elements, int relationships, int visualNodes,
 			int connections, int groups, int notes, int images, FieldPreset preset) {
-		return CostEstimator.estimateTokensForViewContents(new CostEstimator.ViewContentsCounts(
-				elements, relationships, visualNodes, connections, groups, notes, images, 0, 0), preset);
+		return CostEstimator.estimateTokensForViewContents(elementChars(elements, preset),
+				new CostEstimator.ViewContentsCounts(relationships, visualNodes, connections, groups, notes, images, 0, 0), preset);
 	}
 
 	private static int measuredViewContentsTokens(ViewContentsDto contents, FieldPreset preset,
@@ -1118,7 +1129,8 @@ public class CostEstimatorPayloadWidthContractTest {
 			CostEstimator.ViewContentsCounts counts, FieldPreset preset, Set<String> exclude)
 			throws Exception {
 		int measured = measuredViewContentsTokens(contents, preset, exclude);
-		int estimated = CostEstimator.estimateTokensForViewContents(counts, preset);
+		int estimated = CostEstimator.estimateTokensForViewContents(
+				new ResponseFormatter().elementChars(contents.elements(), preset, exclude), counts, preset);
 		double error = Math.abs(estimated - measured) / (double) measured;
 		assertTrue(String.format(
 				"%s at %s: estimator says %d tokens, the serializer emits %d (%.0f%% off, contract is %.0f%%)",
@@ -1138,7 +1150,7 @@ public class CostEstimatorPayloadWidthContractTest {
 		ViewContentsDto contents = viewContentsFixture(n, n, n, n, n, n, n, n, n, -1);
 		for (FieldPreset preset : FieldPreset.values()) {
 			assertViewContentsWithinContract("whole view-contents payload", contents,
-					new CostEstimator.ViewContentsCounts(n, n, n, n, n, n, n, n, n), preset, null);
+					new CostEstimator.ViewContentsCounts(n, n, n, n, n, n, n, n), preset, null);
 		}
 	}
 
@@ -1155,7 +1167,7 @@ public class CostEstimatorPayloadWidthContractTest {
 		ViewContentsDto contents = viewContentsFixture(n, n, n, n, 0, 0, 0);
 		for (FieldPreset preset : FieldPreset.values()) {
 			assertViewContentsWithinContract("view-contents without groups, notes or images",
-					contents, new CostEstimator.ViewContentsCounts(n, n, n, n, 0, 0, 0, 0, 0), preset, null);
+					contents, new CostEstimator.ViewContentsCounts(n, n, n, 0, 0, 0, 0, 0), preset, null);
 		}
 	}
 
@@ -1173,7 +1185,7 @@ public class CostEstimatorPayloadWidthContractTest {
 		ViewContentsDto contents = viewContentsFixture(n, n, n, n, n, 0, 0);
 		for (FieldPreset preset : FieldPreset.values()) {
 			assertViewContentsWithinContract("view-contents with visualMetadata and connections excluded",
-					contents, new CostEstimator.ViewContentsCounts(n, n, 0, 0, n, 0, 0, 0, 0), preset, exclude);
+					contents, new CostEstimator.ViewContentsCounts(n, 0, 0, n, 0, 0, 0, 0), preset, exclude);
 		}
 	}
 
@@ -1309,10 +1321,10 @@ public class CostEstimatorPayloadWidthContractTest {
 	@Test
 	public void shouldFallWhenAnArrayIsExcluded_forViewContents() {
 		int n = SAMPLE_SIZE;
-		int full = CostEstimator.estimateTokensForViewContents(
-				new CostEstimator.ViewContentsCounts(n, n, n, n, n, n, n, n, n), FieldPreset.STANDARD);
-		int excluded = CostEstimator.estimateTokensForViewContents(
-				new CostEstimator.ViewContentsCounts(n, n, 0, 0, n, n, n, n, n), FieldPreset.STANDARD);
+		int full = CostEstimator.estimateTokensForViewContents(0,
+				new CostEstimator.ViewContentsCounts(n, n, n, n, n, n, n, n), FieldPreset.STANDARD);
+		int excluded = CostEstimator.estimateTokensForViewContents(0,
+				new CostEstimator.ViewContentsCounts(n, 0, 0, n, n, n, n, n), FieldPreset.STANDARD);
 		assertTrue("excluding two arrays must reduce the estimate, not leave it flat",
 				excluded < full);
 	}

@@ -8,6 +8,8 @@ import com.archimatetool.model.IConnectable;
 import com.archimatetool.model.IDiagramModelComponent;
 import com.archimatetool.model.IDiagramModelConnection;
 
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
+
 /**
  * GEF Command that removes a connection from a view by disconnecting it
  * from its source and target, together with every connection attached to it.
@@ -28,7 +30,7 @@ import com.archimatetool.model.IDiagramModelConnection;
  * {@code CommandStack.execute()} through {@link MutationDispatcher}.
  * Direct invocation of {@code execute()} bypasses undo tracking.</p>
  */
-public class RemoveConnectionFromViewCommand extends Command implements RemovesViewObject {
+public class RemoveConnectionFromViewCommand extends Command implements RemovesViewObject, RecordsWhatItTook {
 
     private final IDiagramModelConnection connection;
     private final IConnectable source;
@@ -36,6 +38,9 @@ public class RemoveConnectionFromViewCommand extends Command implements RemovesV
 
     // Deferred-capture: populated on first execute(), reused on redo()
     private List<IDiagramModelConnection> capturedConnections;
+    /** Where the connection and each captured one sat in their ends' lists before the first execute. */
+    private java.util.Map<IDiagramModelConnection, int[]> slots;
+    private OperationFactsDto taken;
 
     /**
      * Creates a command to disconnect a connection from its view objects.
@@ -53,6 +58,10 @@ public class RemoveConnectionFromViewCommand extends Command implements RemovesV
     public void execute() {
         if (capturedConnections == null) {
             capturedConnections = ViewRemoval.cascade(connection);
+            List<IDiagramModelConnection> all = new java.util.ArrayList<>(capturedConnections);
+            all.add(connection);
+            slots = ViewRemoval.slots(all);
+            taken = ViewRemoval.taken(connection, connection.eContainer(), capturedConnections, slots);
         }
         redo();
     }
@@ -69,10 +78,8 @@ public class RemoveConnectionFromViewCommand extends Command implements RemovesV
     public void undo() {
         // disconnect() preserves the connection's internal source/target fields,
         // so reconnect() can re-add to the source/target connection lists.
-        connection.reconnect();
-        for (IDiagramModelConnection conn : capturedConnections) {
-            conn.reconnect();
-        }
+        // Each back at the place it held in its ends' lists, not appended after the survivors.
+        ViewRemoval.reconnectInPlace(slots);
     }
 
     /** Package-visible for testing. */
@@ -90,5 +97,10 @@ public class RemoveConnectionFromViewCommand extends Command implements RemovesV
     @Override
     public IDiagramModelComponent removedViewObject() {
         return connection;
+    }
+
+    @Override
+    public OperationFactsDto taken() {
+        return taken;
     }
 }

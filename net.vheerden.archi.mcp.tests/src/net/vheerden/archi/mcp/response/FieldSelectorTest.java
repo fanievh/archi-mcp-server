@@ -14,6 +14,7 @@ import java.util.Set;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.FieldSelector.FieldPreset;
 import net.vheerden.archi.mcp.response.dto.ElementDto;
 import net.vheerden.archi.mcp.response.dto.ModelInfoDto;
@@ -681,13 +682,7 @@ public class FieldSelectorTest {
 
 	/** The test tree and the main tree are siblings under the repository root. */
 	private static Path sourceRoot() {
-		Path dir = Path.of("").toAbsolutePath();
-		while (dir != null && !Files.isDirectory(dir.resolve("net.vheerden.archi.mcp/src"))) {
-			dir = dir.getParent();
-		}
-		assertNotNull("could not locate the plugin source tree from " + Path.of("").toAbsolutePath(),
-				dir);
-		return dir.resolve("net.vheerden.archi.mcp/src");
+		return RepoFiles.path("net.vheerden.archi.mcp/src");
 	}
 
 	/**

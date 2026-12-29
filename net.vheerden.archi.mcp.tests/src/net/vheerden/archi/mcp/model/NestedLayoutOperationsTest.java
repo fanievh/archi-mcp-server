@@ -5,12 +5,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +18,8 @@ import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelGroup;
 import com.archimatetool.model.IDiagramModelNote;
 import com.archimatetool.model.IDiagramModelObject;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Headless tests for {@link NestedLayoutOperations}.
@@ -183,19 +179,7 @@ public class NestedLayoutOperationsTest {
 
     /** Reads a production source file, failing rather than silently covering nothing. */
     private static String readProductionSource(String relativePath) {
-        for (String candidate : new String[]{
-                "net.vheerden.archi.mcp/src", "../net.vheerden.archi.mcp/src"}) {
-            Path path = Paths.get(candidate, "net/vheerden/archi/mcp", relativePath);
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("could not resolve " + relativePath + " from "
-                + Paths.get("").toAbsolutePath() + " — this pin cannot silently cover nothing");
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/" + relativePath);
     }
 
     // ====================================================================
@@ -394,6 +378,82 @@ public class NestedLayoutOperationsTest {
                 result.maxDepthReached() <= NestedLayoutOperations.MAX_RECURSIVE_LAYOUT_DEPTH);
     }
 
+    // ---- containers asked to stay the row or column they are ----
+
+    @Test
+    public void buildGroupedLayoutCommands_shouldKeepRowsAndColumnsInTheirCanvasOrder_atEveryLevel() {
+        var view = IArchimateFactory.eINSTANCE.createArchimateDiagramModel();
+        IDiagramModelGroup root = IArchimateFactory.eINSTANCE.createDiagramModelGroup();
+        root.setBounds(0, 0, 900, 400);
+        view.getChildren().add(root);
+        // A column of two, the second of which holds a row of four. The child lists run the other way.
+        IDiagramModelArchimateObject row = archObject("Row", 10, 150, 600, 120);
+        IDiagramModelArchimateObject leaf = archObject("Leaf", 10, 40, 100, 50);
+        root.getChildren().add(row);
+        root.getChildren().add(leaf);
+        IDiagramModelArchimateObject[] inRow = new IDiagramModelArchimateObject[4];
+        for (int i = 3; i >= 0; i--) {
+            inRow[i] = archObject("r" + i, 10 + i * 130, 40 + i % 2, 100, 50);
+            row.getChildren().add(inRow[i]);
+        }
+
+        NestedLayoutOperations.NestedLayoutResult result = NestedLayoutOperations
+                .buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.asRequested(true, view, Map.of()));
+
+        assertEquals("still a column", pendingBox(result, leaf)[0], pendingBox(result, row)[0]);
+        assertTrue("in the order it had", pendingBox(result, leaf)[1] < pendingBox(result, row)[1]);
+        for (int i = 1; i < 4; i++) {
+            assertEquals("still a row", pendingBox(result, inRow[0])[1], pendingBox(result, inRow[i])[1]);
+            assertTrue("in the order it had",
+                    pendingBox(result, inRow[i - 1])[0] < pendingBox(result, inRow[i])[0]);
+        }
+    }
+
+    @Test
+    public void buildGroupedLayoutCommands_shouldChooseAfresh_whenTheChildrenStandInNeither() {
+        for (int[][] spots : new int[][][] {
+                {{10, 40}, {140, 40}, {10, 110}, {140, 110}},   // a grid
+                {{10, 40}, {140, 75}, {60, 180}, {300, 60}},    // scattered
+                {{10, 40}, {10, 40}, {10, 40}, {10, 40}}}) {    // one on top of the other
+            var view = IArchimateFactory.eINSTANCE.createArchimateDiagramModel();
+            IDiagramModelGroup root = IArchimateFactory.eINSTANCE.createDiagramModelGroup();
+            root.setBounds(0, 0, 900, 400);
+            view.getChildren().add(root);
+            for (int i = 0; i < spots.length; i++) {
+                root.getChildren().add(archObject("c" + i, spots[i][0], spots[i][1], 100, 50));
+            }
+
+            var with = NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                    KeptArrangements.asRequested(true, view, Map.of()));
+            var without = NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                    KeptArrangements.NONE);
+
+            for (var child : root.getChildren()) {
+                assertArrayEquals(pendingBox(without, child), pendingBox(with, child));
+            }
+        }
+    }
+
+    @Test
+    public void buildGroupedLayoutCommands_shouldJudgeAContainerByWhatABatchHasQueued() {
+        var view = IArchimateFactory.eINSTANCE.createArchimateDiagramModel();
+        IDiagramModelGroup root = IArchimateFactory.eINSTANCE.createDiagramModelGroup();
+        root.setBounds(0, 0, 900, 400);
+        view.getChildren().add(root);
+        Map<String, int[]> queued = new java.util.HashMap<>();
+        for (int i = 0; i < 4; i++) {
+            var child = archObject("c" + i, 10 + i * 130, 40, 100, 50);
+            root.getChildren().add(child);
+            queued.put(child.getId(), new int[] {10, 40 + i * 70, 100, 50});
+        }
+
+        assertEquals("row", KeptArrangements.asRequested(true, view, Map.of())
+                .arrangementOf(root.getId()));
+        assertEquals("column", KeptArrangements.asRequested(true, view, queued)
+                .arrangementOf(root.getId()));
+    }
+
     @Test
     public void buildGroupedLayoutCommands_shouldChooseArrangementPerLevel_notOncePerView() {
         // Review finding. The grouped pipeline derives its arrangement itself, from the TOP-LEVEL
@@ -411,7 +471,8 @@ public class NestedLayoutOperationsTest {
         }
 
         NestedLayoutOperations.NestedLayoutResult result =
-                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN");
+                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.NONE);
 
         // 2 children at the top -> "row". 8 inside -> "grid", so the inner children must occupy
         // more than one row: at least two distinct y values among them.
@@ -433,7 +494,8 @@ public class NestedLayoutOperationsTest {
         root.getChildren().add(note);
 
         NestedLayoutOperations.NestedLayoutResult result =
-                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN");
+                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.NONE);
 
         assertEquals("the container keeps its width", 400, result.rootFittedWidth());
         assertEquals("the container keeps its height", 300, result.rootFittedHeight());
@@ -474,7 +536,7 @@ public class NestedLayoutOperationsTest {
 
         assertTrue("the resolver's leaf sizing precedence must be untouched",
                 facade.contains("int w = (elementWidth != null) ? elementWidth\n"
-                        + "                    : autoWidth && PaletteDefaultSize.sizesToLabel(child) ? computeAutoWidth(child)\n"
+                        + "                    : autoWidth && PaletteDefaultSize.sizesToLabel(child) ? computeAutoWidth(child, names)\n"
                         + "                    : eff[2];"));
         assertFalse("the resolver must not learn what a container is — that decision stays at the "
                 + "grouped call site", facade.contains("isRecursableContainer(child)\n"
@@ -482,22 +544,26 @@ public class NestedLayoutOperationsTest {
     }
 
     @Test
-    public void groupedRelayCallSite_shouldStayBlindToTheBatchQueue() {
+    public void groupedRelayCallSite_shouldNotReplaceWhatALayoutChose_byWhatTheBatchQueued() {
         // The relay pass inside the grouped quality-target loop shares resolveElementSizes with the
-        // three standalone layout tools, and it must NOT become queue-aware with them: it runs only
-        // where a preceding pass has already chosen every group's size from its contents, so
-        // honouring a queued size would leave one call flooring the groups it happened to reorder
-        // and overriding the rest. The map is therefore a PARAMETER, and this call site passes
-        // null explicitly rather than inheriting a session lookup it cannot opt out of.
+        // three standalone layout tools, but not their plain reading of the queue: after a layout pass a
+        // queued size would put back what the layout replaced. So what the layout wrote is laid over the
+        // queue, and only what it did not place is read from there. Whether a layout ran is an input of
+        // its own, not inferred from the anchored objects, of which a layout may move none. The map is
+        // therefore a PARAMETER of the resolver, and this call site builds it.
         String facade = readProductionSource("model/ArchiModelAccessorImpl.java");
 
-        // The relay sizes its children once, for every arm, so that one call carries the null; it
-        // is named with its own arguments so a queue lookup added to it alone still turns this red.
-        assertTrue("the relay's sizes must stay queue-blind",
-                facade.contains("resolveElementSizes(orderedChildren, null, null, true, null), sizes -> switch"));
+        // The relay sizes its children once, for every arm, so that one call carries the map; it is
+        // named with its own arguments so a queue lookup added to it alone still turns this red.
+        assertTrue("a size the layout chose must stand over the queued one",
+                facade.contains("Map<String, int[]> pending = layout == null ? queued"
+                        + " : AnchorResolver.underSteps(queued, List.of(layout));"));
+        assertTrue("and be read once, from that map",
+                facade.contains("childSizes = resolveElementSizes(orderedChildren, null, null, true, pending, names);")
+                        && facade.contains("childSizes, ownSize, sizes -> switch"));
         // Each arm is then named in full and must arrange those sizes, not re-resolve its own: a
         // facade wrapper here would take a map of its own again.
-        assertTrue("the relay's row arm arranges the queue-blind sizes",
+        assertTrue("the relay's row arm arranges those sizes",
                 facade.contains("case \"row\" -> GroupLayoutCalculator.computeRowLayout(sizes, startX, startY, resolvedSpacing);"));
         assertTrue("its column arm, which is also its default",
                 facade.contains("default -> GroupLayoutCalculator.computeColumnLayout(sizes, startX, startY, resolvedSpacing);"));
@@ -723,7 +789,8 @@ public class NestedLayoutOperationsTest {
         root.getChildren().add(wide);
 
         NestedLayoutOperations.NestedLayoutResult result =
-                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN");
+                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.NONE);
 
         // This pass decides a leaf's width itself rather than preserving the stored one, so both
         // leaves land at a width nobody asked for and both are recorded.
@@ -752,7 +819,8 @@ public class NestedLayoutOperationsTest {
         root.getChildren().add(wide);
 
         NestedLayoutOperations.NestedLayoutResult first =
-                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN");
+                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.NONE);
         assertFalse("fixture guard: the first pass must actually have re-sized something",
                 first.resizedLeaves().isEmpty());
         for (Command cmd : first.commands()) {
@@ -763,7 +831,8 @@ public class NestedLayoutOperationsTest {
         }
 
         NestedLayoutOperations.NestedLayoutResult second =
-                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN");
+                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.NONE);
 
         assertTrue("every leaf already holds the size this pass computes, so it re-sized none of "
                 + "them and must record none. Recorded: " + second.resizedLeaves().keySet(),
@@ -784,7 +853,8 @@ public class NestedLayoutOperationsTest {
         root.getChildren().add(archObject("leaf", 400, 0, 60, 55));
 
         NestedLayoutOperations.NestedLayoutResult result =
-                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN");
+                NestedLayoutOperations.buildGroupedLayoutCommands(root, 20, PADDING, "DOWN",
+                        KeptArrangements.NONE);
 
         assertTrue("the container the walk descended into must be reported as fitted",
                 result.fittedContainers().containsKey(container.getId()));

@@ -38,8 +38,16 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * at all. Adding them to {@code groupsPositioned} would make the equality above arithmetically
  * false on exactly the views the field exists for.</p>
  *
- * <p>Both are decided from the view as read rather than from the write, so unlike
- * {@code positionedContainers} they are honest — and populated — on a queued or proposed call.</p>
+ * <p>{@code movedObjects} is outside the identity too. It names each object anchored to a container or
+ * element this call moved, at the rectangle that keeps its offset. Such an object was carried along
+ * rather than arranged, so a direct child of the view named here is still one of {@code unhandled}.</p>
+ *
+ * <p>{@code structuredWarnings} says where one of them ended badly: past the edge of its container, on
+ * another object or off the canvas. Absent when none did.</p>
+ *
+ * <p>{@code topLevelObjects} and {@code unhandled} are decided from the view as read rather than from
+ * the write, so unlike {@code positionedContainers} they are honest — and populated — on a queued or
+ * proposed call.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ArrangeGroupsResultDto(
@@ -56,7 +64,9 @@ public record ArrangeGroupsResultDto(
     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SkippedContainerDto> skippedContainers,
     int topLevelObjects,
     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SkippedContainerDto> unhandled,
-    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<NestedContainerDto> nestedContainersArranged
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<NestedContainerDto> nestedContainersArranged,
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> movedObjects,
+    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StructuredWarningDto> structuredWarnings
 ) {
     /**
      * Normalizes null lists to empty so the fields are simply absent rather than null in JSON.
@@ -73,6 +83,21 @@ public record ArrangeGroupsResultDto(
         unhandled = unhandled != null ? unhandled : List.of();
         nestedContainersArranged =
                 nestedContainersArranged != null ? nestedContainersArranged : List.of();
+        movedObjects = movedObjects != null ? movedObjects : List.of();
+        structuredWarnings = structuredWarnings != null ? structuredWarnings : List.of();
+    }
+
+    /** The 15-field shape, before the reply said where an anchored object ended badly. */
+    public ArrangeGroupsResultDto(
+            String viewId, int groupsPositioned, int layoutWidth, int layoutHeight, Integer columnsUsed,
+            String arrangement, Integer resolvedSpacing, String defaultResolutionReason,
+            int standaloneElementsPlaced, List<MovedViewObjectDto> positionedContainers,
+            List<SkippedContainerDto> skippedContainers, int topLevelObjects,
+            List<SkippedContainerDto> unhandled, List<NestedContainerDto> nestedContainersArranged,
+            List<MovedViewObjectDto> movedObjects) {
+        this(viewId, groupsPositioned, layoutWidth, layoutHeight, columnsUsed, arrangement, resolvedSpacing,
+                defaultResolutionReason, standaloneElementsPlaced, positionedContainers, skippedContainers,
+                topLevelObjects, unhandled, nestedContainersArranged, movedObjects, List.of());
     }
 
     /**
@@ -91,7 +116,7 @@ public record ArrangeGroupsResultDto(
             int standaloneElementsPlaced) {
         this(viewId, groupsPositioned, layoutWidth, layoutHeight, columnsUsed,
                 arrangement, resolvedSpacing, defaultResolutionReason,
-                standaloneElementsPlaced, List.of(), List.of(), 0, List.of(), List.of());
+                standaloneElementsPlaced, List.of(), List.of(), 0, List.of(), List.of(), List.of());
     }
 
     /**
@@ -117,7 +142,7 @@ public record ArrangeGroupsResultDto(
         this(viewId, groupsPositioned, layoutWidth, layoutHeight, columnsUsed,
                 arrangement, resolvedSpacing, defaultResolutionReason,
                 standaloneElementsPlaced, List.of(), skippedContainers, topLevelObjects,
-                unhandled, List.of());
+                unhandled, List.of(), List.of());
     }
 
     /**
@@ -135,7 +160,7 @@ public record ArrangeGroupsResultDto(
             String defaultResolutionReason) {
         this(viewId, groupsPositioned, layoutWidth, layoutHeight, columnsUsed,
                 arrangement, resolvedSpacing, defaultResolutionReason, 0, List.of(), List.of(),
-                0, List.of(), List.of());
+                0, List.of(), List.of(), List.of());
     }
 
     /**
@@ -149,7 +174,7 @@ public record ArrangeGroupsResultDto(
         return new ArrangeGroupsResultDto(viewId, groupsPositioned, layoutWidth, layoutHeight,
                 columnsUsed, arrangement, resolvedSpacing, defaultResolutionReason,
                 standaloneElementsPlaced, positionedContainers, skippedContainers, topLevelObjects,
-                unhandled, nested);
+                unhandled, nested, movedObjects, structuredWarnings);
     }
 
     /** The same result, carrying the geometry read back from the model after the write. */
@@ -157,7 +182,7 @@ public record ArrangeGroupsResultDto(
         return new ArrangeGroupsResultDto(viewId, groupsPositioned, layoutWidth, layoutHeight,
                 columnsUsed, arrangement, resolvedSpacing, defaultResolutionReason,
                 standaloneElementsPlaced, positioned, skippedContainers, topLevelObjects,
-                unhandled, nestedContainersArranged);
+                unhandled, nestedContainersArranged, movedObjects, structuredWarnings);
     }
 
     /**
@@ -170,6 +195,22 @@ public record ArrangeGroupsResultDto(
         return new ArrangeGroupsResultDto(viewId, groupsPositioned, layoutWidth, layoutHeight,
                 columnsUsed, arrangement, resolvedSpacing, defaultResolutionReason,
                 standaloneElementsPlaced, positionedContainers, skipped, topLevelObjects,
-                unhandled, nestedContainersArranged);
+                unhandled, nestedContainersArranged, movedObjects, structuredWarnings);
+    }
+
+    /** The same result, naming the anchored objects that move with what this call places. */
+    public ArrangeGroupsResultDto withMovedObjects(List<MovedViewObjectDto> moved) {
+        return new ArrangeGroupsResultDto(viewId, groupsPositioned, layoutWidth, layoutHeight,
+                columnsUsed, arrangement, resolvedSpacing, defaultResolutionReason,
+                standaloneElementsPlaced, positionedContainers, skippedContainers, topLevelObjects,
+                unhandled, nestedContainersArranged, moved, structuredWarnings);
+    }
+
+    /** This result with the given {@code structuredWarnings}. */
+    public ArrangeGroupsResultDto withStructuredWarnings(List<StructuredWarningDto> warnings) {
+        return new ArrangeGroupsResultDto(viewId, groupsPositioned, layoutWidth, layoutHeight,
+                columnsUsed, arrangement, resolvedSpacing, defaultResolutionReason,
+                standaloneElementsPlaced, positionedContainers, skippedContainers, topLevelObjects,
+                unhandled, nestedContainersArranged, movedObjects, warnings);
     }
 }

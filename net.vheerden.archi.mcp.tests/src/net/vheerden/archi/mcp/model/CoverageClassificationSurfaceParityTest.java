@@ -4,15 +4,12 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Build-fired guard for every published surface that states WHICH dimensions carry a permanent
@@ -80,10 +77,11 @@ public class CoverageClassificationSurfaceParityTest {
         List<String> contextual = contextual();
         List<String> permanent = permanentPartial();
 
-        // Six since connectionPassThroughs gained its own undrawn-connection trigger, after
+        // Seven since connectionThroughTitle came with a trigger for an unmeasured title, after
+        // connectionPassThroughs gained its own undrawn-connection trigger, after
         // connectionThroughNote and connectionGrazesVisual gained theirs; the glossary row and the
         // served description were updated with it.
-        assertEquals("the contextual set the surfaces describe", 6, contextual.size());
+        assertEquals("the contextual set the surfaces describe", 7, contextual.size());
         assertEquals("the permanent set the surfaces describe", 2, permanent.size());
         for (String id : contextual) {
             assertFalse("a dimension cannot be both permanent and contextual: " + id,
@@ -158,6 +156,7 @@ public class CoverageClassificationSurfaceParityTest {
             case 4: return "Four";
             case 5: return "Five";
             case 6: return "Six";
+            case 7: return "Seven";
             default: return String.valueOf(n);
         }
     }
@@ -219,20 +218,6 @@ public class CoverageClassificationSurfaceParityTest {
     }
 
     private static String read(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.read(relative);
     }
 }

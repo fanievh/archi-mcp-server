@@ -6,11 +6,11 @@ import net.vheerden.archi.mcp.model.routing.LabelBoxEstimate;
  * Estimates the width an ELK edge label reserves, in pixels: the shared
  * {@link LabelBoxEstimate#reservedWidth} (the raw char-count estimate) rounded up.
  *
- * <p>This is a <b>reservation</b>, so it omits
- * {@link LabelBoxEstimate#RENDER_WIDTH_FACTOR}, which only the consumers that
- * score a label apply (the layout-quality assessor and the routing label
- * optimizer). Widening it would change node spacing; the resulting mild
- * under-reservation is a known, accepted property. This is a headless-safe
+ * <p>This is a <b>reservation</b>, so it is not
+ * {@link LabelBoxEstimate#renderedWidth}, the drawn width the layout-quality
+ * assessor and the routing label optimizer score a label with. Changing it
+ * would change node spacing; it is wider than the drawn label, except for one
+ * made mostly of the widest letters (m, w). This is a headless-safe
  * estimate (no SWT glyph measurement), matching the layout path's no-SWT
  * constraint.</p>
  */

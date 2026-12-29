@@ -1,8 +1,11 @@
 package net.vheerden.archi.mcp.model;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+
+import java.util.List;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -15,6 +18,7 @@ import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IArchimateRelationship;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
+import com.archimatetool.model.IDiagramModelConnection;
 
 /**
  * Tests for {@link RemoveConnectionFromViewCommand}.
@@ -120,5 +124,35 @@ public class RemoveConnectionFromViewCommandTest {
 
         assertTrue("Label should describe connection removal",
                 cmd.getLabel().contains("connection"));
+    }
+
+    /**
+     * Undo puts the removed connection, and a connection attached to it, back where each sat in its
+     * ends' lists rather than after the connections that stayed.
+     */
+    @Test
+    public void shouldRestoreTheConnectionListsInTheirOrder_whenUndone() {
+        IDiagramModelConnection stays = factory.createDiagramModelConnection();
+        stays.connect(sourceViewObj, targetViewObj);
+        IDiagramModelConnection attached = factory.createDiagramModelConnection();
+        attached.connect(targetViewObj, connection);
+        IDiagramModelConnection alsoStays = factory.createDiagramModelConnection();
+        alsoStays.connect(targetViewObj, sourceViewObj);
+        List<IDiagramModelConnection> sourceOut = List.copyOf(sourceViewObj.getSourceConnections());
+        List<IDiagramModelConnection> targetIn = List.copyOf(targetViewObj.getTargetConnections());
+        List<IDiagramModelConnection> targetOut = List.copyOf(targetViewObj.getSourceConnections());
+        assertEquals("the removed connection is the first of two out of its source", connection, sourceOut.get(0));
+        assertEquals("and the attached one the first out of its own source", attached, targetOut.get(0));
+
+        RemoveConnectionFromViewCommand cmd = new RemoveConnectionFromViewCommand(connection);
+        cmd.execute();
+        assertFalse("the attached connection goes with it", targetViewObj.getSourceConnections().contains(attached));
+        cmd.undo();
+
+        assertEquals("the source's outgoing list is back in its order", sourceOut,
+                List.copyOf(sourceViewObj.getSourceConnections()));
+        assertEquals("the target's incoming list too", targetIn, List.copyOf(targetViewObj.getTargetConnections()));
+        assertEquals("and the attached connection's source list", targetOut,
+                List.copyOf(targetViewObj.getSourceConnections()));
     }
 }

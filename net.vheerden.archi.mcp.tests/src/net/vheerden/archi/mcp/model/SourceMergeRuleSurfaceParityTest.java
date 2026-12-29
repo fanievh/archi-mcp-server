@@ -2,11 +2,6 @@ package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +10,7 @@ import org.junit.Test;
 
 import io.modelcontextprotocol.spec.McpSchema;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.ElementCreationHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
@@ -115,7 +111,7 @@ public class SourceMergeRuleSurfaceParityTest {
     // ---- harness ------------------------------------------------------------------------------
 
     private String servedDescriptionOf(CommandRegistry registry, String toolName) {
-        return toolNamed(registry, toolName).description();
+        return net.vheerden.archi.mcp.registry.PublishedText.of(toolNamed(registry, toolName));
     }
 
     @SuppressWarnings("unchecked")
@@ -169,20 +165,6 @@ public class SourceMergeRuleSurfaceParityTest {
      * rather than a silently skipped check.
      */
     private String readRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.read(relative);
     }
 }

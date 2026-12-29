@@ -16,6 +16,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * @param groupDetails        per-group optimization details
  * @param resizedElements     every child whose SIZE this call changed, with the rectangle it
  *                            landed at
+ * @param movedObjects        every object anchored to something this call placed that moved with it,
+ *                            with the rectangle it landed at
+ * @param structuredWarnings  where such an object ended badly: past the edge of its container, on
+ *                            another object or off the canvas; absent when none did
  *
  * <p>{@code elementsReordered} counts the children this call re-placed. {@code resizedElements}
  * names the ones whose SIZE it changed, which is a different fact: reordering a group's children
@@ -29,6 +33,8 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * <p>The list is not filtered by which of the three chose the size. The observation compares the
  * landed rectangle against the one the child effectively had and reports the difference; a filter
  * would have to know WHY a size was chosen, which the observation deliberately does not.</p>
+ *
+ * <p>{@code movedObjects} is absent when nothing anchored moved.</p>
  */
 public record OptimizeGroupOrderResultDto(
 		String viewId,
@@ -38,23 +44,36 @@ public record OptimizeGroupOrderResultDto(
 		int groupsOptimized,
 		int elementsReordered,
 		List<GroupDetail> groupDetails,
-		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> resizedElements) {
+		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> resizedElements,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> movedObjects,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY) List<StructuredWarningDto> structuredWarnings) {
+
+	/** The 9-field shape, before the reply said where an anchored object ended badly. */
+	public OptimizeGroupOrderResultDto(
+			String viewId, int crossingsBefore, int crossingsAfter, double reductionPercent,
+			int groupsOptimized, int elementsReordered, List<GroupDetail> groupDetails,
+			List<MovedViewObjectDto> resizedElements, List<MovedViewObjectDto> movedObjects) {
+		this(viewId, crossingsBefore, crossingsAfter, reductionPercent, groupsOptimized,
+				elementsReordered, groupDetails, resizedElements, movedObjects, List.of());
+	}
 
 	/**
-	 * Constructor matching the prior 7-field shape. Delegates with an empty
-	 * {@code resizedElements}, which is omitted from JSON — so a call that resized nothing
-	 * serializes byte-identically to before the field existed.
+	 * Constructor matching the prior 7-field shape. Delegates with an empty {@code resizedElements}
+	 * and {@code movedObjects}, which are omitted from JSON — so a call that resized nothing and
+	 * moved nothing anchored serializes byte-identically to before the fields existed.
 	 */
 	public OptimizeGroupOrderResultDto(
 			String viewId, int crossingsBefore, int crossingsAfter, double reductionPercent,
 			int groupsOptimized, int elementsReordered, List<GroupDetail> groupDetails) {
 		this(viewId, crossingsBefore, crossingsAfter, reductionPercent, groupsOptimized,
-				elementsReordered, groupDetails, List.of());
+				elementsReordered, groupDetails, List.of(), List.of());
 	}
 
-	/** Never null: the canonical constructor normalizes a null list to empty. */
+	/** Never null: the canonical constructor normalizes each null list to empty. */
 	public OptimizeGroupOrderResultDto {
 		resizedElements = resizedElements != null ? resizedElements : List.of();
+		movedObjects = movedObjects != null ? movedObjects : List.of();
+		structuredWarnings = structuredWarnings != null ? structuredWarnings : List.of();
 	}
 
 	/**

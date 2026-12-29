@@ -419,27 +419,14 @@ public class ParentFitAnchoredChildContainmentTest {
     }
 
     /**
-     * The second half of that boundary, and the one this change makes newly reachable.
-     *
-     * <p>The cascade's negative branch shifts the group's origin by adding the child's offset to the
-     * origin it has already accumulated, where the right/bottom branch a few lines above takes a
-     * {@code Math.max}. Fit one negative child and the answer is right; fit two into the same group
-     * in one pass and their offsets compound, so the group is moved and widened by roughly the sum
-     * of what each child needed rather than by the largest.</p>
-     *
-     * <p>The arithmetic is pre-existing and untouched here — the whole-view pass has always been
-     * able to walk two negative children into one group. What is new is that this pass can now do
-     * it too, because it fits the children a call displaced and a target can have several. The
-     * error is in the over-generous direction: the group ends up larger than needed and still
-     * encloses everything, so it costs canvas rather than correctness.</p>
-     *
-     * <p>Left alone deliberately. Changing what the cascade computes for a negative child is a
-     * different question from whether the cascade gets to see the children a call displaced, and
-     * correcting it would alter a shared walk that several other layers drive. Pinned as observed so
-     * the next reader finds a measurement rather than a surprise.</p>
+     * Two children displaced past the same edge by one call shift their group once, by the larger
+     * overflow. The cascade walks them one after the other against a shared map, so it has to
+     * remember the shift it already gave the group and add only what the next child still needs;
+     * adding each child's whole offset to the accumulated origin moved and widened the group by the
+     * sum of the two.
      */
     @Test
-    public void shouldCompoundTheOriginShift_whenTwoDisplacedChildrenBothLandNegative() {
+    public void shouldShiftTheOriginOnceByTheDeepestChild_whenTwoDisplacedChildrenBothLandNegative() {
         String outerId = group("Outer", 0, 0, 900, 900, null);
         String innerId = group("Inner", 100, 100, 300, 450, outerId);
         String targetId = add("actor-1", 30, 300, 60, 30, innerId);
@@ -448,7 +435,8 @@ public class ParentFitAnchoredChildContainmentTest {
         anchor(childA, targetId, "above", 0, 200);
         anchor(childB, targetId, "above", 0, 260);
 
-        IBounds innerBefore = find(view, innerId).getBounds();
+        int innerYBefore = find(view, innerId).getBounds().getY();
+        int innerHeightBefore = find(view, innerId).getBounds().getHeight();
         int aBefore = find(view, childA).getBounds().getY();
         int bBefore = find(view, childB).getBounds().getY();
 
@@ -460,16 +448,15 @@ public class ParentFitAnchoredChildContainmentTest {
         IBounds inner = find(view, innerId).getBounds();
 
         assertTrue("fixture must displace both children", a.getY() != aBefore && b.getY() != bBefore);
-        assertTrue("fixture must land BOTH at negative coordinates, or nothing compounds: a="
-                + a.getY() + " b=" + b.getY(), a.getY() < 0 && b.getY() < 0);
+        assertTrue("fixture must land BOTH at different negative coordinates, or one shift cannot be told"
+                + " from two: a=" + a.getY() + " b=" + b.getY(),
+                a.getY() < 0 && b.getY() < 0 && a.getY() != b.getY());
 
-        int deepest = Math.min(a.getY(), b.getY());
-        int minimalY = innerBefore.getY() + deepest - PADDING;
-        assertTrue("DECLARED BOUNDARY: two negative children compound, so the origin moves further "
-                        + "than the deepest child alone requires. Inner y " + innerBefore.getY()
-                        + " -> " + inner.getY() + "; the deepest child at " + deepest
-                        + " alone would need y=" + minimalY,
-                inner.getY() < minimalY);
+        int shift = PADDING - Math.min(a.getY(), b.getY());
+        assertEquals("the origin moves by what the deepest child needs, once",
+                innerYBefore - shift, inner.getY());
+        assertEquals("and the group grows by the same amount", innerHeightBefore + shift,
+                inner.getHeight());
     }
 
     private static class StubEditorModelManager implements IEditorModelManager {

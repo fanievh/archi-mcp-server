@@ -21,6 +21,7 @@ import net.vheerden.archi.mcp.model.NoModelLoadedException;
 import net.vheerden.archi.mcp.model.OperationalMode;
 import net.vheerden.archi.mcp.model.ToolArguments;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
+import net.vheerden.archi.mcp.registry.CallWarnings;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.ErrorResponse;
@@ -52,9 +53,15 @@ public class MutationHandler {
     private static final String NOTHING_APPLIED = "Nothing was applied (see skippedOperations), so there is "
             + "nothing to undo.";
 
+    /** The tools whose compact standalone reply leaves out untouched documentation and properties. */
+    private static final Set<String> OMITS_UNTOUCHED = Set.of("update-element", "update-relationship");
+
     private static final Set<String> VIEW_TOOLS = Set.of(
             "add-to-view", "add-connection-to-view", "remove-from-view",
             "update-view-object", "update-view-connection", "clear-view");
+
+    /** The widest {@code _meta.durationMs} a bulk reply's size allows for: a little over 16 minutes. */
+    private static final long WIDEST_DURATION_MS = 999_999L;
 
     private final ArchiModelAccessor accessor;
     private final ResponseFormatter formatter;
@@ -123,47 +130,40 @@ public class MutationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("begin-batch")
-                .description("[Mutation] Start batch mode for mutations. "
-                        + "Subsequent mutation operations will be queued instead of applied immediately. "
-                        + "Use end-batch to commit all changes or rollback to discard. "
-                        + "modelId is required: the batch is bound to that model (get-batch-status "
-                        + "reports it as boundModelId and boundModelName), and the commit applies to "
-                        + "it whichever model is active in Archi. Inside the batch a call that omits "
-                        + "modelId acts on the batch's model, and a change that names a different model is "
-                        + "refused with BATCH_MODEL_MISMATCH (a read may name any open model). If the "
-                        + "bound model is closed, every further "
-                        + "mutation and the commit are refused with BOUND_MODEL_CLOSED — nothing is "
-                        + "applied and the queue is kept. "
-                        + "While a batch is open every mutation response is reshaped: the tool's normal "
-                        + "result moves to result.preview, and a result.batch sibling carries "
-                        + "sequenceNumber (its success and description fields are constants and carry "
-                        + "no information). Harvest created IDs from result.preview — end-batch reports "
-                        + "only operationCount, descriptions, duration and rolledBack, never entity IDs, "
-                        + "so preview is the only place a created ID is ever offered. The human's "
-                        + "approval gate takes precedence over batching: while it is on a mutation "
-                        + "is not queued at all and comes back with a result.proposal sibling "
-                        + "instead of result.batch — get-batch-status reports both states. Two "
-                        + "exceptions to the preview shape: bulk-mutate has no preview and keeps "
-                        + "its normal result fields, and get-or-create-element and search-and-create "
-                        + "put the element at result.element instead — see their own descriptions. "
-                        + "bulk-mutate may be called while a batch is open: the nested call is "
-                        + "queued into this batch like any other operation, so what it reports is a "
-                        + "preview and whether its operations run is decided at end-batch. An id "
-                        + "harvested from result.preview resolves inside it on every tool that "
-                        + "places something on a view — as the viewId placed on, as the "
-                        + "parentViewObjectId nested into, and as the element being placed — and as "
-                        + "the target of update-view-object and update-view-connection, and as any "
-                        + "of add-connection-to-view's relationship, view and endpoint ids — "
-                        + "whether or not that operation also carries a back-reference of its "
-                        + "own. Tools that update, delete or re-file a concept rather than place it "
-                        + "— update-element, update-relationship, remove-from-view, delete-element, "
-                        + "delete-relationship, delete-view, delete-folder, move-to-folder and "
-                        + "create-relationship's endpoints — report "
-                        + "such an id as not found; queue those operations here instead, or "
-                        + "end-batch first and then use bulk-mutate on its own. "
-                        + "A queued merge-elements closes the batch to every operation but another "
-                        + "merge-elements until end-batch, so queue merges last. "
-                        + "Related: end-batch (commit/rollback), get-batch-status (check queue).")
+                .description("[Mutation] Start batch mode for mutations. Subsequent mutation operations will be queued "
+                        + "instead of applied immediately. Use end-batch to commit all changes or rollback to discard. "
+                        + "modelId is required: the batch is bound to that model (get-batch-status reports it as "
+                        + "boundModelId and boundModelName), and the commit applies to it whichever model is active in "
+                        + "Archi."
+                        + ResourceHandler.toolTopicPointer("begin-batch")
+                        + " Inside the batch a call that omits modelId acts on the batch's model, and a change that "
+                        + "names a different model is refused with BATCH_MODEL_MISMATCH (a read may name any open "
+                        + "model). If the bound model is closed, every further mutation and the commit are refused "
+                        + "with BOUND_MODEL_CLOSED — nothing is applied and the queue is kept. While a batch is open "
+                        + "every mutation response is reshaped: the tool's normal result moves to result.preview, and "
+                        + "a result.batch sibling carries sequenceNumber (its success and description fields are "
+                        + "constants and carry no information). Harvest created IDs from result.preview — end-batch "
+                        + "reports only operationCount, descriptions, duration and rolledBack, never entity IDs, so "
+                        + "preview is the only place a created ID is ever offered. The human's approval gate takes "
+                        + "precedence over batching: while it is on a mutation is not queued at all and comes back "
+                        + "with a result.proposal sibling instead of result.batch — get-batch-status reports both "
+                        + "states. Two exceptions to the preview shape: bulk-mutate has no preview and keeps its "
+                        + "normal result fields, and get-or-create-element and search-and-create put the element at "
+                        + "result.element instead — see their own descriptions. bulk-mutate may be called while a "
+                        + "batch is open: the nested call is queued into this batch like any other operation, so what "
+                        + "it reports is a preview and whether its operations run is decided at end-batch. An id "
+                        + "harvested from result.preview resolves inside it on every tool that places something on a "
+                        + "view — as the viewId placed on, as the parentViewObjectId nested into, and as the element "
+                        + "being placed — and as the target of update-view-object and update-view-connection, and as "
+                        + "any of add-connection-to-view's relationship, view and endpoint ids — whether or not that "
+                        + "operation also carries a back-reference of its own. Tools that update, delete or re-file a "
+                        + "concept rather than place it — update-element, update-relationship, remove-from-view, "
+                        + "delete-element, delete-relationship, delete-view, delete-folder, move-to-folder and "
+                        + "create-relationship's endpoints — report such an id as not found; queue those operations "
+                        + "here instead, or end-batch first and then use bulk-mutate on its own. A queued "
+                        + "merge-elements closes the batch to every operation but another merge-elements until "
+                        + "end-batch, so queue merges last. Related: end-batch (commit/rollback), get-batch-status "
+                        + "(check queue).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -287,8 +287,9 @@ public class MutationHandler {
                         + "A commit applies to the model the batch is bound to whichever model is active "
                         + "in Archi, and is refused with BOUND_MODEL_CLOSED when that model was closed; "
                         + "nothing is applied, the batch stays open, and details lists the queued "
-                        + "operations. A rollback is always allowed and then names the bound model in "
-                        + "boundModelId and boundModelName. "
+                        + "operations. A rollback is always allowed and names the bound model in "
+                        + "boundModelId and boundModelName and in _meta.model, whichever model is active "
+                        + "and even if the bound one was closed. "
                         + "Related: begin-batch (start batch), get-batch-status (check queue).")
                 .inputSchema(inputSchema)
                 .build();
@@ -337,7 +338,7 @@ public class MutationHandler {
                         "Use begin-batch to start a new batch");
             } else if (Boolean.TRUE.equals(summary.nothingApplied())) {
                 nextSteps = List.of(
-                        NOTHING_APPLIED,
+                        CallWarnings.record(NOTHING_APPLIED),
                         "Use get-model-info to verify model state");
             } else {
                 nextSteps = List.of(
@@ -466,7 +467,24 @@ public class MutationHandler {
         Map<String, Object> toolProp = new LinkedHashMap<>();
         toolProp.put("type", "string");
         toolProp.put("description",
-                "Mutation tool to execute: " + supportedTools);
+                "Mutation tool to execute: create-element, create-relationship, create-view, update-model, "
+                + "update-element, update-relationship, update-view, add-to-view, add-connection-to-view, "
+                + "add-group-to-view, add-note-to-view, add-view-reference-to-view, add-image-to-view, "
+                + "remove-from-view, update-view-object, update-view-connection, set-view-label-expression, "
+                + "clear-view, delete-element, delete-relationship, delete-view, create-folder, update-folder, "
+                + "move-to-folder, delete-folder, create-specialization, update-specialization, "
+                + "delete-specialization\nSupported tools: create-element, create-relationship, create-view, "
+                + "update-model, update-element, update-relationship, update-view, add-to-view, "
+                + "add-connection-to-view, add-group-to-view, add-note-to-view, add-view-reference-to-view, "
+                + "add-image-to-view, remove-from-view, update-view-object, update-view-connection, "
+                + "set-view-label-expression, clear-view, delete-element, delete-relationship, delete-view, "
+                + "create-folder, update-folder, move-to-folder, delete-folder, create-specialization, "
+                + "update-specialization, delete-specialization. add-image-to-model is deliberately absent and "
+                + "will not be added: an archive write is not undoable (Archi exposes no removal API), so it "
+                + "can neither be rolled back when a proposal is declined nor deferred to execute time "
+                + "alongside the operations that place the image.");
+        // The exact list goes in the enum, where it costs no description text and a client can check it.
+        toolProp.put("enum", BulkOperation.SUPPORTED_TOOLS_ORDERED);
 
         Map<String, Object> paramsProp = new LinkedHashMap<>();
         paramsProp.put("type", "object");
@@ -481,10 +499,9 @@ public class MutationHandler {
         Map<String, Object> asProp = new LinkedHashMap<>();
         asProp.put("type", "string");
         asProp.put("description",
-                "Optional name for this operation, referenced by a later operation in the same "
-                        + "call as \"$name.id\" instead of \"$N.id\". Must start with a letter "
-                        + "or underscore, continue with letters, digits or underscores, and be "
-                        + "unique within the call.");
+                "Optional name for this operation, referenced by a later operation in the same call as "
+                + "\"$name.id\" instead of \"$N.id\". Must start with a letter or underscore, continue with "
+                + "letters, digits or underscores, and be unique within the call.");
 
         Map<String, Object> itemProperties = new LinkedHashMap<>();
         itemProperties.put("tool", toolProp);
@@ -499,13 +516,9 @@ public class MutationHandler {
         Map<String, Object> operationsProp = new LinkedHashMap<>();
         operationsProp.put("type", "array");
         operationsProp.put("description",
-                "Array of mutation operations, applied in order as one undoable change. "
-                        + "To reference the ID of an entity an earlier operation created, name that "
-                        + "operation two ways: by position, $N.id for the operation at index N "
-                        + "(0-based), or by name, $name.id for the operation that carries "
-                        + "as: \"name\". Prefer the name in a long call — a mistyped position is "
-                        + "still a legal earlier operation and resolves silently to the wrong one. "
-                        + "Max " + BulkOperation.MAX_OPERATIONS + " operations.");
+                "Array of mutation operations, applied in order as one undoable change. To reference the ID of an entity an earlier operation created, name that operation two ways: by position, $N.id for the operation at index N (0-based), or by name, $name.id for the operation that carries as: \"name\". Prefer the name in a long call — a mistyped position is still a legal earlier operation and resolves silently to the wrong one. Max "
+                + BulkOperation.MAX_OPERATIONS
+                + " operations.");
         operationsProp.put("items", itemSchema);
         operationsProp.put("maxItems", BulkOperation.MAX_OPERATIONS);
 
@@ -525,10 +538,9 @@ public class MutationHandler {
         Map<String, Object> continueOnErrorProp = new LinkedHashMap<>();
         continueOnErrorProp.put("type", "boolean");
         continueOnErrorProp.put("description",
-                "When true, valid operations execute even if others fail. "
-                        + "Failed operations are reported separately in the 'failed' array. "
-                        + "A back-reference ($N.id or $name.id) to a failed operation cascades "
-                        + "failure to dependent operations. Default: false (all-or-nothing atomic semantics).");
+                "When true, valid operations execute even if others fail. A back-reference ($N.id or "
+                + "$name.id) to a failed operation cascades failure to dependent operations. A back-reference "
+                + "($N.id or $name.id) to a failed operation cascades failure to dependent operations.");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("operations", operationsProp);
@@ -541,236 +553,120 @@ public class MutationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("bulk-mutate")
-                .description("[Mutation] Execute multiple mutations as a single compound command. "
-                        + "By default (continueOnError: false), all operations are "
-                        + "pre-validated before any execute — if any fails validation, none are applied. "
-                        + "Validation does not stop at the first failure: the refusal names the first "
-                        + "one in its message and, when more than one failed, lists every one of them "
-                        + "in a 'failed' array carrying each operation's own index, tool and error "
-                        + "code. Fix them all and resend once rather than one per round-trip. Rows do "
-                        + "not repeat what they share: a long ending common to every row of one error "
-                        + "code is published once beside the array — in 'messages' and 'corrections', "
-                        + "keyed by that error code — and the row names it with 'messageRef' or "
-                        + "'correctionRef'. A split row keeps its own head under the field's own name, "
-                        + "so head followed by the shared string is the whole value; a row that shares "
-                        + "the WHOLE of its suggestedCorrection carries 'correctionRef' and no "
-                        + "'suggestedCorrection' at all, so resolve the reference rather than reading "
-                        + "that row as having no remedy. An "
-                        + "operation whose shape cannot be read at all — not an object, naming no "
-                        + "supported tool, or carrying a top-level key that is not tool, params or "
-                        + "as — is reported the same way under INVALID_PARAMETER, and no flag makes "
-                        + "such an operation runnable: continueOnError does not apply to it and the "
-                        + "whole call is refused, because an operation that is skipped is not sent "
-                        + "on at all and every later $N.id would come to mean a different "
-                        + "operation. "
-                        + "Validation happens before any operation runs, so an operation can still "
-                        + "decline once the changes are being applied: if it would destroy something "
-                        + "an earlier operation in the same call created — a folder delete whose "
-                        + "folder was just filled — or if the container it named has since been "
-                        + "removed from the model — a create into a folder an earlier operation "
-                        + "deleted — it is skipped and its reason listed in "
-                        + "skippedOperations. Once the changes have been applied that also makes "
-                        + "allSucceeded false; queued into a batch or awaiting approval nothing has "
-                        + "run yet, so no verdict is reported at all and the field is absent. The "
-                        + "per-operation entries are built before the changes are applied, so one "
-                        + "can name an action that did not happen; skippedOperations is the "
-                        + "authority. When every operation was skipped once the changes were applied, "
-                        + "nothingApplied is true, modelChanged is false and there is no undo step. "
-                        + "With continueOnError: true, valid operations execute and failed ones are "
-                        + "reported separately in the 'failed' array. A back-reference ($N.id or "
-                        + "$name.id) to a failed operation cascades failure to dependent operations. "
-                        + "Supports back-references, written two ways in parameter values and "
-                        + "mixable in one call. BY POSITION: $N.id is the entity created by the "
-                        + "operation at index N (0-indexed: $0 is the first operation, $1 the "
-                        + "second); from operation N, use $(N-1).id for the operation immediately "
-                        + "before this one. BY NAME: give an operation as: \"coreBanking\" — a "
-                        + "sibling of tool and params, never a key inside params — and write "
-                        + "$coreBanking.id. A REFERENCE MUST BE THE WHOLE VALUE of a top-level "
-                        + "params entry: \"$0.id\" is substituted, \"grp-$0.id\" is not, and neither "
-                        + "is a reference sitting inside a nested array or object. Anything not "
-                        + "substituted is passed through as the literal text you wrote, and that text "
-                        + "is not an id — so the operation fails naming the literal \"$0.id\" it was "
-                        + "handed, which is the signal that a reference was never substituted rather "
-                        + "than pointed at the wrong thing. Build the id by reference alone; do not decorate it. "
-                        + "PREFER THE NAME in a long or reordered call: a "
-                        + "mistyped position is still a legal earlier operation, so it resolves "
-                        + "silently into a container nothing will reject, while a mistyped name is "
-                        + "refused in every mode — including inside a batch and awaiting approval, "
-                        + "where no response field names the container at all. Both forms are "
-                        + "governed by everything that follows. Back-references can only "
-                        + "point to operations earlier in the batch — neither the current operation "
-                        + "(self-reference) nor any future operation is allowed. The "
-                        + "referenced operation must be a create-tool (create-element, "
-                        + "create-relationship, create-view, create-folder, add-to-view, "
-                        + "add-connection-to-view, add-group-to-view, add-note-to-view) — update/delete "
-                        + "operations cannot be back-referenced. What a resolved reference may then be USED "
-                        + "as depends on what the referenced operation made: a create-folder id is a valid "
-                        + "folderId (create-element, create-view), parentId (create-folder), targetFolderId "
-                        + "(move-to-folder) and update-folder id, but a folder created in the call cannot "
-                        + "also be moved or deleted in it; the four that place something on a "
-                        + "view yield an id that is also a valid target for the matching update "
-                        + "in the same call — add-to-view, add-group-to-view and add-note-to-view "
-                        + "for update-view-object, add-connection-to-view for "
-                        + "update-view-connection — so an object can be created and then re-sized, "
-                        + "re-titled or re-styled without ending the call. A note is such a target "
-                        + "but is never a valid parentViewObjectId: only groups and element view "
-                        + "objects can contain anything. A "
-                        + "create-element or create-relationship id is a model concept with no view "
-                        + "object at all until an add-to-view or add-connection-to-view places it, "
-                        + "so back-reference THAT operation when you need a view target. Max "
-                        + BulkOperation.MAX_OPERATIONS + " operations per call. "
-                        + "Required: operations (array of {tool, params} objects, each optionally "
-                        + "carrying as: \"name\"). "
-                        + "Optional: description (label for undo history), "
-                        + "intent (plain-language WHY, shown as a quiet note on the human approval card), "
-                        + "continueOnError (boolean, default false). "
-                        + "Supported tools: " + supportedTools + ". "
-                        + "add-image-to-model is deliberately absent and will not be added: an "
-                        + "archive write is not undoable (Archi exposes no removal API), so it can "
-                        + "neither be rolled back when a proposal is declined nor deferred to "
-                        + "execute time alongside the operations that place the image. To import "
-                        + "many images in one call, pass add-image-to-model its own 'images' array, "
-                        + "then reference the returned imagePath values from this call. "
-                        + "This description covers batching semantics only: an operation's own "
-                        + "parameters and response fields are governed by the standalone tool of "
-                        + "the same name — read that tool's description for per-operation detail. "
-                        + "One operation is an exception because no standalone tool exists for it: "
-                        + "set-view-label-expression is bulk-only. It stamps a label expression "
-                        + "onto every eligible object in one view, including those earlier "
-                        + "operations in the same call or the enclosing batch place on it, and on "
-                        + "a view either created — required viewId, required "
-                        + "labelExpression (empty string clears it), optional objectTypes (array; "
-                        + "non-empty subset of element, note, group; default element only) — and "
-                        + "reports appliedCount and skippedCount, with one "
-                        + "LABEL_EXPRESSION_PROPERTY_MISSING structured warning per "
-                        + "'${property:KEY}' that some applied object does not carry (Archi draws "
-                        + "it as nothing). Objects outside objectTypes are "
-                        + "skipped; blank-named objects are skipped only when setting a non-empty "
-                        + "expression, never when clearing. "
-                        + "add-to-view's autoConnect connects what is there at that point in the call: "
-                        + "objects placed, and relationships created, by earlier operations in this call "
-                        + "or the enclosing batch, and not by later ones; the operation's result then "
-                        + "carries autoConnections (the connections drawn, possibly empty; absent when "
-                        + "autoConnect was not asked) and, when any, skippedDueToNesting and skippedByCap. "
-                        + "update-view-object here refuses anchorTarget, anchorEdge, anchorDx and anchorDy "
-                        + "as that operation's failure: set anchors with the update-view-object tool, which "
-                        + "also queues inside begin-batch. add-note-to-view's position is refused when an "
-                        + "earlier operation in this call (or the open batch) has changed that view's content. "
-                        + "Use a reference to an add-group-to-view operation as parentViewObjectId in "
-                        + "subsequent add-to-view or add-group-to-view operations to nest elements "
-                        + "inside groups. The same reference also works as the viewObjectId of a later "
-                        + "update-view-object in the same call, so a group can be created and then "
-                        + "re-sized without ending the call. "
-                        + "bulk-mutate may be called inside an open begin-batch: the call is queued "
-                        + "into that batch like any other operation, its results are a preview, and "
-                        + "whether its operations run is decided at end-batch. An id the enclosing "
-                        + "batch created resolves here on every tool that places something on a "
-                        + "view — add-to-view, add-group-to-view, add-note-to-view, "
-                        + "add-image-to-view and add-view-reference-to-view — in the viewId placed "
-                        + "on, the parentViewObjectId nested into, and the element or referenced "
-                        + "view being placed; and as the target of update-view-object and "
-                        + "update-view-connection. add-connection-to-view resolves one in all four "
-                        + "of its ids — relationshipId, viewId and either endpoint — whether or not "
-                        + "the operation also carries a back-reference of its own, so "
-                        + "creating a relationship and connecting it to something the batch queued "
-                        + "works in a single nested call. An operation name is scoped to its own "
-                        + "call and never addresses the enclosing batch's queue. "
-                        + "Tools that update, delete or re-file a concept rather than place it — "
-                        + "update-element, update-relationship, remove-from-view, delete-element, "
-                        + "delete-relationship, delete-view, delete-folder, move-to-folder and "
-                        + "create-relationship's endpoints — report "
+                .description("[Mutation] Execute multiple mutations as a single compound command. Required: operations "
+                        + "(array of {tool, params} objects, each optionally carrying as: \"name\")."
+                        + ResourceHandler.toolTopicPointer("bulk-mutate")
+                        + " BY NAME: give an operation as: \"coreBanking\" — a sibling of tool and params, never a key "
+                        + "inside params — and write $coreBanking.id. A REFERENCE MUST BE THE WHOLE VALUE of a "
+                        + "top-level params entry: \"$0.id\" is substituted, \"grp-$0.id\" is not, and neither is a "
+                        + "reference sitting inside a nested array or object. Back-references can only point to "
+                        + "operations earlier in the batch — neither the current operation (self-reference) nor any "
+                        + "future operation is allowed. The referenced operation must be a create-tool "
+                        + "(create-element, create-relationship, create-view, create-folder, add-to-view, "
+                        + "add-connection-to-view, add-group-to-view, add-note-to-view) — update/delete operations "
+                        + "cannot be back-referenced. Validation happens before any operation runs, so an operation "
+                        + "can still decline once the changes are being applied: if it would destroy something an "
+                        + "earlier operation in the same call created — a folder delete whose folder was just filled — "
+                        + "or if the container it named has since been removed from the model — a create into a folder "
+                        + "an earlier operation deleted — it is skipped and its reason listed in skippedOperations. "
+                        + "The per-operation entries are built before the changes are applied, so one can name an "
+                        + "action that did not happen; skippedOperations is the authority. Use a reference to an "
+                        + "add-group-to-view operation as parentViewObjectId in subsequent add-to-view or "
+                        + "add-group-to-view operations to nest elements inside groups. The same reference also works "
+                        + "as the viewObjectId of a later update-view-object in the same call, so a group can be "
+                        + "created and then re-sized without ending the call. bulk-mutate may be called inside an open "
+                        + "begin-batch: the call is queued into that batch like any other operation, its results are a "
+                        + "preview, and whether its operations run is decided at end-batch. Unlike single-tool "
+                        + "mutations, bulk-mutate does not use result.preview: in batch or approval mode its normal "
+                        + "result fields stay where they are and a batch or proposal object is added alongside them. "
+                        + "modelChanged is false in both modes, and proposal carries validOperationCount and "
+                        + "failedValidationCount only when some operations failed validation. An id the enclosing "
+                        + "batch created resolves here on every tool that places something on a view — add-to-view, "
+                        + "add-group-to-view, add-note-to-view, add-image-to-view and add-view-reference-to-view — in "
+                        + "the viewId placed on, the parentViewObjectId nested into, and the element or referenced "
+                        + "view being placed; and as the target of update-view-object and update-view-connection. "
+                        + "add-connection-to-view resolves one in all four of its ids — relationshipId, viewId and "
+                        + "either endpoint — whether or not the operation also carries a back-reference of its own, so "
+                        + "creating a relationship and connecting it to something the batch queued works in a single "
+                        + "nested call. Tools that update, delete or re-file a concept rather than place it — "
+                        + "update-element, update-relationship, remove-from-view, delete-element, delete-relationship, "
+                        + "delete-view, delete-folder, move-to-folder and create-relationship's endpoints — report "
                         + "such an id as not found; queue those operations individually in the open batch, or "
-                        + "end-batch first and then call bulk-mutate. A back-reference to an "
-                        + "object this same call created always wins over the enclosing batch's "
-                        + "queue. "
-                        + "Unlike single-tool mutations, bulk-mutate does not use result.preview: in "
-                        + "batch or approval mode its normal result fields stay where they are and a "
-                        + "batch or proposal object is added alongside them. modelChanged is false in "
-                        + "both modes, and proposal carries validOperationCount and "
-                        + "failedValidationCount only when some operations failed validation. "
-                        + "Ids created by an approved bulk are stable, unlike single-tool "
-                        + "mutations: approving applies the reviewed compound itself rather than "
-                        + "rebuilding it, so the ids in the preview are the ids you get. "
-                        + "An operation's structuredWarnings, when it has any, are the disclosures "
-                        + "the same tool called on its own returns (an annotation placed across a "
-                        + "routed connection, for one), and appear in every mode, because they are "
-                        + "measured when the operation is prepared. "
-                        + "The per-operation fields below report what the operation actually "
-                        + "landed, and appear only once the changes have been applied — never in "
-                        + "batch or approval mode, where nothing has executed. For an operation on a "
-                        + "view object, effectiveBounds is the rectangle the model holds after the "
-                        + "write, which can differ from what the operation asked for because Archi "
-                        + "auto-fits a container to its children, and parentViewObjectId is the "
-                        + "container it sits in, omitted when it sits on the view itself — read that "
-                        + "one first, because effectiveBounds' x and y are RELATIVE to the parent's "
-                        + "top-left corner whenever there is a parent, and because a "
-                        + "back-reference that resolved to a container you did not intend is a legal "
-                        + "nesting nothing will reject and this is where you see it — on an applied "
-                        + "call only, which is why naming the operation is the surer guard; "
-                        + "resizedAncestors "
-                        + "names any container the "
-                        + "operation GREW that it was not asked to touch (one that now overlaps a "
-                        + "sibling it did not overlap before is named in the operation's "
-                        + "structuredWarnings as CASCADE_GROWN_INTO_SIBLING), and movedObjects names any "
-                        + "object ANCHORED to something it moved or grew, each carrying where it "
-                        + "landed; recededParent names the container a placement receded to a "
-                        + "backdrop and the fill it now holds. For an operation on a view connection, effectiveConnection is the "
-                        + "state the connection holds after the write — its styling, its typography, "
-                        + "its label position, its routing points, and the view objects and anchor "
-                        + "points it joins, which is the whole report the single-tool "
-                        + "add-connection-to-view and update-view-connection return, nested under "
-                        + "one key. It is read from the model afterwards rather than echoed from the "
-                        + "operation, so its anchors reflect an endpoint that a LATER operation in "
-                        + "the same call moved, which is a change no field on that later operation "
-                        + "would tell you about. For an operation on an ArchiMate concept rather "
-                        + "than something drawn on a view, effectiveRelationship and "
-                        + "effectiveElement are the same thing again: the state the concept holds "
-                        + "after the write, nested under one key. That is where a bulk caller who "
-                        + "sets accessType, associationDirected or influenceStrength — or who "
-                        + "rewrites the documentation of an element OR of a relationship — is told "
-                        + "what those became, rather "
-                        + "than only that the call succeeded. effectiveRelationship also names the "
-                        + "two concepts the relationship joins, as sourceName and targetName, so a "
-                        + "caller is not left holding two opaque ids. They are read after the write too, so "
-                        + "an operation LATER in the same call that changes the same concept again "
-                        + "is reflected in the earlier operation's report. A relationship subtype "
-                        + "that cannot hold an attribute omits it, exactly as the single-tool "
-                        + "response does: an Association reports associationDirected and no "
-                        + "accessType. Each of them is omitted when it does not apply, and a "
-                        + "concept report is attached only where the entry already says what its "
-                        + "entity is, which every operation on a concept now does — a move-to-folder "
-                        + "whose subject is an element or a relationship is described too, and its "
-                        + "report carries that subject's exact type. "
-                        + "entityName is not one of them and is reported in every mode, but "
-                        + "it is read the same way: on a call that was applied it is the name the "
-                        + "entity holds once EVERY operation has run, so an operation that renames "
-                        + "— or one whose entity a later operation in the same call renames again "
-                        + "— reports the final name rather than the name it started with, and a "
-                        + "name cleared to an empty string is reported as an empty string rather "
-                        + "than as the previous name. In batch or approval mode it is the name as "
-                        + "prepared, because nothing has executed there. Operations that name "
-                        + "nothing — a placed connection or note, and a removal — omit it entirely. "
-                        + "A folder operation, a model update and a move-to-folder each name their "
-                        + "subject and report its type. A deletion is the one case the read "
-                        + "cannot reach, because the id stops resolving the moment the delete "
-                        + "applies, so it is not read that way: the deleting command records the "
-                        + "name at the instant it destroys the entity, and that is what both "
-                        + "entityName and deletion.name report — the name it was destroyed under "
-                        + "even when an earlier operation in the same call renamed it first. A "
-                        + "deletion only records a name if it actually destroyed something: one "
-                        + "named in skippedOperations, and one whose subject an earlier operation "
-                        + "in the same call had already deleted, both leave deletion.name as "
-                        + "prepared. Their entityName follows the ordinary rule above — for a "
-                        + "deletion that declined, that is the name its still-present subject "
-                        + "holds now. "
-                        + "An operation named in skippedOperations reports no resizedAncestors and "
-                        + "no movedObjects: it grew and moved nothing, so what it was prepared to "
-                        + "change is withdrawn rather than left standing. It reports no "
-                        + "effectiveConnection either: the only connection operation that can "
-                        + "decline is add-connection-to-view, and a connection it declined to create "
-                        + "was never joined to anything, so there is nothing to describe. "
-                        + "Related: begin-batch (interactive multi-step workflow), "
-                        + "end-batch (commit batch), create-element (single creation).")
+                        + "end-batch first and then call bulk-mutate. To import many images in one call, pass "
+                        + "add-image-to-model its own 'images' array, then reference the returned imagePath values "
+                        + "from this call. For an operation on a view connection, effectiveConnection is the state the "
+                        + "connection holds after the write — its styling, its typography, its label position, its "
+                        + "routing points, and the view objects and anchor points it joins, which is the whole report "
+                        + "the single-tool add-connection-to-view and update-view-connection return, nested under one "
+                        + "key. It is read from the model afterwards rather than echoed from the operation, so its "
+                        + "anchors reflect an endpoint that a LATER operation in the same call moved, which is a "
+                        + "change no field on that later operation would tell you about. In a compact reply, the "
+                        + "default, effectiveElement, effectiveRelationship and effectiveConnection leave out the "
+                        + "id of the row's own entity: read it from entityId. What a resolved reference may "
+                        + "then be USED as depends on what the referenced operation made: a create-folder id is a "
+                        + "valid folderId (create-element, create-view), parentId (create-folder), targetFolderId "
+                        + "(move-to-folder) and update-folder id, but a folder created in the call cannot also be "
+                        + "moved or deleted in it; the four that place something on a view yield an id that is also a "
+                        + "valid target for the matching update in the same call — add-to-view, add-group-to-view and "
+                        + "add-note-to-view for update-view-object, add-connection-to-view for update-view-connection "
+                        + "— so an object can be created and then re-sized, re-titled or re-styled without ending the "
+                        + "call. A note is such a target but is never a valid parentViewObjectId: only groups and "
+                        + "element view objects can contain anything. One operation is an exception because no "
+                        + "standalone tool exists for it: set-view-label-expression is bulk-only. It stamps a label "
+                        + "expression onto every eligible object in one view, including those earlier operations in "
+                        + "the same call or the enclosing batch place on it, and on a view either created — required "
+                        + "viewId, required labelExpression (empty string clears it), optional objectTypes (array; "
+                        + "non-empty subset of element, note, group; default element only) — and reports appliedCount "
+                        + "and skippedCount, with one LABEL_EXPRESSION_PROPERTY_MISSING structured warning per "
+                        + "'${property:KEY}' that some applied object does not carry (Archi draws it as nothing). "
+                        + "Objects outside objectTypes are skipped; blank-named elements and groups are skipped only "
+                        + "when setting a non-empty expression, never when clearing; notes are stamped named or not. "
+                        + "It takes no height: each note it stamps or clears, a legend aside, is always fitted again "
+                        + "to the text it then draws, at the position and size queued for it, and its group grows to "
+                        + "hold it, in the same undo step; the result lists those notes in refittedNotes "
+                        + "(viewObjectId, height) and the groups in resizedAncestors. To fix a note's size afterwards, "
+                        + "send update-view-object with height. add-to-view's autoConnect connects what is there at "
+                        + "that point in the call: objects placed, and relationships created, by earlier operations in "
+                        + "this call or the enclosing batch, and not by later ones; the operation's result then "
+                        + "carries autoConnections (the connections drawn, possibly empty; absent when autoConnect was "
+                        + "not asked) and, when any, skippedDueToNesting and skippedByCap. update-view-object here "
+                        + "refuses anchorTarget, anchorEdge, anchorDx, anchorDy and parentViewObjectId as that "
+                        + "operation's failure: send them with the update-view-object tool. "
+                        + "add-note-to-view's position is refused when an earlier operation in this call (or the open "
+                        + "batch) has changed that view's content. PREFER THE NAME in a long or reordered call: a "
+                        + "mistyped position is still a legal earlier operation, so it resolves silently into a "
+                        + "container nothing will reject, while a mistyped name is refused in every mode — including "
+                        + "inside a batch and awaiting approval, where no response field names the container at all. "
+                        + "Anything not substituted is passed through as the literal text you wrote, and that text is "
+                        + "not an id — so the operation fails naming the literal \"$0.id\" it was handed, which is the "
+                        + "signal that a reference was never substituted rather than pointed at the wrong thing. Build "
+                        + "the id by reference alone; do not decorate it. An operation name is scoped to its own call "
+                        + "and never addresses the enclosing batch's queue. Validation does not stop at the first "
+                        + "failure: the refusal names the first one in its message and, when more than one failed, "
+                        + "lists every one of them in a 'failed' array carrying each operation's own index, tool and "
+                        + "error code. Rows do not repeat what they share: a long ending common to every row of one "
+                        + "error code is published once beside the array — in 'messages' and 'corrections', keyed by "
+                        + "that error code — and the row names it with 'messageRef' or 'correctionRef'. A split row "
+                        + "keeps its own head under the field's own name, so head followed by the shared string is the "
+                        + "whole value; a row that shares the WHOLE of its suggestedCorrection carries 'correctionRef' "
+                        + "and no 'suggestedCorrection' at all, so resolve the reference rather than reading that row "
+                        + "as having no remedy. The per-operation fields below report what the operation actually "
+                        + "landed, and appear only once the changes have been applied — never in batch or approval "
+                        + "mode, where nothing has executed. For an operation on a view object, effectiveBounds is the "
+                        + "rectangle the model holds after the write, which can differ from what the operation asked "
+                        + "for because Archi auto-fits a container to its children, and parentViewObjectId is the "
+                        + "container it sits in, omitted when it sits on the view itself — read that one first, "
+                        + "because effectiveBounds' x and y are RELATIVE to the parent's top-left corner whenever "
+                        + "there is a parent, and because a back-reference that resolved to a container you did not "
+                        + "intend is a legal nesting nothing will reject and this is where you see it — on an applied "
+                        + "call only, which is why naming the operation is the surer guard; resizedAncestors names any "
+                        + "container the operation GREW that it was not asked to touch (one that now overlaps a "
+                        + "sibling it did not overlap before is named in the operation's structuredWarnings as "
+                        + "CASCADE_GROWN_INTO_SIBLING), and movedObjects names any object ANCHORED to something it "
+                        + "moved or grew, each carrying where it landed; recededParent names the container a placement "
+                        + "receded to a backdrop and the fill it now holds. Ids created by an approved bulk are "
+                        + "stable, unlike single-tool mutations: approving applies the reviewed compound itself rather "
+                        + "than rebuilding it, so the ids in the preview are the ids you get.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -870,7 +766,7 @@ public class MutationHandler {
                     // carried once, on the refusal, rather than once per row.
                     if (malformed.isEmpty()) {
                         firstFullCorrection =
-                                "Provide a valid tool name: " + BulkOperation.SUPPORTED_TOOLS;
+                                "Provide a valid tool name: " + BulkOperation.SUPPORTED_TOOLS_ORDERED;
                     }
                     malformed.add(new BulkOperationFailure(i,
                             toolObj != null ? String.valueOf(toolObj) : null,
@@ -954,7 +850,7 @@ public class MutationHandler {
                     // operation. The refusal still carries the caller's usual correction in full.
                     if (malformed.isEmpty()) {
                         firstFullCorrection =
-                                "Use a supported tool: " + BulkOperation.SUPPORTED_TOOLS;
+                                "Use a supported tool: " + BulkOperation.SUPPORTED_TOOLS_ORDERED;
                     }
                     malformed.add(new BulkOperationFailure(i, toolName,
                             ErrorCode.INVALID_PARAMETER.name(),
@@ -976,7 +872,7 @@ public class MutationHandler {
             BulkMutationResult result = accessor.executeBulk(
                     sessionId, operations, description, continueOnError, intent);
 
-            return formatBulkResponse(result);
+            return formatBulkResponse(result, operations);
 
         } catch (NoModelLoadedException e) {
             return HandlerUtils.buildModelNotLoadedError(formatter, e);
@@ -995,9 +891,22 @@ public class MutationHandler {
     }
 
     /**
+     * A row's state report, in a compact reply without the id the row already gives as {@code entityId}. An
+     * id that differs from the row's stays, because then it is not a copy.
+     */
+    private Object withoutRowsId(Object report, String idField, String entityId) {
+        if (registry.repliesAreFull()) {
+            return report;
+        }
+        Map<String, Object> fields = formatter.toMap(report);
+        fields.remove(idField, entityId);
+        return fields;
+    }
+
+    /**
      * Formats a successful bulk-mutate response.
      */
-    private McpSchema.CallToolResult formatBulkResponse(BulkMutationResult result) {
+    private McpSchema.CallToolResult formatBulkResponse(BulkMutationResult result, List<BulkOperation> operations) {
         String modelVersion = accessor.getModelVersion();
         boolean hasFailures = !result.failedOperations().isEmpty();
         int succeededCount = result.operations().size();
@@ -1086,6 +995,10 @@ public class MutationHandler {
             if (opResult.deletion() != null) {
                 opMap.put("deletion", opResult.deletion());
             }
+            // What a removal took with it, or what a new group holds, under the standalone tool's names.
+            if (opResult.facts() != null) {
+                opMap.putAll(opResult.facts().fields());
+            }
             // The state a connection holds once the whole call has been applied — the same report
             // the single-tool caller gets. Trustworthy because it is read from the model after
             // dispatch rather than projected when the operation was prepared: its anchors are
@@ -1097,7 +1010,8 @@ public class MutationHandler {
             // avoid. Copied across explicitly because this map is hand-built key by key, which is
             // where the same family's effective geometry was lost once before.
             if (opResult.effectiveConnection() != null) {
-                opMap.put("effectiveConnection", opResult.effectiveConnection());
+                opMap.put("effectiveConnection", withoutRowsId(opResult.effectiveConnection(), "viewConnectionId",
+                        opResult.entityId()));
             }
             // The same, for an operation whose entity is an ArchiMate concept rather than something
             // drawn on a view. These carry the state a bulk caller could change and was told
@@ -1106,11 +1020,20 @@ public class MutationHandler {
             // operation later in the same call can change the same concept again, so a value
             // captured when this operation was prepared would describe neither the request nor the
             // result. Copied across explicitly for the reason above them.
+            // A compact reply leaves out the documentation and properties the operation did not touch, on exactly
+            // the tools whose standalone reply does so; every other row keeps them, as its standalone reply does.
+            Map<String, Object> opParams = !registry.repliesAreFull() && OMITS_UNTOUCHED.contains(opResult.tool())
+                    && opResult.index() >= 0 && opResult.index() < operations.size()
+                    ? operations.get(opResult.index()).params() : null;
             if (opResult.effectiveRelationship() != null) {
-                opMap.put("effectiveRelationship", opResult.effectiveRelationship());
+                opMap.put("effectiveRelationship", withoutRowsId(opParams == null ? opResult.effectiveRelationship()
+                        : HandlerUtils.withoutUntouched(opResult.effectiveRelationship(), opParams), "id",
+                        opResult.entityId()));
             }
             if (opResult.effectiveElement() != null) {
-                opMap.put("effectiveElement", opResult.effectiveElement());
+                opMap.put("effectiveElement", withoutRowsId(opParams == null ? opResult.effectiveElement()
+                        : HandlerUtils.withoutUntouched(opResult.effectiveElement(), opParams), "id",
+                        opResult.entityId()));
             }
             // The operation's own structured warnings, as the single tool answers them. Each states
             // its own basis (applied, queued or awaiting approval), so it is not gated on modelChanged.
@@ -1152,6 +1075,10 @@ public class MutationHandler {
                 if (!opResult.movedObjects().isEmpty()) {
                     opMap.put("movedObjects", opResult.movedObjects());
                 }
+                // The notes a label stamp fitted again, from the commands it built: gated for the same reason.
+                if (!opResult.refittedNotes().isEmpty()) {
+                    opMap.put("refittedNotes", opResult.refittedNotes());
+                }
                 // The container this placement receded to a backdrop, as the standalone tool says
                 // it: written when the operation ran, so it too is reported only once it has.
                 if (opResult.recededParent() != null && opResult.recededParent().receded()) {
@@ -1160,7 +1087,8 @@ public class MutationHandler {
             }
             opResults.add(opMap);
         }
-        resultMap.put(hasFailures ? "succeeded" : "operations", opResults);
+        String rowsKey = hasFailures ? "succeeded" : "operations";
+        resultMap.put(rowsKey, opResults);
 
         // Failed operations. The dictionary of what those rows share is their sibling here, as it
         // is inside the error object on the refusal paths: wherever the rows are published, what
@@ -1196,20 +1124,21 @@ public class MutationHandler {
         List<String> nextSteps;
         if (result.isProposal()) {
             nextSteps = new ArrayList<>();
-            nextSteps.add("This bulk change is pending the human's approval and was NOT applied");
-            nextSteps.add("Tell the user to approve or reject it in Archi (the agent cannot approve its own changes)");
+            nextSteps.add(CallWarnings.record("This bulk change is pending the human's approval and was NOT applied"));
+            nextSteps.add(CallWarnings.record(
+                    "Tell the user to approve or reject it in Archi (the agent cannot approve its own changes)"));
             nextSteps.add("Use list-pending-approvals to see all changes awaiting the human's decision");
             if (hasFailures) {
-                nextSteps.add(failedCount + " operations failed validation — fix and retry "
-                        + "in a separate bulk-mutate call");
+                nextSteps.add(CallWarnings.record(failedCount + " operations failed validation — fix and retry "
+                        + "in a separate bulk-mutate call"));
             }
         } else if (result.isBatched()) {
             nextSteps = new ArrayList<>();
             nextSteps.add("Bulk mutation queued as operation #" + result.batchSequenceNumber()
                     + " in current batch");
             if (hasFailures) {
-                nextSteps.add(failedCount + " operations failed validation — fix and retry "
-                        + "in a separate bulk-mutate call");
+                nextSteps.add(CallWarnings.record(failedCount + " operations failed validation — fix and retry "
+                        + "in a separate bulk-mutate call"));
             }
             nextSteps.add("Use get-batch-status to check batch progress");
             nextSteps.add("Use end-batch to commit all queued mutations");
@@ -1225,23 +1154,85 @@ public class MutationHandler {
                 }
             }
             if (hasFailures) {
-                nextSteps.add(failedCount + " operations failed — review the 'failed' array, "
-                        + "fix errors, and retry failed operations in a new bulk-mutate call");
+                nextSteps.add(CallWarnings.record(failedCount + " operations failed — review the 'failed' array, "
+                        + "fix errors, and retry failed operations in a new bulk-mutate call"));
             }
             if (nothingApplied) {
-                nextSteps.add(NOTHING_APPLIED);
+                nextSteps.add(CallWarnings.record(NOTHING_APPLIED));
             } else if (succeededCount > 0) {
                 nextSteps.add("All " + succeededCount
                         + " succeeded operations can be undone as a single unit via undo");
             }
         }
 
-        Map<String, Object> envelope = formatter.formatSuccess(
-                resultMap, nextSteps, modelVersion,
-                result.totalOperations(), result.totalOperations(), false);
-
-        return HandlerUtils.buildResult(formatter.toJsonString(envelope),
+        return HandlerUtils.buildResult(
+                fittingBulkReply(resultMap, rowsKey, result.declinedIndexes(), nextSteps, modelVersion,
+                        result.totalOperations(), executed),
                 hasFailures && succeededCount == 0);
+    }
+
+    /**
+     * Serializes a bulk reply, shortened step by step when the whole of it would be too large for the
+     * client. Only the rows are shortened: failures and skip reasons are the caller's to act on.
+     */
+    private String fittingBulkReply(Map<String, Object> resultMap, String rowsKey, List<Integer> declined,
+            List<String> nextSteps, String modelVersion, int totalOperations, boolean applied) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> fullRows = (List<Map<String, Object>>) resultMap.get(rowsKey);
+        Map<String, Object> full = bulkEnvelope(resultMap, rowsKey, BulkReplyShape.full(fullRows), nextSteps,
+                modelVersion, totalOperations, applied);
+        if (sentLength(full) <= BulkReplyShape.MAX_REPLY_CHARS) {
+            return formatter.toJsonString(full);
+        }
+        Map<String, Object> smallest = full;
+        for (BulkReplyShape.Notices notices : BulkReplyShape.Notices.values()) {
+            BulkReplyShape shape = BulkReplyShape.compact(fullRows, declined, notices);
+            if (!shape.isShortened()) {
+                continue;
+            }
+            Map<String, Object> envelope = bulkEnvelope(resultMap, rowsKey, shape, nextSteps, modelVersion,
+                    totalOperations, applied);
+            if (sentLength(envelope) <= BulkReplyShape.MAX_REPLY_CHARS) {
+                return formatter.toJsonString(envelope);
+            }
+            smallest = envelope;
+        }
+        return formatter.toJsonString(smallest);
+    }
+
+    private Map<String, Object> bulkEnvelope(Map<String, Object> resultMap, String rowsKey, BulkReplyShape shape,
+            List<String> nextSteps, String modelVersion, int totalOperations, boolean applied) {
+        Map<String, Object> shaped = new LinkedHashMap<>(resultMap);
+        shaped.put(rowsKey, shape.rows());
+        if (!shape.noticeTotals().isEmpty()) {
+            shaped.put("noticeTotals", shape.noticeTotals());
+        }
+        List<String> steps = new ArrayList<>(nextSteps);
+        if (shape.isShortened()) {
+            steps.add(0, CallWarnings.record(shape.nextStep(applied)));
+        }
+        return formatter.formatSuccess(shaped, steps, modelVersion, totalOperations, totalOperations,
+                shape.isShortened());
+    }
+
+    /**
+     * The length of {@code envelope} as the client receives it. The registry adds {@code _meta.model} and
+     * {@code _meta.durationMs} once this handler has returned, so both are counted here: the model entry as
+     * it will be, and the duration, which is not known yet, at the width set aside for it.
+     */
+    private int sentLength(Map<String, Object> envelope) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> meta = new LinkedHashMap<>((Map<String, Object>) envelope.get("_meta"));
+        meta.put("durationMs", WIDEST_DURATION_MS);
+        MutationDispatcher dispatcher = accessor.getMutationDispatcher();
+        Map<String, Object> model = dispatcher == null || dispatcher.selection() == null ? null
+                : dispatcher.selection().responseModel();
+        if (model != null) {
+            meta.put("model", model);
+        }
+        Map<String, Object> sent = new LinkedHashMap<>(envelope);
+        sent.put("_meta", meta);
+        return formatter.toJsonString(sent).length();
     }
 
     /**

@@ -218,7 +218,7 @@ public class RoutingExcludeSetsGeometricFilterTest {
             assertEquals("descendants must be element-for-element what the unfiltered walk"
                     + " returned, seeded at " + seed.id(),
                     unfilteredDescendants(seed.id(), wellFormed),
-                    RoutingExcludeSets.descendantIds(seed.id(), wellFormed));
+                    RoutingExcludeSets.subtreeIndex(wellFormed).descendantIds(seed.id()));
             assertEquals("and so must ancestors, seeded at " + seed.id(),
                     unfilteredAncestors(seed.id(), map),
                     RoutingExcludeSets.ancestorIds(seed.id(), map));
@@ -243,7 +243,7 @@ public class RoutingExcludeSetsGeometricFilterTest {
 
         assertEquals("nodes naming an absent seed as their parent come back unfiltered",
                 Set.of("orphan-child", "orphan-grandchild"),
-                RoutingExcludeSets.descendantIds("ghost", nodes));
+                RoutingExcludeSets.subtreeIndex(nodes).descendantIds("ghost"));
         assertEquals("and the ancestor half fails open the same way",
                 Set.of("ghost"), RoutingExcludeSets.ancestorIds("orphan-child", nodeMap(nodes)));
     }
@@ -262,7 +262,7 @@ public class RoutingExcludeSetsGeometricFilterTest {
         assertEquals("nothing was collected, so there is nothing to leave unfiltered",
                 Set.of(), RoutingExcludeSets.ancestorIds("ghost", nodeMap(nodes)));
         assertEquals("while the descendant half genuinely returns its unfiltered collection",
-                Set.of("orphan-child"), RoutingExcludeSets.descendantIds("ghost", nodes));
+                Set.of("orphan-child"), RoutingExcludeSets.subtreeIndex(nodes).descendantIds("ghost"));
     }
 
     // ------------------------------------------------------------------
@@ -298,7 +298,7 @@ public class RoutingExcludeSetsGeometricFilterTest {
         assertEquals("b is disjoint from the seed and is filtered out, and the walk still stops",
                 Set.of("a"), RoutingExcludeSets.ancestorIds("a", nodeMap(cyclic)));
         assertEquals("same on the descendant side", Set.of("a"),
-                RoutingExcludeSets.descendantIds("a", cyclic));
+                RoutingExcludeSets.subtreeIndex(cyclic).descendantIds("a"));
     }
 
     @Test(timeout = 2000)
@@ -333,7 +333,7 @@ public class RoutingExcludeSetsGeometricFilterTest {
         List<AssessmentNode> nodes = List.of(SRC, TGT, mid, leaf);
 
         assertEquals("the drifted intermediate is an obstacle, its overlapping child is not",
-                Set.of("leaf"), RoutingExcludeSets.descendantIds("src", nodes));
+                Set.of("leaf"), RoutingExcludeSets.subtreeIndex(nodes).descendantIds("src"));
         assertEquals("read from the obstacle set, the same statement",
                 Set.of("mid"), obstacleIds(nodes, "src", "tgt"));
     }
@@ -420,8 +420,8 @@ public class RoutingExcludeSetsGeometricFilterTest {
         excludeIds.add(tgtId);
         excludeIds.addAll(RoutingExcludeSets.ancestorIds(srcId, map));
         excludeIds.addAll(RoutingExcludeSets.ancestorIds(tgtId, map));
-        excludeIds.addAll(RoutingExcludeSets.descendantIds(srcId, nodes));
-        excludeIds.addAll(RoutingExcludeSets.descendantIds(tgtId, nodes));
+        excludeIds.addAll(RoutingExcludeSets.subtreeIndex(nodes).descendantIds(srcId));
+        excludeIds.addAll(RoutingExcludeSets.subtreeIndex(nodes).descendantIds(tgtId));
 
         Set<String> obstacles = new HashSet<>();
         for (AssessmentNode n : nodes) {

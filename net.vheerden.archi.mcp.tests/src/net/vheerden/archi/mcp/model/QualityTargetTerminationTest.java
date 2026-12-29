@@ -15,6 +15,7 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.ViewPlacementHandlerTest;
 import net.vheerden.archi.mcp.response.dto.AssessLayoutResultDto;
 import net.vheerden.archi.mcp.response.dto.AutoLayoutAndRouteResultDto;
@@ -229,17 +230,15 @@ public class QualityTargetTerminationTest {
     // ------------------------------------------------------------------
 
     @Test
-    public void putRatingDisclosure_shouldCarryTheRegressionOntoTheCard_notJustTheRating() {
+    public void putProposedRatingDisclosure_shouldCarryTheRegressionOntoTheCard_notJustTheRating() {
         // Approval mode replaces nextSteps with fixed boilerplate for every tool, and
         // list-pending-approvals shows only proposedChanges — not the preview entity. Carrying the
         // pre-call rating alone is not enough on a within-band regression, where it is identical to
         // achievedRating and a human sees two equal ratings with nothing to explain them.
         Map<String, Object> card = new LinkedHashMap<>();
 
-        QualityTargetTermination.putRatingDisclosure(card, "good",
-                QualityTargetTermination.ratingRegressionWarnings(
-                        assessmentWithCoincident("good", 2),
-                        assessmentWithCoincident("good", 5)));
+        QualityTargetTermination.putProposedRatingDisclosure(card, "good",
+                assessmentWithCoincident("good", 2), assessmentWithCoincident("good", 5));
 
         assertEquals("good", card.get("ratingBefore"));
         Object regression = card.get("ratingRegression");
@@ -249,23 +248,10 @@ public class QualityTargetTerminationTest {
     }
 
     @Test
-    public void putRatingDisclosure_shouldAddNoRegressionEntry_whenNothingRegressed() {
+    public void putProposedRatingDisclosure_shouldCarryOnlyTheRating_whenTheResultWasNotAssessed() {
         Map<String, Object> card = new LinkedHashMap<>();
 
-        QualityTargetTermination.putRatingDisclosure(card, "poor",
-                QualityTargetTermination.ratingRegressionWarnings(
-                        assessment("poor", 4, 40), assessment("good", 0, 2)));
-
-        assertEquals("poor", card.get("ratingBefore"));
-        assertNull("a run that improved must leave the card quiet",
-                card.get("ratingRegression"));
-    }
-
-    @Test
-    public void putRatingDisclosure_shouldTolerateAnAbsentWarningList() {
-        Map<String, Object> card = new LinkedHashMap<>();
-
-        QualityTargetTermination.putRatingDisclosure(card, "fair", null);
+        QualityTargetTermination.putProposedRatingDisclosure(card, "fair", assessment("fair", 0, 26), null);
 
         assertEquals("fair", card.get("ratingBefore"));
         assertNull(card.get("ratingRegression"));
@@ -834,13 +820,8 @@ public class QualityTargetTerminationTest {
         assertTrue(LayoutQualityAssessor.isRatingFoldOutput("overall"));
         assertTrue(LayoutQualityAssessor.isRatingFoldOutput("overallExcludingAcceptedCosmetics"));
         assertFalse(LayoutQualityAssessor.isRatingFoldOutput("overlaps"));
-        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
-        String rel = "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/QualityTargetTermination.java";
-        while (dir != null && !java.nio.file.Files.exists(dir.resolve(rel))) {
-            dir = dir.getParent();
-        }
-        assertNotNull(dir);
-        String src = java.nio.file.Files.readString(dir.resolve(rel));
+        String src = RepoFiles.read(
+                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/QualityTargetTermination.java");
         String body = src.substring(src.indexOf("public static String findLimitingFactor("));
         body = body.substring(0, body.indexOf("\n    }\n"));
         assertFalse("no fold output is named here", body.contains("\"overall"));
@@ -944,5 +925,57 @@ public class QualityTargetTerminationTest {
                 0, List.of(), hubPortQualityScore, List.of(),
                 overallRating, overallRating,
                 1.0, List.of());
+    }
+
+    // ---- a remedy acts on what the metric measured ----
+
+    /** The metric counts element names; where a connection's label sits has no effect on it. */
+    @Test
+    public void getRemediation_labelTruncations_shouldEnlargeTheElement_notMoveAConnectionLabel() {
+        String text = QualityTargetTermination.getRemediation("labelTruncations");
+        assertTrue(text, text.contains("resize-elements-to-fit"));
+        assertFalse(text, text.contains("update-view-connection") || text.contains("labelPosition"));
+    }
+
+    @Test
+    public void getRemediation_connectionThroughTitle_shouldMoveTheTitle_notRouteAgain() {
+        String text = QualityTargetTermination.getRemediation("connectionThroughTitle");
+        assertTrue(text, text.contains("verticalTextAlignment") && text.contains("update-view-object"));
+        assertFalse("the router does not avoid titles: " + text, text.contains("auto-route-connections"));
+    }
+
+    // ---- a remedy that names the router names its mode ----
+
+    /** Without a mode the call is a full re-route, which can undo what an ELK layout got right. */
+    @Test
+    public void getRemediation_shouldNameTheModeAndOnlyRealTools_whenItSuggestsARoutingCall() {
+        java.util.Map<String, String> modes = new java.util.HashMap<>();
+        for (String factor : new String[] {"labelOverlaps", "overlaps", "edgeCrossings", "passThroughs",
+                "spacing", "alignment", "boundaryViolations", "parentLabelObscured", "offCanvas",
+                "labelTruncations", "interiorTerminations", "zigzags", "connectionEdgeCoincidence",
+                "hubPortQuality", "coincidentSegments", "nonOrthogonalTerminals", "somethingNew"}) {
+            String text = QualityTargetTermination.getRemediation(factor);
+            for (String gone : new String[] {"update-element-position", "clean-canvas", "port-distribution",
+                    "iteration target"}) {
+                assertFalse(factor + " names something that does not exist: " + text, text.contains(gone));
+            }
+            if (!text.contains("auto-route-connections")) {
+                continue;
+            }
+            var mode = java.util.regex.Pattern.compile("mode: \"(full|terminals-only|labels-only)\"")
+                    .matcher(text);
+            assertTrue(factor + ": " + text, mode.find());
+            modes.put(factor, mode.group(1));
+            assertEquals(factor + " must say what a full re-route risks: " + text,
+                    text.contains("mode: \"full\""), text.contains("can raise crossings"));
+        }
+        assertEquals("labels-only", modes.get("labelOverlaps"));
+        assertEquals("terminals-only", modes.get("nonOrthogonalTerminals"));
+        assertEquals(7, modes.size());
+
+        String labels = QualityTargetTermination.getRemediation("labelOverlaps");
+        assertTrue("hiding comes last, and needs the full mode: " + labels, labels.matches(
+                ".*labels-only.*last resort.*mode: \"full\".*labelPolicy: \"auto-hide-on-collision\".*"));
+        assertFalse("the advice is also given for queued and proposed calls", labels.contains("undo"));
     }
 }

@@ -36,6 +36,7 @@ import net.vheerden.archi.mcp.model.StylingParams;
 import net.vheerden.archi.mcp.model.ProposalContext;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
+import net.vheerden.archi.mcp.model.SpacingTerminationReasonDocSyncTest;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
 import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
@@ -165,7 +166,7 @@ public class ViewPlacementHandlerTest {
                 .filter(spec -> !"detect-hub-elements".equals(spec.tool().name()))
                 .forEach(spec -> {
                     assertTrue(spec.tool().name() + " description should start with [Mutation]",
-                            spec.tool().description().startsWith("[Mutation]"));
+                            net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()).startsWith("[Mutation]"));
                 });
     }
 
@@ -203,7 +204,7 @@ public class ViewPlacementHandlerTest {
                 .properties();
         @SuppressWarnings("unchecked")
         Map<String, Object> imagePathProp = (Map<String, Object>) properties.get("imagePath");
-        String desc = (String) imagePathProp.get("description");
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.withTopic("add-image-to-view", imagePathProp.get("description"));
 
         assertFalse("must not describe the archive path as a content hash", desc.contains("sha1"));
         assertFalse("must not publish a constructable archive-path format", desc.contains("images/<"));
@@ -220,12 +221,12 @@ public class ViewPlacementHandlerTest {
         // remediation tool, and the remediationViolatorIds field. The
         // LLM-facing-guidance channel for plugin-specific behaviour is the
         // tool description (not CLAUDE.md).
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "auto-route-connections".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("description should name the structuredWarnings field",
                 desc.contains("structuredWarnings"));
         assertTrue("description should name the canonical AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP code value",
@@ -246,12 +247,12 @@ public class ViewPlacementHandlerTest {
      * not turn the suite red.</p>
      */
     private String descriptionOf(String toolName) {
-        return registry.getToolSpecifications().stream()
+        return net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> toolName.equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Tool not found: " + toolName))
                 .tool()
-                .description();
+                );
     }
 
     /**
@@ -519,13 +520,12 @@ public class ViewPlacementHandlerTest {
         assertTrue("must name removedObjectType", desc.contains("removedObjectType"));
         assertTrue("must name cascadeRemovedConnectionIds",
                 desc.contains("cascadeRemovedConnectionIds"));
-        // Two traps: the list is OMITTED (not empty) when nothing cascaded, and on the
-        // group branch collectDescendantIds also appends descendant view-OBJECT ids, so
-        // the name under-describes the contents.
+        // The lists are OMITTED (not empty) when nothing cascaded, and nested view objects have
+        // their own list rather than sharing the connection one.
         assertTrue("must say the list is omitted rather than empty",
                 desc.contains("omitted, not"));
-        assertTrue("must warn the group branch also lists view-object IDs",
-                desc.contains("descendant view-object IDs"));
+        assertTrue("must name the list of nested view objects",
+                desc.contains("cascadeRemovedViewObjectIds"));
     }
 
     @Test
@@ -583,12 +583,12 @@ public class ViewPlacementHandlerTest {
         // ApplySpacingDecision.ELEMENT_KNEE_LIMIT_PX at runtime; if those
         // constants change, grep for "+80px"/"+100px" in
         // ViewPlacementHandler.java to find the prose to update.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "apply-element-spacing-recommendations".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("description should name the composed tool apply-spacing-recommendations",
                 desc.contains("apply-spacing-recommendations"));
         assertTrue("description should mention the knee-guard discipline (case-insensitive)",
@@ -607,12 +607,12 @@ public class ViewPlacementHandlerTest {
         // Same five substrings (composed tool name, knee, scope=both, +80px,
         // +100px) verified on the inter-group sibling. See element test comment
         // for phrase-presence pin rationale.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "apply-group-spacing-recommendations".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("description should name the composed tool apply-spacing-recommendations",
                 desc.contains("apply-spacing-recommendations"));
         assertTrue("description should mention the knee-guard discipline (case-insensitive)",
@@ -627,12 +627,12 @@ public class ViewPlacementHandlerTest {
 
     @Test
     public void assessLayout_shouldNotHaveMutationPrefix() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "assess-layout".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("assess-layout should not start with [Mutation]",
                 !desc.startsWith("[Mutation]"));
     }
@@ -659,12 +659,12 @@ public class ViewPlacementHandlerTest {
         // promised an agent the exact case the same-parent test drops — two objects in different
         // branches with no ancestor relationship. The client cannot see the canvas, so the
         // description is its only ground truth and an inverted rule is a correctness defect.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "assess-layout".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
 
         assertFalse("the description must not claim overlapCount covers unrelated elements",
                 desc.contains("genuine layout problems where unrelated elements overlap"));
@@ -691,12 +691,12 @@ public class ViewPlacementHandlerTest {
         // verify each load-bearing sub-promise. If the wording
         // changes, update these assertions in lockstep with the tool
         // description in ViewPlacementHandler.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "apply-element-spacing-recommendations".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("description should name the embedded control-loop semantics",
                 desc.contains("control loop"));
         assertTrue("description should name the density-aware 3-state-termination ordering",
@@ -736,8 +736,9 @@ public class ViewPlacementHandlerTest {
                 desc.contains("dry_run_recommendation_not_applied"));
         assertTrue("description should name the iteration_apply_failed taxonomy string (7th branch overall — the partial-commit patch covers cmd.execute() partial-throw recovery)",
                 desc.contains("iteration_apply_failed_at_iteration_N"));
-        assertTrue("description should frame the contract as 'ten branches' (7 in-loop + 3 pre-loop guards — branches (i) reroute_degraded and (j) density_precondition_infeasible_reflow_required shipped after the density_floor_reflow_required branch)",
-                desc.contains("ten branches"));
+        assertTrue("description should state how many termination branches there are",
+                desc.contains("ONE of "
+                        + SpacingTerminationReasonDocSyncTest.branchCountWord() + " branches"));
         assertTrue("description should name the iterationCount + appliedDeltas DTO fields",
                 desc.contains("iterationCount") && desc.contains("appliedDeltas"));
         assertTrue("description should name the single-undo guarantee",
@@ -753,12 +754,12 @@ public class ViewPlacementHandlerTest {
         // Sibling-symmetric with applyElementSpacingRecommendations_... above
         // (sub-promise pin). Same load-bearing substrings on the
         // inter-group sibling. See element test comment for rationale.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "apply-group-spacing-recommendations".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("description should name the embedded control-loop semantics",
                 desc.contains("control loop"));
         assertTrue("description should name the density-aware 3-state-termination ordering",
@@ -798,8 +799,9 @@ public class ViewPlacementHandlerTest {
                 desc.contains("dry_run_recommendation_not_applied"));
         assertTrue("description should name the iteration_apply_failed taxonomy string (7th branch overall — the partial-commit patch covers cmd.execute() partial-throw recovery)",
                 desc.contains("iteration_apply_failed_at_iteration_N"));
-        assertTrue("description should frame the contract as 'ten branches' (7 in-loop + 3 pre-loop guards — branches (i) reroute_degraded and (j) density_precondition_infeasible_reflow_required shipped after the density_floor_reflow_required branch)",
-                desc.contains("ten branches"));
+        assertTrue("description should state how many termination branches there are",
+                desc.contains("ONE of "
+                        + SpacingTerminationReasonDocSyncTest.branchCountWord() + " branches"));
         assertTrue("description should name the iterationCount + appliedDeltas DTO fields",
                 desc.contains("iterationCount") && desc.contains("appliedDeltas"));
         assertTrue("description should name the single-undo guarantee",
@@ -819,12 +821,12 @@ public class ViewPlacementHandlerTest {
         // promise: the legacy ELEMENT_KNEE_LIMIT_PX / GROUP_KNEE_LIMIT_PX
         // constants are reinterpreted as PER-ITERATION step caps (NOT
         // per-call total caps as in the previous single-shot composer).
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> "apply-spacing-recommendations".equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow()
                 .tool()
-                .description();
+                );
         assertTrue("description should name TWO coordinated control loops (composer-specific per arch-spec § 1.7)",
                 desc.contains("TWO coordinated"));
         assertTrue("description should name the density-aware 3-state-termination ordering",
@@ -865,8 +867,9 @@ public class ViewPlacementHandlerTest {
                 desc.contains("dry_run_recommendation_not_applied"));
         assertTrue("description should name the iteration_apply_failed taxonomy string (7th branch overall — the partial-commit patch covers cmd.execute() partial-throw recovery)",
                 desc.contains("iteration_apply_failed_at_iteration_N"));
-        assertTrue("description should frame the contract as 'ten branches' (7 in-loop + 3 pre-loop guards — branches (i) reroute_degraded and (j) density_precondition_infeasible_reflow_required shipped after the density_floor_reflow_required branch)",
-                desc.contains("ten branches"));
+        assertTrue("description should state how many termination branches there are",
+                desc.contains("ONE of "
+                        + SpacingTerminationReasonDocSyncTest.branchCountWord() + " branches"));
         assertTrue("description should name the single-undo guarantee (across both arms)",
                 desc.contains("single undo-stack entry"));
         assertTrue("description should name the NonNotifyingCompoundCommand wrapping mechanism",
@@ -934,7 +937,7 @@ public class ViewPlacementHandlerTest {
     private static List<String> servedProse(
             io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification spec) {
         List<String> out = new java.util.ArrayList<>();
-        out.add(spec.tool().description());
+        out.add(net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()));
         Object schema = spec.tool().inputSchema();
         if (schema instanceof io.modelcontextprotocol.spec.McpSchema.JsonSchema js
                 && js.properties() != null) {
@@ -948,7 +951,7 @@ public class ViewPlacementHandlerTest {
     }
 
     /**
-     * The termination contract names its third pre-loop guard as one word.
+     * The termination contract names its third and fourth pre-loop guards as whole words.
      *
      * <p>All three spacing tools build that sentence by concatenating wrapped string
      * literals, and an interposed paragraph once split {@code density-precondition-infeasible}
@@ -964,24 +967,23 @@ public class ViewPlacementHandlerTest {
      * way. Asserting on the source would therefore certify nothing.</p>
      *
      * <p>The second assertion pins the repair's shape, not merely its result: the explanatory
-     * paragraph belongs AFTER the (a)–(j) enumeration that introduces the {@code N} it explains,
+     * paragraph belongs AFTER the (a)–(k) enumeration that introduces the {@code N} it explains,
      * so the guard token must appear before it. The paragraph itself is not banned — it is
      * required prose — only its position relative to the enumeration is constrained.</p>
      */
     @Test
-    public void spacingTools_descriptionShouldNameTheThirdPreLoopGuardContiguously() {
+    public void spacingTools_descriptionShouldNameTheLastPreLoopGuardsContiguously() {
         for (String tool : new String[] {
                 "apply-element-spacing-recommendations",
                 "apply-group-spacing-recommendations",
                 "apply-spacing-recommendations" }) {
             String desc = descriptionOf(tool);
 
-            assertTrue(tool + ": the third pre-loop guard must read as one contiguous token —"
-                            + " 'density-precondition-infeasible)' — not split across an"
-                            + " interposed paragraph",
-                    desc.contains("density-precondition-infeasible)"));
+            assertTrue(tool + ": the last two pre-loop guards must read as contiguous tokens,"
+                            + " not split across an interposed paragraph",
+                    desc.contains("density-precondition-infeasible + density-view-already-good)"));
 
-            int guard = desc.indexOf("density-precondition-infeasible)");
+            int guard = desc.indexOf("density-precondition-infeasible + density-view-already-good)");
             int note = desc.indexOf("NOTE — in budget_exhausted_after_N_iterations");
             assertTrue(tool + ": the accepted-COMMANDS paragraph must still be published",
                     note >= 0);
@@ -1899,7 +1901,7 @@ public class ViewPlacementHandlerTest {
         Map<String, Object> prop =
                 (Map<String, Object>) layoutWithinGroupProps(spec).get(propertyName);
         assertNotNull(propertyName + " must be declared on layout-within-group", prop);
-        String desc = (String) prop.get("description");
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.withTopic("layout-within-group", prop.get("description"));
         assertNotNull(propertyName + " must have a description", desc);
         return desc;
     }
@@ -1913,9 +1915,9 @@ public class ViewPlacementHandlerTest {
         // count. Measured 2026-08-14: a connection took a large vertical detour straight through
         // the legend note on the specimen's primary ingress path, and the run recorded it as a
         // residual rather than as the visible defect it was.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "auto-route-connections".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         String lower = desc.toLowerCase(java.util.Locale.ROOT);
         assertTrue("must say notes are NOT treated as obstacles. Was: " + desc,
@@ -1938,9 +1940,9 @@ public class ViewPlacementHandlerTest {
         // a line across the legend had to issue a SECOND call to a DIFFERENT tool, which answered
         // with a count whose ids were recoverable only from prose. The description has to advertise
         // the per-call channel, or an agent has no reason to look for it.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "auto-route-connections".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must name the structured code the response carries. Was: " + desc,
                 desc.contains(StructuredWarningCodes.CONNECTION_ROUTED_THROUGH_NOTE));
@@ -2007,9 +2009,9 @@ public class ViewPlacementHandlerTest {
         // hold nested children is a host, not a zone" -- and says so nowhere a caller can read.
         // Measured 2026-08-14: groupsPositioned came back 8 on a view with 9 top-level containers,
         // the ninth held an entire account branch, and nothing in the response named it.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "arrange-groups".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         // Case-insensitive on the prose assertions: these descriptions use caps for emphasis and
         // the emphasis moves around, so pinning case makes an editorial change look like a
@@ -2044,7 +2046,7 @@ public class ViewPlacementHandlerTest {
         String desc = registry.getToolSpecifications().stream()
                 .filter(s -> "arrange-groups".equals(s.tool().name()))
                 .findFirst().orElseThrow().tool().inputSchema().properties()
-                .get("groupIds").toString();
+                .get("groupIds").toString() + net.vheerden.archi.mcp.registry.PublishedText.topic("arrange-groups");
 
         String lower = desc.toLowerCase(java.util.Locale.ROOT);
         assertTrue("must say a plain element acting as a container is accepted here, which is the "
@@ -2079,9 +2081,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void arrangeGroupsDescription_shouldSayHowANestedZoneIsArrangedAndReported() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "arrange-groups".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
         String lower = desc.toLowerCase(java.util.Locale.ROOT);
 
         assertFalse("the refuted rule must not reappear: a container nested inside a host IS "
@@ -2112,9 +2114,9 @@ public class ViewPlacementHandlerTest {
         // response now declares topLevelObjects and names everything unclaimed, so the description
         // has to publish both, and it has to publish every reason code: an agent filtering on a
         // code that is documented nowhere is guessing at the wire contract.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "arrange-groups".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must name the denominator the other counters are measured against. Was: " + desc,
                 desc.contains("topLevelObjects"));
@@ -2159,9 +2161,9 @@ public class ViewPlacementHandlerTest {
         // fields, a changed elementsRepositioned counting rule and narrower grid cells — and a
         // caller reading only the registered tool had no way to learn any of it. A tool
         // description is the whole contract for an agent that cannot read this repo.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "auto-layout-and-route".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must say grouped mode descends into nested containers",
                 desc.contains("WHOLE SUBTREE under each"));
@@ -2218,9 +2220,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void layoutWithinGroupDescription_shouldEnumerateEveryPropagationReasonCode() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "layout-within-group".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("the response prose must name the field itself",
                 desc.contains("'ancestorPropagation'"));
@@ -2250,9 +2252,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void adjustViewSpacingDescription_shouldDiscloseTheSameNativeGroupRestriction() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "adjust-view-spacing".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         String lower = desc.toLowerCase(java.util.Locale.ROOT);
         assertTrue("the parent-fit cascade walks native view groups only, and the description "
@@ -2281,9 +2283,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void adjustViewSpacingDescription_shouldNameTheElementsItResizesAndCorrectTheAncestorClaim() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "adjust-view-spacing".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must name the field the rectangles arrive in. Was: " + desc,
                 desc.contains("`resizedElements`"));
@@ -2345,9 +2347,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void layoutFlatViewDescription_shouldNameTheElementsItResizesAndBoundTheClaim() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "layout-flat-view".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must name the field the rectangles arrive in. Was: " + desc,
                 desc.contains("`resizedElements`"));
@@ -2382,9 +2384,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void optimizeGroupOrderDescription_shouldNameAllThreeResizeMechanisms() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "optimize-group-order".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must name the field. Was: " + desc, desc.contains("`resizedElements`"));
         assertTrue("mechanism 1 — the grid's uniform cell. Was: " + desc,
@@ -2423,9 +2425,9 @@ public class ViewPlacementHandlerTest {
      */
     @Test
     public void autoLayoutAndRouteDescription_shouldNameTheLeavesItResizesAndBoundThemToGroupedMode() {
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "auto-layout-and-route".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must name the field. Was: " + desc, desc.contains("`resizedElements`"));
         assertTrue("must say what populates it — the pass sizes leaves itself. Was: " + desc,
@@ -2460,9 +2462,9 @@ public class ViewPlacementHandlerTest {
                 "optimize-group-order", "auto-layout-and-route", "layout-within-group");
 
         for (String tool : tools) {
-            String desc = registry.getToolSpecifications().stream()
+            String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                     .filter(s -> tool.equals(s.tool().name()))
-                    .findFirst().orElseThrow().tool().description();
+                    .findFirst().orElseThrow().tool());
 
             assertTrue(tool + " must name the field at all. Was: " + desc,
                     desc.contains("resizedElements"));
@@ -2495,9 +2497,9 @@ public class ViewPlacementHandlerTest {
         // containers, and said nothing at all about the elements the call re-sizes. A description is
         // transmitted once, at schema time, so an agent that never reads the field name has no
         // reason to look for it — and the change is invisible on a canvas it cannot see.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "layout-within-group".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
 
         assertTrue("must say the call resizes elements at all. Was: " + desc,
                 desc.contains("THIS CALL ALSO RESIZES ELEMENTS"));
@@ -2586,7 +2588,7 @@ public class ViewPlacementHandlerTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> labelExpressionProp = (Map<String, Object>) props.get("labelExpression");
         assertEquals("string", labelExpressionProp.get("type"));
-        String desc = (String) labelExpressionProp.get("description");
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.withTopic("update-view-object", labelExpressionProp.get("description"));
         assertNotNull("labelExpression must have a description", desc);
         assertTrue("Description must mention ${name}", desc.contains("${name}"));
         assertTrue("Description must mention ${property:KEY}",
@@ -2601,7 +2603,7 @@ public class ViewPlacementHandlerTest {
                 .filter(s -> "update-view-object".equals(s.tool().name()))
                 .findFirst().orElseThrow();
 
-        String description = spec.tool().description();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool());
         assertTrue("Tool description must mention labelExpression",
                 description.contains("labelExpression"));
         // text vs labelExpression distinction must be discoverable from the description.
@@ -2698,7 +2700,7 @@ public class ViewPlacementHandlerTest {
     public void addToViewToolDescription_mentionsAllThreeNewParams() {
         String desc = registry.getToolSpecifications().stream()
                 .filter(s -> "add-to-view".equals(s.tool().name()))
-                .map(s -> s.tool().description())
+                .map(s -> net.vheerden.archi.mcp.registry.PublishedText.of(s.tool()))
                 .findFirst().orElseThrow();
         assertTrue("description mentions figureType", desc.contains("figureType"));
         assertTrue("description mentions textAlignment", desc.contains("textAlignment"));
@@ -2709,7 +2711,7 @@ public class ViewPlacementHandlerTest {
     public void addGroupToViewToolDescription_mentionsAllThreeNewParams() {
         String desc = registry.getToolSpecifications().stream()
                 .filter(s -> "add-group-to-view".equals(s.tool().name()))
-                .map(s -> s.tool().description())
+                .map(s -> net.vheerden.archi.mcp.registry.PublishedText.of(s.tool()))
                 .findFirst().orElseThrow();
         assertTrue(desc.contains("figureType"));
         assertTrue(desc.contains("textAlignment"));
@@ -2720,7 +2722,7 @@ public class ViewPlacementHandlerTest {
     public void updateViewObjectToolDescription_mentionsAllThreeNewParams() {
         String desc = registry.getToolSpecifications().stream()
                 .filter(s -> "update-view-object".equals(s.tool().name()))
-                .map(s -> s.tool().description())
+                .map(s -> net.vheerden.archi.mcp.registry.PublishedText.of(s.tool()))
                 .findFirst().orElseThrow();
         assertTrue(desc.contains("figureType"));
         assertTrue(desc.contains("textAlignment"));
@@ -4219,17 +4221,127 @@ public class ViewPlacementHandlerTest {
                         batchSequenceNumber));
     }
 
+    // ---- a call stopped before its loop says nothing changed ------------------------------
+
+    /** Stubs all three tools with a call that stopped before its loop for {@code reason}. */
+    private void stubAllThreeStoppedBeforeTheLoop(String reason) {
+        accessor.setApplyElementSpacingBehavior((sid, vId, dry, target, budget) ->
+                new MutationResult<>(new ApplyElementSpacingRecommendationsResultDto(
+                        "v-1", false, 5, 30, 80, 50, null, null, null, null, null,
+                        reason, 0, List.of(), null), null));
+        accessor.setApplyGroupSpacingBehavior((sid, vId, dry, target, budget) ->
+                new MutationResult<>(new ApplyGroupSpacingRecommendationsResultDto(
+                        "v-1", false, 5, 3, true, 40, 100, 60, null, null, null, null, null,
+                        reason, 0, List.of(), null), null));
+        stubComposer(reason, List.of(), reason, List.of());
+    }
+
+    private void stubComposer(String elementReason, List<Integer> elementDeltas, String groupReason,
+            List<Integer> groupDeltas) {
+        accessor.setApplySpacingBehavior((sid, vId, scope, dry, et, gt, budget) ->
+                new MutationResult<>(new ApplySpacingRecommendationsResultDto(
+                        "v-1", "both", false, 5, 3, true, false,
+                        30, 40, 80, 100, 50, 60,
+                        elementDeltas.stream().mapToInt(Integer::intValue).sum(),
+                        groupDeltas.stream().mapToInt(Integer::intValue).sum(), false, false,
+                        null, null, null, null, null, null,
+                        elementReason, elementDeltas.size(), elementDeltas,
+                        groupReason, groupDeltas.size(), groupDeltas, null, null), null));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<String> nextStepsOf(String tool) throws Exception {
+        return (List<String>) callAndParse(tool, Map.of("viewId", "v-1")).get("nextSteps");
+    }
+
+    @Test
+    public void spacingTools_shouldSayNothingChanged_whenACallStoppedBeforeItsLoop() throws Exception {
+        Map<String, String> says = Map.of(
+                "density_precondition_view_already_good", "already rates good or excellent",
+                "density_precondition_infeasible_reflow_required", "needs the user's consent",
+                "reroute_degraded_input_baseline", "re-route");
+        for (Map.Entry<String, String> reason : says.entrySet()) {
+            stubAllThreeStoppedBeforeTheLoop(reason.getKey());
+            for (String tool : THREE_SPACING_TOOLS) {
+                List<String> steps = nextStepsOf(tool);
+                String context = tool + " / " + reason.getKey() + ": " + steps;
+                assertTrue(context, steps.get(0).startsWith("Nothing was changed"));
+                String all = String.join("\n", steps);
+                assertTrue(context, all.contains(reason.getValue()));
+                for (String claim : List.of("Inflated", "Widened", "Applied (", "Use undo")) {
+                    assertFalse(context, all.contains(claim));
+                }
+                assertEquals("an already good view needs no re-layout: " + context,
+                        reason.getKey().equals("density_precondition_infeasible_reflow_required"),
+                        all.contains("DensityFloorDiagnosis") || all.contains("densityFloorDiagnosis"));
+            }
+        }
+    }
+
+    @Test
+    public void elementAndGroupSpacingTools_shouldSayNothingChanged_whenNoStepWasKept() throws Exception {
+        stubAllThreeStoppedBeforeTheLoop("no_step_kept_view_unchanged");
+        for (String tool : THREE_SPACING_TOOLS.subList(0, 2)) {
+            List<String> steps = nextStepsOf(tool);
+
+            assertTrue(tool + ": " + steps, steps.get(0).startsWith(
+                    "Nothing was changed: every spacing step it tried made the view worse, so each was undone."));
+            String all = String.join("\n", steps);
+            assertTrue(tool + ": " + steps, all.contains("arrange-groups") && all.contains("detect-hub-elements"));
+            for (String claim : List.of("Inflated", "Widened", "Applied (", "Use undo")) {
+                assertFalse(tool + ": " + steps, all.contains(claim));
+            }
+        }
+    }
+
+    @Test
+    public void composedSpacingTool_shouldNameTheArmThatKeptNoStep() throws Exception {
+        stubComposer("no_step_kept_view_unchanged", List.of(),
+                "budget_exhausted_after_1_iterations", List.of(30));
+
+        List<String> steps = nextStepsOf("apply-spacing-recommendations");
+
+        assertTrue(steps.toString(), steps.get(0).startsWith("Applied (scope=both)"));
+        assertTrue(steps.toString(), steps.stream().anyMatch(s -> s.startsWith(
+                "The element arm changed nothing: every spacing step it tried made the view worse")));
+        assertFalse(steps.toString(), steps.stream().anyMatch(s -> s.startsWith("Nothing was changed")));
+    }
+
+    @Test
+    public void composedSpacingTool_shouldNameTheArmThatStopped_whenTheOtherOneChangedTheView()
+            throws Exception {
+        stubComposer("budget_exhausted_after_1_iterations", List.of(30),
+                "reroute_degraded_input_baseline", List.of());
+
+        List<String> steps = nextStepsOf("apply-spacing-recommendations");
+
+        assertTrue(steps.toString(), steps.get(0).startsWith("Applied (scope=both): element +30px"));
+        assertTrue(steps.toString(), steps.stream().anyMatch(
+                s -> s.startsWith("The inter-group arm changed nothing")));
+        assertFalse(steps.toString(), steps.stream().anyMatch(s -> s.startsWith("Nothing was changed")));
+    }
+
+    @Test
+    public void composedSpacingTool_shouldSayNothingChanged_whenOneArmStoppedAndTheOtherHadNoWork()
+            throws Exception {
+        stubComposer("density_precondition_view_already_good", List.of(), null, List.of());
+
+        List<String> steps = nextStepsOf("apply-spacing-recommendations");
+
+        assertTrue(steps.toString(), steps.get(0).startsWith("Nothing was changed"));
+    }
+
     private static final List<String> THREE_SPACING_TOOLS = List.of(
             "apply-element-spacing-recommendations",
             "apply-group-spacing-recommendations",
             "apply-spacing-recommendations");
 
     private String spacingToolDescription(String toolName) {
-        return registry.getToolSpecifications().stream()
+        return net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> toolName.equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("tool not registered: " + toolName))
-                .tool().description();
+                .tool());
     }
 
     @Test
@@ -4385,6 +4497,16 @@ public class ViewPlacementHandlerTest {
     }
 
     @Test
+    public void composedSpacingTool_shouldNameOnlyThePerArmIterationFields() {
+        // The composed tool's reply has no iterationCount: each arm reports its own count, so a bare
+        // name there sends the caller looking for a field that is never on the wire.
+        String desc = spacingToolDescription("apply-spacing-recommendations");
+        assertTrue(desc.contains("elementIterationCount") && desc.contains("groupIterationCount"));
+        assertFalse("the composed tool's reply has no bare iterationCount: " + desc,
+                java.util.regex.Pattern.compile("(?<![A-Za-z])iterationCount").matcher(desc).find());
+    }
+
+    @Test
     public void allThreeSpacingTools_shouldSayWhatNCountsInTheIterationTokens() {
         // The tokens say "_iterations" and interpolate a COMMAND count; an escalate iteration
         // pushes two commands. Rather than change three published values, every surface that
@@ -4519,9 +4641,9 @@ public class ViewPlacementHandlerTest {
         String canonical = null;
         for (String tool : List.of("apply-element-spacing-recommendations",
                 "apply-group-spacing-recommendations", "apply-spacing-recommendations")) {
-            String description = registry.getToolSpecifications().stream()
+            String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                     .filter(spec -> tool.equals(spec.tool().name()))
-                    .findFirst().orElseThrow().tool().description();
+                    .findFirst().orElseThrow().tool());
 
             int start = description.indexOf("RESPONSE: `resizedElements`");
             assertTrue(tool + ": must document what resizedElements covers", start >= 0);
@@ -4849,8 +4971,8 @@ public class ViewPlacementHandlerTest {
         var spec = registry.getToolSpecifications().stream()
                 .filter(t -> "assess-layout".equals(t.tool().name()))
                 .findFirst().orElseThrow();
-        String description = spec.tool().description();
-        String schema = spec.tool().inputSchema().toString();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool());
+        String schema = spec.tool().inputSchema().toString() + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
 
         // Presence only — the exact position is pinned by the order-parity test below, which
         // compares both enumerations against the order the response actually emits.
@@ -5047,8 +5169,9 @@ public class ViewPlacementHandlerTest {
         var spec = registry.getToolSpecifications().stream()
                 .filter(t -> "assess-layout".equals(t.tool().name()))
                 .findFirst().orElseThrow();
-        String flattenedDescription = spec.tool().description().replaceAll("\\s+", " ");
-        String flattenedSchema = spec.tool().inputSchema().toString().replaceAll("\\s+", " ");
+        String flattenedDescription = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()).replaceAll("\\s+", " ");
+        String flattenedSchema = (spec.tool().inputSchema().toString() + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout"))
+                .replaceAll("\\s+", " ");
 
         assertTrue("the tool description must enumerate the keys in the order emitted ("
                         + emitted + ")", flattenedDescription.contains(emitted));
@@ -5201,7 +5324,7 @@ public class ViewPlacementHandlerTest {
         var spec = registry.getToolSpecifications().stream()
                 .filter(t -> "assess-layout".equals(t.tool().name()))
                 .findFirst().orElseThrow();
-        String description = spec.tool().description().replaceAll("\\s+", " ");
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool()).replaceAll("\\s+", " ");
 
         assertTrue("the served description must name the field", 
                 description.contains("`noteOverlapCount` / `noteOverlapDescriptions`"));
@@ -5459,25 +5582,34 @@ public class ViewPlacementHandlerTest {
         // Fuse the concatenated literals so each description reads as the single string it becomes
         // at runtime; a key split across a line break is otherwise invisible to any match.
         String fused = code.replaceAll("\"\\s*\\+\\s*\"", "");
-        Matcher enumeration = Pattern.compile("\\{name, ([^}]*)\\}").matcher(fused);
-        List<List<String>> enumerated = new ArrayList<>();
-        while (enumeration.find()) {
-            List<String> keys = new ArrayList<>();
-            keys.add("name");
-            for (String key : enumeration.group(1).split(",")) {
-                keys.add(key.trim());
-            }
-            enumerated.add(keys);
-        }
-
-        assertEquals("the scan no longer finds both served compact-key enumerations in"
-                + " ViewPlacementHandler.java, so it is certifying nothing", 2, enumerated.size());
+        String topic = net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
+        // The scope parameter serves one list; the guidance topic holds the long description's and the
+        // parameter's. An exact count, so a list that was added, lost or respelt cannot go unchecked.
+        List<List<String>> enumerated = new ArrayList<>(compactKeyLists(fused));
+        assertEquals("compact-key lists served by ViewPlacementHandler.java", 1, enumerated.size());
+        enumerated.addAll(compactKeyLists(topic));
+        assertEquals("compact-key lists served and in the guidance topic", 3, enumerated.size());
         for (List<String> keys : enumerated) {
             assertEquals("a compact-key enumeration inside a served description in"
                     + " ViewPlacementHandler.java disagrees with the per-view map"
                     + " handleAssessAllViews actually builds — the two surfaces have forked",
                     built, keys);
         }
+    }
+
+    /** Every {@code {name, …}} key list in {@code text}, in order, a repeated one included. */
+    private static List<List<String>> compactKeyLists(String text) {
+        List<List<String>> lists = new ArrayList<>();
+        Matcher enumeration = Pattern.compile("\\{name, ([^}]*)\\}").matcher(text);
+        while (enumeration.find()) {
+            List<String> keys = new ArrayList<>();
+            keys.add("name");
+            for (String key : enumeration.group(1).split(",")) {
+                keys.add(key.trim());
+            }
+            lists.add(keys);
+        }
+        return lists;
     }
 
     @Test
@@ -6517,7 +6649,7 @@ public class ViewPlacementHandlerTest {
         assertEquals("the parameter must default to keeping labels", "keep", labelPolicy.get("default"));
         assertEquals(List.of("keep", "auto-hide-on-collision"), labelPolicy.get("enum"));
 
-        String desc = String.valueOf(labelPolicy.get("description"));
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.withTopic("auto-route-connections", labelPolicy.get("description"));
         assertTrue("the description must state that hidden labels are reported by ID",
                 desc.contains("hiddenLabels"));
         assertTrue("the description must state that a hide is reversible",
@@ -7695,7 +7827,7 @@ public class ViewPlacementHandlerTest {
 
         // The spec must warn that one path cannot honour the policy — an agent that reads only the
         // description should not be surprised by the rejection.
-        String desc = String.valueOf(labelPolicy.get("description"));
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.withTopic("auto-layout-and-route", labelPolicy.get("description"));
         assertTrue("the description must state the routing-pass requirement",
                 desc.contains("targetRating"));
         assertTrue("the description must say hidden labels are reported by ID",
@@ -7713,6 +7845,75 @@ public class ViewPlacementHandlerTest {
         String content = ((McpSchema.TextContent) result.content().get(0)).text();
         assertTrue(content.contains("INVALID_PARAMETER"));
         assertTrue(content.contains("targetRating"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void autoLayoutAndRoute_shouldNameTheModeInEveryRoutingStep_whenTheLayoutWasElk()
+            throws Exception {
+        List<String> remedies = new ArrayList<>();
+        remedies.add(null);
+        for (String factor : List.of("labelOverlaps", "interiorTerminations", "zigzags",
+                "connectionEdgeCoincidence", "hubPortQuality", "coincidentSegments",
+                "nonOrthogonalTerminals")) {
+            remedies.add(net.vheerden.archi.mcp.model.QualityTargetTermination.getRemediation(factor));
+        }
+        for (String remedy : remedies) {
+            accessor.setAutoLayoutAndRouteBehavior((sid, vId, m, dir, sp, tr) ->
+                    new MutationResult<>(new AutoLayoutAndRouteResultDto(
+                            vId, "auto", "DOWN", sp, 5, 3, false, 8, 0, 0, 0,
+                            remedy == null ? null : "good", remedy == null ? null : "fair",
+                            remedy == null ? null : 2, remedy == null ? null
+                                    : new AutoLayoutAssessmentSummaryDto(0, 5, 45.5, 70, "fair", List.of()),
+                            remedy == null ? null : "zigzags",
+                            remedy), null));
+            List<String> steps = (List<String>) callAndParse("auto-layout-and-route",
+                    Map.of("viewId", "v-1")).get("nextSteps");
+            List<String> routing = steps.stream().filter(s -> s.contains("auto-route-connections")).toList();
+            assertFalse(routing.isEmpty());
+            for (String step : routing) {
+                assertTrue(step, step.matches(
+                        "(?s).*mode: \"(full|terminals-only|labels-only)\".*"));
+            }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void autoRouteConnections_autoNudgeShouldStateThatAFullReRouteCanRaiseCrossings() {
+        Map<String, Object> autoNudge = (Map<String, Object>) registry.getToolSpecifications().stream()
+                .filter(spec -> "auto-route-connections".equals(spec.tool().name())).findFirst()
+                .orElseThrow().tool().inputSchema().properties().get("autoNudge");
+        String text = net.vheerden.archi.mcp.registry.PublishedText.withTopic("auto-route-connections", autoNudge.get("description"));
+        assertTrue(text, text.contains("full re-route"));
+        assertTrue(text, text.contains("after an ELK layout"));
+        assertTrue(text, text.contains("can raise crossings"));
+    }
+
+    /** A client that fills schema defaults in would send false with mode auto, where it is refused. */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void autoLayoutAndRoute_keepArrangementsShouldAdvertiseNoSchemaDefault() {
+        Map<String, Object> keep = (Map<String, Object>) registry.getToolSpecifications().stream()
+                .filter(spec -> "auto-layout-and-route".equals(spec.tool().name())).findFirst()
+                .orElseThrow().tool().inputSchema().properties().get("keepArrangements");
+        assertFalse(keep.containsKey("default"));
+        assertTrue((String) keep.get("description"), ((String) keep.get("description")).contains("false (DEFAULT)"));
+    }
+
+    @Test
+    public void autoLayoutAndRoute_shouldPassKeepArrangementsOnOnlyWhenItWasSent() throws Exception {
+        callAndParse("auto-layout-and-route", Map.of("viewId", "v-1", "mode", "grouped"));
+        assertNull("absent is not false: the accessor refuses either value outside grouped mode",
+                accessor.lastAutoLayoutKeepArrangements);
+
+        for (boolean value : new boolean[] {true, false}) {
+            callAndParse("auto-layout-and-route",
+                    Map.of("viewId", "v-1", "mode", "grouped", "keepArrangements", value));
+            assertEquals(value, accessor.lastAutoLayoutKeepArrangements);
+        }
+        assertTrue(callTool("auto-layout-and-route", Map.of("viewId", "v-1", "mode", "grouped",
+                "keepArrangements", "yes")).isError());
     }
 
     @Test
@@ -7958,9 +8159,7 @@ public class ViewPlacementHandlerTest {
 
     /** The remediation the accessor computes for a spacing-insensitive terminal geometry. */
     private static final String NONORTH_REMEDIATION =
-            "Re-run auto-route-connections after element repositioning, "
-            + "or use update-element-position to adjust source/target positions so terminal "
-            + "segments approach element edges orthogonally";
+            net.vheerden.archi.mcp.model.QualityTargetTermination.getRemediation("nonOrthogonalTerminals");
 
     @Test
     public void autoLayoutAndRoute_shouldReportTerminationReasonWhenTargetMissed() throws Exception {
@@ -8002,7 +8201,7 @@ public class ViewPlacementHandlerTest {
                 nextSteps.stream().anyMatch(
                         s -> s.toLowerCase(java.util.Locale.ROOT).contains("spacing")));
         assertTrue("the step must carry the remediation the DTO already computed",
-                nextSteps.stream().anyMatch(s -> s.contains("update-element-position")));
+                nextSteps.stream().anyMatch(s -> s.contains(NONORTH_REMEDIATION)));
         assertTrue("the step must name the factor the loop stopped on, in readable prose",
                 nextSteps.stream().anyMatch(
                         s -> s.contains("not achieved") && s.contains("nonOrthogonalTerminals")));
@@ -8276,9 +8475,9 @@ public class ViewPlacementHandlerTest {
     public void autoConnectViewDescription_shouldSayTheSelfLoopIsSizedWhenTheConnectionIsCreated() {
         // The accessor sizes a self-relationship's default loop when the batch runs, not when the
         // call is queued; the description is the only place a caller learns a queued resize counts.
-        String desc = registry.getToolSpecifications().stream()
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "auto-connect-view".equals(s.tool().name()))
-                .findFirst().orElseThrow().tool().description();
+                .findFirst().orElseThrow().tool());
         assertTrue("must say a self-relationship gets Archi's default loop. Was: " + desc,
                 desc.contains("each occurrence that has no loop for it gets one")
                         && desc.contains("The loop is Archi's default loop"));
@@ -8720,6 +8919,14 @@ public class ViewPlacementHandlerTest {
                             + "the remedy in nextSteps, not only in the reason string. Reason was: "
                             + expected.getKey() + ", nextSteps was: " + nextSteps,
                     nextSteps.stream().anyMatch(s -> s.contains(expected.getValue())));
+            Map<String, Object> compact = compactCall("layout-within-group",
+                    Map.of("viewId", "v-1", "groupViewObjectId", "g-1", "arrangement", "row"));
+            registry.setFullReplies(true);
+            @SuppressWarnings("unchecked")
+            List<String> warnings = (List<String>) compact.get("warnings");
+            assertTrue("a compact reply has no nextSteps, so the remedy must be a warning: " + compact,
+                    warnings != null && warnings.stream().anyMatch(s -> s.contains(expected.getValue())));
+            assertFalse("only the listed tools keep nextSteps: " + compact, compact.containsKey("nextSteps"));
         }
     }
 
@@ -10902,6 +11109,7 @@ public class ViewPlacementHandlerTest {
         StylingParams lastUpdateViewConnectionStyling;
         StylingParams lastAutoConnectViewStyling;
         String lastAutoRouteLabelPolicy;
+        Boolean lastAutoLayoutKeepArrangements;
         String lastAutoLayoutLabelPolicy;
         boolean autoLayoutLabelPolicyCaptured;
         boolean autoRouteLabelPolicyCaptured;
@@ -11282,7 +11490,9 @@ public class ViewPlacementHandlerTest {
         @Override
         public MutationResult<AutoLayoutAndRouteResultDto> autoLayoutAndRoute(
                 String sessionId, String viewId, String mode,
-                String direction, int spacing, String targetRating, String labelPolicy) {
+                String direction, int spacing, String targetRating, String labelPolicy,
+                Boolean keepArrangements) {
+            lastAutoLayoutKeepArrangements = keepArrangements;
             lastAutoLayoutLabelPolicy = labelPolicy;
             autoLayoutLabelPolicyCaptured = true;
             return autoLayoutAndRouteBehavior.apply(sessionId, viewId, mode, direction, spacing, targetRating);
@@ -11528,6 +11738,177 @@ public class ViewPlacementHandlerTest {
         List<String> nextSteps = (List<String>) result.get("nextSteps");
         assertTrue("the immediate arm's step must not drift: " + nextSteps,
                 nextSteps.contains(APPLIED_NEXT_STEP));
+    }
+
+    /**
+     * Compact replies, through the real producer: the applied run's regression step reaches the top-level
+     * {@code warnings} array, is not repeated in {@code nextSteps}, and there is no {@code _meta.warning}.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void autoLayoutAndRoute_regressionWarning_compactReply_putsTheStepInWarnings() throws Exception {
+        accessor.setAutoLayoutAndRouteBehavior((sid, vId, m, dir, sp, tr) ->
+                new MutationResult<>(regressionDto(vId, sp, tr, "fair", "poor",
+                        "budget_exhausted_after_5_iterations", true), null));
+        registry.setFullReplies(false);
+
+        McpSchema.CallToolResult answer = registry.getToolSpecifications().stream()
+                .filter(s -> "auto-layout-and-route".equals(s.tool().name())).findFirst().orElseThrow()
+                .callHandler().apply(null, new McpSchema.CallToolRequest("auto-layout-and-route",
+                        Map.of("viewId", "v-1", "mode", "grouped", "targetRating", "good")));
+        Map<String, Object> reply = parseResult(answer);
+
+        assertEquals("the regression step is the compact reply's warning: " + reply,
+                List.of(APPLIED_NEXT_STEP), reply.get("warnings"));
+        assertStepsKeptWithout(reply, APPLIED_NEXT_STEP);
+        Map<String, Object> meta = (Map<String, Object>) reply.get("_meta");
+        assertFalse("no _meta.warning in a compact reply: " + reply, meta != null && meta.containsKey("warning"));
+    }
+
+    /** A call through the registry with compact replies on, as the server answers by default. */
+    private Map<String, Object> compactCall(String tool, Map<String, Object> args) throws Exception {
+        registry.setFullReplies(false);
+        return parseResult(registry.getToolSpecifications().stream()
+                .filter(s -> tool.equals(s.tool().name())).findFirst().orElseThrow()
+                .callHandler().apply(null, new McpSchema.CallToolRequest(tool, args)));
+    }
+
+    /** These tools keep {@code nextSteps} in a compact reply; a step that became a warning is not repeated there. */
+    private static void assertStepsKeptWithout(Map<String, Object> reply, String warning) {
+        List<?> steps = (List<?>) reply.get("nextSteps");
+        assertTrue("the remaining steps stay in the compact reply: " + reply, steps != null && !steps.isEmpty());
+        assertFalse("a warning must not be repeated among the steps: " + reply, steps.contains(warning));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertCompactWarning(Map<String, Object> reply, String expected) {
+        List<Object> warnings = (List<Object>) reply.get("warnings");
+        assertTrue("the step must be in the compact reply's warnings: " + reply,
+                warnings != null && warnings.contains(expected));
+        assertStepsKeptWithout(reply, expected);
+        Map<String, Object> meta = (Map<String, Object>) reply.get("_meta");
+        assertFalse("no _meta.warning in a compact reply: " + reply, meta != null && meta.containsKey("warning"));
+    }
+
+    @Test
+    public void autoRoute_compactReply_keepsTheConstraintViolationsStepAsAWarning() throws Exception {
+        List<RoutingViolationDto> violations = List.of(
+                new RoutingViolationDto("c-1", "Src", "Tgt", "element_crossing", "warning"));
+        accessor.setAutoRouteConnectionsBehavior((sid, vId, connIds, strategy, force, autoNudge, snapThreshold,
+                perimeterMargin, mode) -> new MutationResult<>(new AutoRouteResultDto(
+                        vId, 5, 0, "orthogonal", false, List.of(), List.of(), List.of(), violations), null));
+        assertCompactWarning(compactCall("auto-route-connections", Map.of("viewId", "v-1", "force", true)),
+                "Routes applied with 1 constraint violation(s). Consider using assess-layout to check "
+                        + "overall quality.");
+    }
+
+    @Test
+    public void allThreeSpacingTools_compactReply_keepTheQueuedAbstentionAsAWarning() throws Exception {
+        for (String tool : THREE_SPACING_TOOLS) {
+            stubAllThreeWithDisclosure(/*regressed=*/ false, /*batchSequenceNumber=*/ 4);
+            assertCompactWarning(compactCall(tool, Map.of("viewId", "v-1")),
+                    "Layout-quality comparison could not be taken for a queued call: nothing has been "
+                            + "applied yet, so the before and after snapshots in this response describe "
+                            + "the same unmutated view. Run assess-layout after end-batch to find out "
+                            + "whether the queued spacing improved the view or degraded it.");
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void autoLayoutAndRoute_compactReply_awaitingApproval_keepsTheRegressionAsAWarning() throws Exception {
+        stubAutoLayoutRegressed(null, new ProposalContext("p-auto-layout-compact",
+                "Auto-layout and route view v-1", Instant.parse("2026-03-04T00:00:00Z")));
+        Map<String, Object> reply = compactCall("auto-layout-and-route",
+                Map.of("viewId", "v-1", "mode", "grouped", "targetRating", "good"));
+        List<Object> warnings = (List<Object>) reply.get("warnings");
+        assertTrue("the proposed-arm regression must reach a compact reply as a warning: " + reply,
+                warnings != null && warnings.stream().anyMatch(
+                        w -> String.valueOf(w).contains("produced a view worse than the one it was handed")));
+        List<Object> steps = (List<Object>) reply.get("nextSteps");
+        assertTrue("a warning must not be repeated among the steps: " + reply, steps == null || steps.stream().noneMatch(
+                s -> String.valueOf(s).contains("produced a view worse than the one it was handed")));
+    }
+
+    @Test
+    public void autoRoute_compactReply_keepsTheSkippedConnectionIdsStepAsAWarning() throws Exception {
+        stubAutoRouteWithWarning(connectionNotFoundWarning(), null, null, null);
+        assertCompactWarning(compactCall("auto-route-connections", Map.of("viewId", "v-1")),
+                IMMEDIATE_CONNECTION_NOT_FOUND_STEP);
+    }
+
+    @Test
+    public void autoRoute_compactReply_keepsTheFailedConnectionsStepAsAWarning() throws Exception {
+        AutoRouteResultDto entity = new AutoRouteResultDto("v-1", 5, 2, "orthogonal", false,
+                0, 0, 0, 0, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+        accessor.setAutoRouteConnectionsBehavior((sid, vId, connIds, strategy, force, autoNudge,
+                snapThreshold, perimeterMargin, mode) -> new MutationResult<>(entity, null));
+        assertCompactWarning(compactCall("auto-route-connections", Map.of("viewId", "v-1")),
+                "2 connection(s) could not be routed without crossing elements. "
+                        + "Check the 'failed' array for details. Consider moving elements "
+                        + "to create more routing space, then re-route the failed connections.");
+    }
+
+    @Test
+    public void elementSpacing_compactReply_keepsTheNoChangeStepAsAWarning() throws Exception {
+        ApplyElementSpacingRecommendationsResultDto dto = new ApplyElementSpacingRecommendationsResultDto(
+                "v-1", false, 0, 40, 120, 0, "view has no connections", null, null, null,
+                null, null, 0, List.of(), null);
+        accessor.setApplyElementSpacingBehavior((sid, vId, dry, target, budget) -> new MutationResult<>(dto, null));
+        assertCompactWarning(compactCall("apply-element-spacing-recommendations", Map.of("viewId", "v-1")),
+                "No change applied: view has no connections");
+    }
+
+    /**
+     * {@code assess-layout} is what an agent sees a view with, so its compact reply keeps {@code nextSteps}:
+     * they carry the diagnosis and the fix for what this run found. The coverage step and what to know about the
+     * metric with a finding are warnings, so they are in {@code warnings} and not repeated.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void assessLayout_compactReply_keepsItsNextSteps_andItsWarningsOnlyAsWarnings() throws Exception {
+        AssessLayoutResultDto dto = withComponent(withUnexamined("excellent", List.of("labelOverlaps")),
+                "ownIconOverLabelCount", 2);
+        accessor.setAssessLayoutBehavior(vId -> dto);
+        List<String> all = handler.buildAssessLayoutNextSteps(dto);
+        List<String> warnings = all.stream().filter(s -> s.startsWith("Coverage on this view is incomplete")
+                || s.startsWith("ownIconOverLabelCount: ")).toList();
+        List<String> rest = all.stream().filter(s -> !warnings.contains(s)).toList();
+        assertEquals(2, warnings.size());
+        assertTrue("the finding's own step is among them: " + rest,
+                rest.stream().anyMatch(s -> s.contains("the element name is buried under the glyph")));
+
+        Map<String, Object> reply = compactCall("assess-layout", Map.of("viewId", "v-1"));
+
+        assertEquals(rest, reply.get("nextSteps"));
+        assertEquals(warnings, reply.get("warnings"));
+        assertEquals("the coverage warning points at the steps below it",
+                List.of("result", "warnings", "nextSteps", "_meta"), List.copyOf(reply.keySet()));
+        assertFalse("the other compact rules still apply",
+                ((Map<String, Object>) reply.get("_meta")).containsKey("sessionActive"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void assessLayout_allViews_compactReply_keepsItsNextSteps() throws Exception {
+        setSweepViews(List.of("ownIconOverLabel"));
+        Object full = callAndParse("assess-layout", Map.of("scope", "all-views")).get("nextSteps");
+
+        Map<String, Object> reply = compactCall("assess-layout", Map.of("scope", "all-views"));
+
+        assertTrue("the sweep names what to drill into: " + full, ((List<String>) full).size() >= 3);
+        assertEquals(full, reply.get("nextSteps"));
+        assertFalse("no step is repeated as a warning", reply.containsKey("warnings"));
+        assertFalse("the other compact rules still apply",
+                ((Map<String, Object>) reply.get("_meta")).containsKey("sessionActive"));
+    }
+
+    /** The order of work after a hub is found (resize, lay out, route, assess) is only in the steps. */
+    @Test
+    public void detectHubElements_compactReply_keepsItsNextSteps() throws Exception {
+        Object full = callAndParse("detect-hub-elements", Map.of("viewId", "v-1")).get("nextSteps");
+        assertNotNull(full);
+        assertEquals(full, compactCall("detect-hub-elements", Map.of("viewId", "v-1")).get("nextSteps"));
     }
 
     @Test
@@ -12115,8 +12496,8 @@ public class ViewPlacementHandlerTest {
         var spec = registry.getToolSpecifications().stream()
                 .filter(t -> "assess-layout".equals(t.tool().name()))
                 .findFirst().orElseThrow();
-        String description = spec.tool().description();
-        String schema = spec.tool().inputSchema().toString();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool());
+        String schema = spec.tool().inputSchema().toString() + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
 
         assertTrue("the tool description must name the key the sweep returns",
                 description.contains("contextualPartialDimensions"));
@@ -12176,15 +12557,15 @@ public class ViewPlacementHandlerTest {
     public void autoRouteDescription_shouldDescribeTheLabelsOnlyMode() {
         io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification spec = registry.getToolSpecifications()
                 .stream().filter(s -> "auto-route-connections".equals(s.tool().name())).findFirst().orElseThrow();
-        String desc = spec.tool().description();
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool());
         Map<String, Object> mode = (Map<String, Object>) ((Map<String, Object>) spec.tool().inputSchema().properties())
                 .get("mode");
 
-        assertTrue("mode description: " + mode, ((String) mode.get("description"))
+        assertTrue("mode description: " + mode, net.vheerden.archi.mcp.registry.PublishedText.withTopic("auto-route-connections", mode.get("description"))
                 .contains("'labels-only' re-routes nothing and moves nothing"));
         for (String clause : java.util.List.of("LABELS-ONLY MODE: pass mode='labels-only'",
                 "It re-routes nothing and moves nothing", "It runs only when asked", "the whole view is in scope",
-                "scores strictly lower than the", "Refused on a view drawn by Archi's manhattan",
+                "has fewer collisions than the current", "fewer labels less than 6 px from another connection", "Refused on a view drawn by Archi's manhattan",
                 "A call in mode='labels-only' is also refused after a bendpoint edit to any",
                 "styling and showLabel edits do not refuse it",
                 "force, snapThreshold, perimeterMargin and enableChannelNudging are")) {

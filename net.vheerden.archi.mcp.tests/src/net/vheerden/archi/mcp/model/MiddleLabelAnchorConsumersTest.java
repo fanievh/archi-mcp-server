@@ -25,7 +25,7 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
  */
 public class MiddleLabelAnchorConsumersTest {
 
-    private static final String LABEL = "abcdefghijklmnopqrstuvwxyzabcd"; // renders 334 px wide
+    private static final String LABEL = "abcdefghijklmnopqrstuvwxyzabcd"; // drawn 201 px wide
     private static final int CENTRE = RelativePositionFeature.CENTER;
     private static final int WEST = 8;
 
@@ -34,8 +34,8 @@ public class MiddleLabelAnchorConsumersTest {
     /**
      * Source (0,0 100x50), right along y = 25 to a corner at (900, 25), then down to target (850,200
      * 100x50). The legs are 850 and 200 px. Half the length lies 525 px in, at (575, 25), where the box
-     * (x 408..742, y 15..35) is far from the blocker at x 1000..1040; Archi centres the label on the corner
-     * (x 733..1067), across the blocker. The Source slot (x 40.5..374.5) is on no third party, and the Target
+     * (x 474.5..675.5, y 17.5..32.5) is far from the blocker at x 960..1000; Archi centres the label on the corner
+     * (x 799.5..1000.5), across the blocker. The Source slot (x 114..315) is on no third party, and the Target
      * slot is below the blocker. Before Archi's anchor was modelled the optimizer kept Middle and the
      * assessor counted 0 on it: a clear reported for a label drawn on a box.
      */
@@ -43,7 +43,7 @@ public class MiddleLabelAnchorConsumersTest {
     public void optimizer_movesOffAMiddleSlotDrawnOnABoxAtTheCorner_andTheAssessorAgrees() {
         RoutingRect source = new RoutingRect(0, 0, 100, 50, "s");
         RoutingRect target = new RoutingRect(850, 200, 100, 50, "t");
-        RoutingRect blocker = new RoutingRect(1000, 0, 40, 40, "blocker");
+        RoutingRect blocker = new RoutingRect(960, 0, 40, 40, "blocker");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
                 "c1", source, target, List.of(blocker), LABEL, 1);
         List<AbsoluteBendpointDto> path = List.of(new AbsoluteBendpointDto(900, 25));
@@ -87,7 +87,7 @@ public class MiddleLabelAnchorConsumersTest {
 
     /**
      * Source (0,0 100x60) right to a corner at (250, 30), then down 600 px to target (220,600 60x60). The
-     * 20-character label (226 px) is wider than the 150 px drawn leg ending at the corner, and fits the
+     * 40-character label (248 px) is wider than the 150 px drawn leg ending at the corner, and fits the
      * vertical one. Archi centres it on the corner and it hangs from the short horizontal leg, so the
      * assessor says it exceeds that segment. (Half the length lies on the vertical leg; there the label fit,
      * and no guidance was given.)
@@ -97,7 +97,7 @@ public class MiddleLabelAnchorConsumersTest {
         RoutingRect source = new RoutingRect(0, 0, 100, 60, "s");
         RoutingRect target = new RoutingRect(220, 600, 60, 60, "t");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
-                "c1", source, target, List.of(), "abcdefghijabcdefghij", 1);
+                "c1", source, target, List.of(), "abcdefghij".repeat(4), 1);
         List<AbsoluteBendpointDto> path = List.of(new AbsoluteBendpointDto(250, 30));
 
         LayoutQualityAssessor.LabelOverlapResult result = assessed(conn, path, 1, CENTRE, source, target);
@@ -109,7 +109,7 @@ public class MiddleLabelAnchorConsumersTest {
 
     /**
      * The hosting leg is measured as drawn, from where the line leaves the source box. Same route as above
-     * with a 16-character label (182.8 px): longer than the 150 px drawn leg, shorter than the 200 px from
+     * with a 30-character label (186 px): longer than the 150 px drawn leg, shorter than the 200 px from
      * the source's centre.
      */
     @Test
@@ -117,7 +117,7 @@ public class MiddleLabelAnchorConsumersTest {
         RoutingRect source = new RoutingRect(0, 0, 100, 60, "s");
         RoutingRect target = new RoutingRect(220, 600, 60, 60, "t");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
-                "c1", source, target, List.of(), "abcdefghijabcdef", 1);
+                "c1", source, target, List.of(), "abcdefghij".repeat(3), 1);
         List<AbsoluteBendpointDto> path = List.of(new AbsoluteBendpointDto(250, 30));
 
         assertEquals(1, assessed(conn, path, 1, CENTRE, source, target).shortSegmentCount());
@@ -126,7 +126,7 @@ public class MiddleLabelAnchorConsumersTest {
     /**
      * A Source label hangs from the drawn line's first segment, where Archi draws it (draw2d
      * {@code ConnectionEndpointLocator}), no longer from the centre-path segment holding the point 15% along.
-     * Same route and the 16-character label (182.8 px): the drawn first leg runs from the source's face
+     * Same route and the 30-character label (186 px): the drawn first leg runs from the source's face
      * (100, 30) to the corner (250, 30), 150 px, which the label does not fit. The centre leg it was measured
      * on before is 200 px, which it fits (pre-edit: 0).
      */
@@ -135,7 +135,7 @@ public class MiddleLabelAnchorConsumersTest {
         RoutingRect source = new RoutingRect(0, 0, 100, 60, "s");
         RoutingRect target = new RoutingRect(220, 600, 60, 60, "t");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
-                "c1", source, target, List.of(), "abcdefghijabcdef", 0);
+                "c1", source, target, List.of(), "abcdefghij".repeat(3), 0);
         List<AbsoluteBendpointDto> path = List.of(new AbsoluteBendpointDto(250, 30));
 
         LayoutQualityAssessor.LabelOverlapResult result = assessed(conn, path, 0, CENTRE, source, target);
@@ -148,7 +148,7 @@ public class MiddleLabelAnchorConsumersTest {
      * A drawn end segment with no length is passed over for the next one inward. Source (0,0 100x60), a
      * bendpoint on its right face at (100, 30), then right to (400, 30) and down to target (370,400 60x60).
      * The drawn line starts on that bendpoint, so its first segment has no length; the 300 px leg after it
-     * hosts the 16-character label (182.8 px), which fits. Taking the zero-length segment would report it as
+     * hosts the 30-character label (186 px), which fits. Taking the zero-length segment would report it as
      * too short.
      */
     @Test
@@ -158,7 +158,7 @@ public class MiddleLabelAnchorConsumersTest {
         List<AbsoluteBendpointDto> path = List.of(new AbsoluteBendpointDto(100, 30),
                 new AbsoluteBendpointDto(400, 30));
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
-                "c1", source, target, List.of(), "abcdefghijabcdef", 0);
+                "c1", source, target, List.of(), "abcdefghij".repeat(3), 0);
 
         assertEquals(0, assessed(conn, path, 0, CENTRE, source, target).shortSegmentCount());
     }
@@ -168,7 +168,7 @@ public class MiddleLabelAnchorConsumersTest {
      * its bottom face to (50, 300), twice, then right to (400, 300) and down to target (350,420 100x60). The
      * drawn line has five points and the label is centred on the middle one, the corner (50, 300). The
      * segment ending there has no length, so the label hangs from the 240 px vertical leg before it: the
-     * 20-character label (226 px) fits it, and West is tried before North.
+     * 20-character label (124 px) fits it, and West is tried before North.
      */
     @Test
     public void zeroLengthSegmentIntoTheCorner_theLegBeforeItHostsTheLabel() {
@@ -194,8 +194,8 @@ public class MiddleLabelAnchorConsumersTest {
      * {@code assess-layout} hands the label-on-note and label-on-group arms the endpoint boxes, so a label
      * on a line with no bendpoints is placed where Archi draws it there too. Source (0,0 100x60) and target
      * (400,20 200x90) overlap on y 20..60: the line runs at y 40 from x 100 to x 400 and the 17-character
-     * label centres on (250, 40). A note at x 150..180, y 30..38 sits under its left end; from the centres'
-     * midpoint (275, 47.5) the label would start right of it. Likewise a group's title band there.
+     * label (119 px) centres on (250, 40), from x 190.5. A note at x 180..210, y 30..38 sits under its left end; from
+     * the centres' midpoint (275, 47.5) the label would start right of it, at x 215.5. Likewise a group's title band there.
      */
     @Test
     public void assess_placesLabelsOnNotesAndGroupsWhereArchiDrawsThem() {
@@ -203,9 +203,9 @@ public class MiddleLabelAnchorConsumersTest {
                 null, false, false, null, 0.0, null, null, 0.0, 0.0, 0.0);
         AssessmentNode target = new AssessmentNode("t", 400, 20, 200, 90,
                 null, false, false, null, 0.0, null, null, 0.0, 0.0, 0.0);
-        AssessmentNode note = new AssessmentNode("n", 150, 30, 30, 8,
+        AssessmentNode note = new AssessmentNode("n", 180, 30, 30, 8,
                 null, false, true, null, 0.0, null, null, 0.0, 0.0, 0.0);
-        AssessmentNode group = new AssessmentNode("g", 150, 30, 30, 200,
+        AssessmentNode group = new AssessmentNode("g", 180, 30, 30, 200,
                 null, true, false, "G", 0.0, null, null, 0.0, 0.0, 0.0);
         AssessmentConnection conn = new AssessmentConnection("c1", "s", "t",
                 List.of(new double[]{50, 30}, new double[]{500, 65}), "x".repeat(17), 1, CENTRE);

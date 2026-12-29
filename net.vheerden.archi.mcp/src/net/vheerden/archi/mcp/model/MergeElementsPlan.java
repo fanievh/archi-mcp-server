@@ -151,6 +151,8 @@ final class MergeElementsPlan {
 
     final Options options;
     final List<ClusterPlan> clusters = new ArrayList<>();
+    /** Each cluster's target and the position of the first cluster in the call that names it. */
+    private final Map<IArchimateConcept, Integer> clusterByTarget = new IdentityHashMap<>();
     final List<BoxMove> boxes = new ArrayList<>();
     final List<EndMove> ends = new ArrayList<>();
     /** Every relationship this merge removes, dropped first then cascaded, in that order. */
@@ -176,6 +178,7 @@ final class MergeElementsPlan {
         Map<IArchimateElement, ClusterPlan> clusterOf = new IdentityHashMap<>();
         for (Resolved cluster : resolved) {
             ClusterPlan clusterPlan = new ClusterPlan(cluster);
+            plan.clusterByTarget.putIfAbsent(cluster.target(), plan.clusters.size());
             plan.clusters.add(clusterPlan);
             clusterOf.put(cluster.target(), clusterPlan);
             for (IArchimateElement source : cluster.sources()) {
@@ -525,12 +528,13 @@ final class MergeElementsPlan {
      * in the call whose target is one of them, or null when neither is.
      */
     ClusterPlan ownerOf(IArchimateConcept source, IArchimateConcept target) {
-        for (ClusterPlan c : clusters) {
-            if (c.cluster.target() == source || c.cluster.target() == target) {
-                return c;
-            }
+        Integer bySource = clusterByTarget.get(source);
+        Integer byTarget = clusterByTarget.get(target);
+        if (bySource == null && byTarget == null) {
+            return null;
         }
-        return null;
+        int first = bySource == null ? byTarget : byTarget == null ? bySource : Math.min(bySource, byTarget);
+        return clusters.get(first);
     }
 
     /** The ids of every relationship and view connection this plan deletes. */

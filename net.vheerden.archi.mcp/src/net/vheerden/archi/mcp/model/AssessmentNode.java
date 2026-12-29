@@ -61,8 +61,12 @@ package net.vheerden.archi.mcp.model;
  * unconditionally top-anchored for as long as it was; an unrecognised value degrades to TOP at the
  * consumer, matching how an unrecognised alignment degrades to CENTRE.
  *
+ * <p>title is where Archi draws the object's name, relative to its box ({@link DrawnTitle}), {@link DrawnTitle#NONE}
+ * where it draws none, or null where it was not measured: it is what a title check needs, and unlike labelTextWidth it is measured
+ * for a native group as well.</p>
+ *
  * <p>There are delegating constructors for the 15- and 16-component forms but deliberately
- * NOT for the 20-component canonical one. Of its three production call sites, TWO rebuild a node from
+ * NOT for the 21-component canonical one. Of its three production call sites, TWO rebuild a node from
  * an existing node (the nudge-delta reconstruction pair) and the third builds from the EMF
  * child; a delegate would let the rebuilding pair keep compiling while silently dropping
  * isContainer back to isGroup — stripping containerhood from every node on the post-nudge
@@ -78,7 +82,7 @@ record AssessmentNode(String id, double x, double y, double width, double height
                       double noteRequiredHeight,
                       double imageNaturalWidth, double imageNaturalHeight,
                       boolean isJunction, String fillColor, boolean isContainer,
-                      int textAlignment, int textPosition) {
+                      int textAlignment, int textPosition, DrawnTitle title) {
 
     /** Horizontal label alignment: glyph run against the left inner edge. Archi's {@code ITextAlignment} value. */
     static final int TEXT_ALIGNMENT_LEFT = 1;
@@ -115,6 +119,16 @@ record AssessmentNode(String id, double x, double y, double width, double height
         }
     }
 
+    /** Whether Archi draws a name in the box. A label expression can draw one for an unnamed object, or none. */
+    boolean drawsAName() {
+        return title != null ? title != DrawnTitle.NONE : name != null && !name.isBlank();
+    }
+
+    /** What to call the object in a finding: its name, or its id where it has none. */
+    String called() {
+        return name == null || name.isBlank() ? id : name;
+    }
+
     /**
      * Delegating constructor with the pre-junction 15-component signature: builds a non-junction,
      * null-fill node. Keeps every existing call site (tests, spikes, and builders that do not see
@@ -137,7 +151,7 @@ record AssessmentNode(String id, double x, double y, double width, double height
                    double imageNaturalWidth, double imageNaturalHeight) {
         this(id, x, y, width, height, parentId, isGroup, isNote, name, labelTextWidth,
                 imagePath, imagePosition, noteRequiredHeight, imageNaturalWidth, imageNaturalHeight,
-                false, null, isGroup, TEXT_ALIGNMENT_CENTRE, TEXT_POSITION_TOP);
+                false, null, isGroup, TEXT_ALIGNMENT_CENTRE, TEXT_POSITION_TOP, null);
     }
 
     /**
@@ -158,6 +172,6 @@ record AssessmentNode(String id, double x, double y, double width, double height
                    boolean isJunction) {
         this(id, x, y, width, height, parentId, isGroup, isNote, name, labelTextWidth,
                 imagePath, imagePosition, noteRequiredHeight, imageNaturalWidth, imageNaturalHeight,
-                isJunction, null, isGroup, TEXT_ALIGNMENT_CENTRE, TEXT_POSITION_TOP);
+                isJunction, null, isGroup, TEXT_ALIGNMENT_CENTRE, TEXT_POSITION_TOP, null);
     }
 }

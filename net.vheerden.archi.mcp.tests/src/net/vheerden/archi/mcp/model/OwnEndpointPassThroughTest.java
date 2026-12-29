@@ -82,10 +82,10 @@ public class OwnEndpointPassThroughTest {
         // child -> its container: the route has to run inside the container to reach the child
         AssessmentNode container = new AssessmentNode("box", 0, 0, 400, 300, null, false, false,
                 "box", 0.0, null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         AssessmentNode child = new AssessmentNode("child", 50, 50, 100, 60, "box", false, false,
                 "child", 0.0, null, null, 0.0, 0.0, 0.0, false, null, false,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         List<double[]> path = List.of(new double[] {100, 80}, new double[] {100, 46},
                 new double[] {250, 46}, new double[] {250, 304}, new double[] {200, 150});
         LayoutAssessmentResult result = assess(new ArrayList<>(List.of(container, child)),
@@ -116,7 +116,7 @@ public class OwnEndpointPassThroughTest {
         // route to run inside the source, so running through it is a crossing like any other
         AssessmentNode container = new AssessmentNode("src", 1335, 2600, 620, 635, null, false,
                 false, "src", 0.0, null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         LayoutAssessmentResult result = assess(
                 new ArrayList<>(List.of(container, node("tgt", 868, 3345, 620, 635))),
                 new ArrayList<>(List.of(connection("own", "src", "tgt", THROUGH_ITS_SOURCE))));
@@ -172,6 +172,6 @@ public class OwnEndpointPassThroughTest {
     private static AssessmentNode node(String id, double x, double y, double w, double h) {
         return new AssessmentNode(id, x, y, w, h, null, false, false, id, 0.0, null, null, 0.0,
                 0.0, 0.0, false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_POSITION_TOP, null);
     }
 }

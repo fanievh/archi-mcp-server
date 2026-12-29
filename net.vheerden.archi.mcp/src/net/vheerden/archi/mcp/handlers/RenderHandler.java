@@ -202,11 +202,10 @@ public class RenderHandler {
         Map<String, Object> formatProp = new LinkedHashMap<>();
         formatProp.put("type", "string");
         formatProp.put("description",
-                "Output format: 'png' (lossless raster, default — ideal for LLM "
-                        + "vision review), 'jpg' (lossy raster, smaller files; alias "
-                        + "'jpeg' is accepted), 'svg' (vector text, scales infinitely), "
-                        + "or 'pdf' (vector, print-ready). SVG and PDF require the "
-                        + "optional Archi SVG export plugin (ships with every supported Archi release).");
+                "Output format: 'png' (lossless raster, default — ideal for LLM vision review), 'jpg' (lossy "
+                + "raster, smaller files; alias 'jpeg' is accepted), 'svg' (vector text, scales infinitely), "
+                + "or 'pdf' (vector, print-ready). SVG and PDF require the optional Archi SVG export plugin "
+                + "(ships with every supported Archi release).");
         formatProp.put("enum", List.of("png", "jpg", "svg", "pdf"));
 
         Map<String, Object> scaleProp = new LinkedHashMap<>();
@@ -276,29 +275,25 @@ public class RenderHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("export-view")
-                .description("[Rendering] Renders an ArchiMate view as an image in "
-                        + "one of four formats: png (lossless raster), jpg (lossy "
-                        + "raster, with quality knob), svg (vector text), pdf "
-                        + "(vector, print-ready). Returns image data inline (default) "
-                        + "or writes to file. Inline mode returns PNG/JPG as ImageContent, "
-                        + "SVG as TextContent, PDF as EmbeddedResource(application/pdf). "
-                        + "The 'jpeg' alias is accepted as a synonym for 'jpg'. The "
-                        + "raster renderers (PNG/JPG) use Archi's native renderer which "
-                        + "computes connection endpoint positions at element perimeter "
-                        + "intersections (ChopboxAnchor) — the rendered image shows true "
-                        + "visual attachment points, not the center-based reference "
-                        + "coordinates returned by get-view-contents. SVG and PDF require "
-                        + "the optional Archi SVG export plugin (ships with every supported Archi release; "
-                        + "PDF is provided by the same bundle). Use for visual verification "
-                        + "of layout changes and connection routing via LLM vision "
-                        + "capabilities, and for embedding diagrams in reports/wikis. "
-                        + "The response carries the model's monotonic mutation counter as "
-                        + "modelVersion (inline mode: top-level field; file mode: in _meta). "
-                        + "It is a decimal-encoded counter — compare it as an integer, not a "
-                        + "string. Against a later assess-layout _meta.modelVersion: if the "
-                        + "export's modelVersion is numerically lower, the model changed after "
-                        + "this render and the image is stale — re-export before relying on it. "
-                        + "Related: get-view-contents (reference vs rendered coords).")
+                .description("[Rendering] Renders an ArchiMate view as an image in one of four formats: png (lossless "
+                        + "raster), jpg (lossy raster, with quality knob), svg (vector text), pdf (vector, "
+                        + "print-ready)."
+                        + ResourceHandler.toolTopicPointer("export-view")
+                        + " Returns image data inline (default) or writes to file. Inline mode returns PNG/JPG as "
+                        + "ImageContent, SVG as TextContent, PDF as EmbeddedResource(application/pdf). The 'jpeg' "
+                        + "alias is accepted as a synonym for 'jpg'. The raster renderers (PNG/JPG) use Archi's native "
+                        + "renderer which computes connection endpoint positions at element perimeter intersections "
+                        + "(ChopboxAnchor) — the rendered image shows true visual attachment points, not the "
+                        + "center-based reference coordinates returned by get-view-contents. SVG and PDF require the "
+                        + "optional Archi SVG export plugin (ships with every supported Archi release; PDF is provided "
+                        + "by the same bundle). Use for visual verification of layout changes and connection routing "
+                        + "via LLM vision capabilities, and for embedding diagrams in reports/wikis. The response "
+                        + "carries the model's monotonic mutation counter as modelVersion (inline mode: top-level "
+                        + "field; file mode: in _meta). It is a decimal-encoded counter — compare it as an integer, "
+                        + "not a string. Against a later assess-layout _meta.modelVersion: if the export's "
+                        + "modelVersion is numerically lower, the model changed after this render and the image is "
+                        + "stale — re-export before relying on it. Related: get-view-contents (reference vs rendered "
+                        + "coords).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -381,12 +376,16 @@ public class RenderHandler {
             // during first touch of the buffer, not an exception this handler
             // could catch and translate — the process is gone. The vector formats
             // allocate no bitmap and do not forward scale, so they are not guarded.
-            if ("png".equals(format) || "jpg".equals(format)) {
-                requireRasterFitsMemory(viewId, scale);
+            // This early check is the cheap refusal; the same check runs again inside the render, on
+            // the UI thread, against the bounds of the state actually drawn, which is the authority:
+            // the view can grow between here and the render.
+            boolean raster = "png".equals(format) || "jpg".equals(format);
+            if (raster) {
+                requireRasterFitsMemory(viewId, scale, accessor.getContentBounds(viewId));
             }
 
             ExportResult result = accessor.exportView(viewId, format, scale, quality, inline,
-                    effectiveOutputDir);
+                    effectiveOutputDir, raster ? bounds -> requireRasterFitsMemory(viewId, scale, bounds) : null);
 
             // Stamp the response with the model's monotonic mutation counter so a consumer
             // can compare it against a later assess-layout modelVersion and detect that this
@@ -420,14 +419,15 @@ public class RenderHandler {
 
     /**
      * Refuses a raster export whose projected bitmap will not fit in the physical
-     * memory currently free, before the render is dispatched.
+     * memory currently free: once before the render is dispatched, and again inside it
+     * on the bounds of the state about to be drawn, before the bitmap is allocated.
      *
      * @param viewId the view about to be rendered
      * @param scale  the requested scale, already known to be within the accepted range
+     * @param bounds the view's content bounds, or null when it holds nothing but notes
      * @throws ModelAccessException if the projection exceeds the budget
      */
-    private void requireRasterFitsMemory(String viewId, double scale) {
-        ContentBounds bounds = accessor.getContentBounds(viewId);
+    private void requireRasterFitsMemory(String viewId, double scale, ContentBounds bounds) {
         // SWT allocates the bitmap at the display's zoom, so on a Retina display it holds four times the pixels of
         // the exported image. Counting it at 100% once admitted a bitmap whose real size overflowed SWT's int.
         int zoom = DeviceZoom.effective(deviceZoom);

@@ -184,6 +184,55 @@ public class LateStageOwnEndpointTest {
         assertEquals(before, path);
     }
 
+    // ---- two interior corners, one closable -------------------------------------------------
+
+    private static final RoutingRect LEFT_END = new RoutingRect(0, 0, 100, 100, "left");
+    private static final RoutingRect RIGHT_END = new RoutingRect(600, 0, 100, 100, "right");
+    /** Stands on x = 550, the only line that could close the gap beside the right end. */
+    private static final RoutingRect POST = new RoutingRect(545, 200, 10, 20, "post");
+
+    /** Corners (90, 80) inside the left end and (610, 80) inside the right one. */
+    private static List<AbsoluteBendpointDto> cornerInsideEachEnd() {
+        return points(104, 50, 150, 50, 150, 80, 90, 80, 90, 300,
+                610, 300, 610, 80, 550, 80, 550, 50, 596, 50);
+    }
+
+    @Test
+    public void fixInteriorTerminalBPs_shouldKeepTheRemovalThatCloses_whenAnotherOneDoesNot() {
+        List<AbsoluteBendpointDto> path = cornerInsideEachEnd();
+        RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
+                "c1", LEFT_END, RIGHT_END, List.of(POST), null, 1);
+
+        assertEquals("one corner is really gone", 1, RoutingPipeline.fixInteriorTerminalBPs(path, conn));
+
+        assertEquals("the left corner is replaced; the right one stays where it was",
+                points(104, 50, 150, 50, 150, 300, 610, 300, 610, 80, 550, 80, 550, 50, 596, 50), path);
+    }
+
+    @Test
+    public void fixInteriorTerminalBPs_shouldRemoveBothCorners_whenBothGapsClose() {
+        List<AbsoluteBendpointDto> path = cornerInsideEachEnd();
+        RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
+                "c1", LEFT_END, RIGHT_END, List.of(), null, 1);
+
+        assertEquals(2, RoutingPipeline.fixInteriorTerminalBPs(path, conn));
+
+        assertEquals(points(104, 50, 150, 50, 150, 300, 550, 300, 550, 50, 596, 50), path);
+        assertClearOf(path, LEFT_END, RIGHT_END);
+    }
+
+    @Test
+    public void fixInteriorTerminalBPs_shouldChangeNothing_whenNoGapCloses() {
+        List<AbsoluteBendpointDto> path = cornerInsideEachEnd();
+        List<AbsoluteBendpointDto> before = new ArrayList<>(path);
+        RoutingRect leftPost = new RoutingRect(145, 200, 10, 20, "left-post");
+        RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
+                "c1", LEFT_END, RIGHT_END, List.of(POST, leftPost), null, 1);
+
+        assertEquals(0, RoutingPipeline.fixInteriorTerminalBPs(path, conn));
+        assertEquals(before, path);
+    }
+
     // ---- helpers ----------------------------------------------------------------------------
 
     private static List<AbsoluteBendpointDto> points(int... xy) {

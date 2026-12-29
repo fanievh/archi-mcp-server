@@ -24,6 +24,7 @@ import net.vheerden.archi.mcp.model.ConnectionUpdateArguments;
 import net.vheerden.archi.mcp.model.DispatchArm;
 import net.vheerden.archi.mcp.model.ElementSizer;
 import net.vheerden.archi.mcp.model.PaletteDefaultSize;
+import net.vheerden.archi.mcp.model.LayoutOperationLimit;
 import net.vheerden.archi.mcp.model.LayoutSpacing;
 import net.vheerden.archi.mcp.model.LayoutValidationException;
 import net.vheerden.archi.mcp.model.LayoutValidationFailures;
@@ -35,6 +36,7 @@ import net.vheerden.archi.mcp.model.ImageParams;
 import net.vheerden.archi.mcp.model.StylingParams;
 import net.vheerden.archi.mcp.model.ViewGeometry;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
+import net.vheerden.archi.mcp.registry.CallWarnings;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.ErrorResponse;
@@ -210,7 +212,7 @@ public class ViewPlacementHandler {
         autoSizeProp.put("description",
                 "Auto-size the element to fit its label text using font metrics and "
                 + "aspect-ratio-aware sizing (target 1.5:1, range [1.2:1, 2.5:1]). "
-                + "Short names (<=15 chars) keep default 120x55. "
+                + "Short names (<=15 chars) keep default 120x55 unless a word does not fit. "
                 + "A Junction draws no label and keeps Archi's 15x15 palette size. "
                 + "Ignored if explicit width/height are provided. "
                 + "Recommended for flat views and individual element placement "
@@ -219,12 +221,12 @@ public class ViewPlacementHandler {
         Map<String, Object> recedeProp = new LinkedHashMap<>();
         recedeProp.put("type", "boolean");
         recedeProp.put("description",
-                "Optional. When this placement nests the element inside a parent group or element "
-                + "(via parentViewObjectId) whose fill colour is unauthored (never set by a caller), "
-                + "the parent's fill automatically recedes to a subtle backdrop so the nested view does "
-                + "not read as a flat single-colour blob; the shade differs from the fills of the parent's "
-                + "own parent and children, and the response reports it as recededParent. A parent with an "
-                + "authored fill is never touched. Set recede=false to suppress this for the call (default: true).");
+                "Optional. When this placement nests the element inside a parent group or element (via "
+                + "parentViewObjectId) whose fill colour is unauthored (never set by a caller), the parent's "
+                + "fill automatically recedes to a subtle backdrop so the nested view does not read as a flat "
+                + "single-colour blob; the shade differs from the fills of the parent's own parent and "
+                + "children, and the response reports it as recededParent. A parent with an authored fill is "
+                + "never touched. Set recede=false to suppress this for the call (default: true).");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("viewId", viewIdProp);
@@ -237,6 +239,10 @@ public class ViewPlacementHandler {
         properties.put("autoConnect", autoConnectProp);
         properties.put("parentViewObjectId", parentVoProp);
         properties.put("recede", recedeProp);
+        Map<String, Object> addLabelExpressionProp = new LinkedHashMap<>();
+        addLabelExpressionProp.put("type", "string");
+        addLabelExpressionProp.put("description", ADD_LABEL_EXPRESSION_DESCRIPTION);
+        properties.put("labelExpression", addLabelExpressionProp);
         addStylingProperties(properties);
         addImageProperties(properties);
 
@@ -245,68 +251,56 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-to-view")
-                .description("[Mutation] Place an existing model element onto a view diagram. "
-                        + "Creates a visual representation (diagram object) of the element on the view. "
-                        + "The same element can be placed multiple times on a view — each placement "
-                        + "creates a separate visual object with its own ID, position, and size. "
-                        + "This is useful for deployment views where the same infrastructure element "
-                        + "appears in multiple locations (e.g., across availability zones). "
-                        + "Requires viewId and elementId. Optional: x, y (both or neither for "
-                        + "auto-placement), width, height (default 120x55; a Junction 15x15, as Archi's palette "
-                        + "places one; a side given alone keeps the other side's default), "
-                        + "autoSize (auto-size to fit label — recommended for flat views), "
-                        + "autoConnect (auto-create connections to elements already on the view, to every "
-                        + "occurrence of each, as Archi's drop does; in a batch, including what it placed "
-                        + "and related earlier), "
-                        + "fillColor, lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth "
-                        + "(1-3), figureType ('rectangular' or 'tabbed' — applies to ArchiMate Grouping "
-                        + "element only; silently ignored on other element classes), textAlignment ('left' / 'centre' / "
-                        + "'right' — horizontal label alignment), verticalTextAlignment ('top' / "
-                        + "'centre' / 'bottom' — vertical label position within the figure). "
-                        + "Optional typography: fontName, fontSize, fontStyle "
+                .description("[Mutation] Place an existing model element onto a view diagram."
+                        + ResourceHandler.toolTopicPointer("add-to-view")
+                        + " Creates a visual representation (diagram object) of the element on the view. The same "
+                        + "element can be placed multiple times on a view — each placement creates a separate visual "
+                        + "object with its own ID, position, and size. This is useful for deployment views where the "
+                        + "same infrastructure element appears in multiple locations (e.g., across availability "
+                        + "zones). Requires viewId and elementId. Optional: x, y (both or neither for auto-placement), "
+                        + "width, height (default 120x55; a Junction 15x15, as Archi's palette places one; a side "
+                        + "given alone keeps the other side's default), autoSize (auto-size to fit label — recommended "
+                        + "for flat views), autoConnect (auto-create connections to elements already on the view, to "
+                        + "every occurrence of each, as Archi's drop does; in a batch, including what it placed and "
+                        + "related earlier), fillColor, lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth "
+                        + "(1-3), figureType ('rectangular' or 'tabbed' — applies to ArchiMate Grouping element only; "
+                        + "silently ignored on other element classes), textAlignment ('left' / 'centre' / 'right' — "
+                        + "horizontal label alignment), verticalTextAlignment ('top' / 'centre' / 'bottom' — vertical "
+                        + "label position within the figure). Optional typography: fontName, fontSize, fontStyle "
                         + "('normal'/'bold'/'italic'/'bold-italic'). Optional gradient "
-                        + "('none'/'top-bottom'/'bottom-top'/'left-right'/'right-left'). Optional "
-                        + "deriveLineColor (boolean — when false, lineColor is used verbatim "
-                        + "instead of being derived from fill). Optional outlineOpacity (0-255). "
-                        + "Optional lineStyle ('solid'/'dashed'/'dotted'/'none' — view-object outline border style). "
-                        + "Returns viewObject with the new viewObjectId and resolved x, y, "
-                        + "width, height — the EFFECTIVE geometry the model holds after the write, "
-                        + "which can differ from what you asked for because Archi auto-fits a "
-                        + "container to its children — plus parentViewObjectId, the container the "
-                        + "object landed in, omitted when it sits on the view itself. Read that one "
-                        + "before the geometry beside it: x and y are RELATIVE to the parent's "
-                        + "top-left corner whenever there is a parent, so without it they are a "
-                        + "frame with no origin, and a parentViewObjectId that came back as "
-                        + "something other than the container you meant is a mis-nesting you can "
-                        + "still fix. The response carries autoConnections only when autoConnect is "
-                        + "true (may "
-                        + "be empty). When autoConnect nests this object inside an endpoint it has "
-                        + "a relationship with, that connection is NOT drawn — on a view the nesting "
-                        + "already expresses the relationship, and the line would leave the "
-                        + "container and re-enter it, which is the self-pass-through assess-layout "
-                        + "flags. The pair is reported instead, under 'skippedDueToNesting', with "
-                        + "both view-object ids and the relationship, which is preserved: draw it "
-                        + "yourself with add-connection-to-view if you want it anyway. The sibling "
-                        + "auto-connect-view declines the same pair for the same reason. "
-                        + "'skippedByCap' names the connections the 50-connection cap dropped, which "
-                        + "skippedAutoConnections counts; that count appears only when over 50 were "
-                        + "eligible, and both lists are omitted when empty. "
-                        + "A container it grew that now overlaps a sibling it did not overlap "
-                        + "before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the "
-                        + "siblings in remediationViolatorIds); nothing is moved to make room. In a batch "
-                        + "or pending approval it is measured against the view as it stands and says so. "
-                        + "'resizedAncestors' names any container this placement GREW that you did not "
-                        + "ask it to touch — reserving a corner icon band widens the icon-bearing parent, "
-                        + "and the parent-fit cascade can carry that up to a group above it — each entry "
-                        + "carrying the id and the rectangle it ended at, so you never have to re-query "
-                        + "to learn where a container you never named ended up. Omitted when nothing grew — "
-                        + "and also absent in a batch or pending approval, where nothing has executed yet "
-                        + "and the entity is nested under 'preview', so do not read its absence there as "
-                        + "'nothing grew'. "
-                        + "Related: get-view-contents (inspect view), get-views (list views), "
-                        + "auto-connect-view (batch connections), "
-                        + "add-connection-to-view (individual connections), create-view (create new view), "
-                        + "archimate-view-patterns resource (styling completeness reference).")
+                        + "('none'/'top-bottom'/'bottom-top'/'left-right'/'right-left'). Optional deriveLineColor "
+                        + "(boolean — when false, lineColor is used verbatim instead of being derived from fill). "
+                        + "Optional outlineOpacity (0-255). Optional lineStyle ('solid'/'dashed'/'dotted'/'none' — "
+                        + "view-object outline border style). Returns viewObject with the new viewObjectId and "
+                        + "resolved x, y, width, height — the EFFECTIVE geometry the model holds after the write, "
+                        + "which can differ from what you asked for because Archi auto-fits a container to its "
+                        + "children — plus parentViewObjectId, the container the object landed in, omitted when it "
+                        + "sits on the view itself. Read that one before the geometry beside it: x and y are RELATIVE "
+                        + "to the parent's top-left corner whenever there is a parent, so without it they are a frame "
+                        + "with no origin, and a parentViewObjectId that came back as something other than the "
+                        + "container you meant is a mis-nesting you can still fix. The response carries "
+                        + "autoConnections only when autoConnect is true (may be empty). When autoConnect nests this "
+                        + "object inside an endpoint it has a relationship with, that connection is NOT drawn — on a "
+                        + "view the nesting already expresses the relationship, and the line would leave the container "
+                        + "and re-enter it, which is the self-pass-through assess-layout flags. The pair is reported "
+                        + "instead, under 'skippedDueToNesting', with both view-object ids and the relationship, which "
+                        + "is preserved: draw it yourself with add-connection-to-view if you want it anyway. The "
+                        + "sibling auto-connect-view declines the same pair for the same reason. 'skippedByCap' names "
+                        + "the connections the 50-connection cap dropped, which skippedAutoConnections counts; that "
+                        + "count appears only when over 50 were eligible, and both lists are omitted when empty. A "
+                        + "container it grew that now overlaps a sibling it did not overlap before is named in "
+                        + "structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the siblings in "
+                        + "remediationViolatorIds); nothing is moved to make room. In a batch or pending approval it "
+                        + "is measured against the view as it stands and says so. 'resizedAncestors' names any "
+                        + "container this placement GREW that you did not ask it to touch — reserving a corner icon "
+                        + "band widens the icon-bearing parent, and the parent-fit cascade can carry that up to a "
+                        + "group above it — each entry carrying the id and the rectangle it ended at, so you never "
+                        + "have to re-query to learn where a container you never named ended up. Omitted when nothing "
+                        + "grew — and also absent in a batch or pending approval, where nothing has executed yet and "
+                        + "the entity is nested under 'preview', so do not read its absence there as 'nothing grew'. "
+                        + "Related: get-view-contents (inspect view), get-views (list views), auto-connect-view (batch "
+                        + "connections), add-connection-to-view (individual connections), create-view (create new "
+                        + "view), archimate-view-patterns resource (styling completeness reference).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -315,6 +309,10 @@ public class ViewPlacementHandler {
                 .callHandler(this::handleAddToView)
                 .build();
     }
+
+    /** The served text of add-to-view's labelExpression, and its structured warnings. */
+    static final String ADD_LABEL_EXPRESSION_DESCRIPTION = "Label expression for the new object, e.g. '${name}'; "
+            + "a '${property:KEY}' it lacks adds LABEL_EXPRESSION_PROPERTY_MISSING.";
 
     McpSchema.CallToolResult handleAddToView(
             McpSyncServerExchange exchange, McpSchema.CallToolRequest request) {
@@ -335,14 +333,17 @@ public class ViewPlacementHandler {
             boolean autoSize = HandlerUtils.optionalBooleanParam(args, "autoSize");
             StylingParams styling = extractStylingParams(args);
             ImageParams imageParams = extractImageParams(args);
+            String labelExpression = HandlerUtils.optionalStringParamAllowEmpty(args, "labelExpression");
 
+            boolean sizedFromName = false;
             if (autoSize && width == null && height == null) {
                 // A junction draws no label, so it keeps the palette size the placement gives it. An
                 // element not found here (one a batch has queued) takes its palette default as well.
                 Optional<ElementDto> labelled = accessor.getElementById(elementId)
                         .filter(element -> PaletteDefaultSize.sizesToLabel(element.type()));
                 if (labelled.isPresent()) {
-                    int[] computed = ElementSizer.computeAutoSize(labelled.get().name());
+                    sizedFromName = true;
+                    int[] computed = ElementSizer.computeAutoSizeStyled(labelled.get().name(), styling);
                     width = computed[0];
                     height = computed[1];
                 }
@@ -350,7 +351,7 @@ public class ViewPlacementHandler {
 
             MutationResult<AddToViewResultDto> result = accessor.addToView(
                     sessionId, viewId, elementId, x, y, width, height, autoConnect,
-                    parentViewObjectId, styling, imageParams);
+                    parentViewObjectId, styling, imageParams, labelExpression, sizedFromName);
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildAddToViewNextSteps(result),
@@ -470,7 +471,7 @@ public class ViewPlacementHandler {
         }
         steps.add(addToViewPlacementIdStep(entity.viewObject().viewObjectId(), arm));
         if (entity.skippedAutoConnections() != null && entity.skippedAutoConnections() > 0) {
-            steps.add(addToViewCapStep(entity.skippedAutoConnections(), arm));
+            steps.add(CallWarnings.record(addToViewCapStep(entity.skippedAutoConnections(), arm)));
         }
         return steps;
     }
@@ -545,11 +546,11 @@ public class ViewPlacementHandler {
         recedeProp.put("type", "boolean");
         recedeProp.put("description",
                 "Optional. When this group is nested inside a parent group or element (via "
-                + "parentViewObjectId) whose fill colour is unauthored (never set by a caller), the "
-                + "parent's fill automatically recedes to a subtle backdrop so the nested view does not "
-                + "read as a flat single-colour blob; the shade differs from the fills of the parent's own "
-                + "parent and children, and the response reports it as recededParent. A parent with an "
-                + "authored fill is never touched. Set recede=false to suppress this for the call (default: true).");
+                + "parentViewObjectId) whose fill colour is unauthored (never set by a caller), the parent's "
+                + "fill automatically recedes to a subtle backdrop so the nested view does not read as a flat "
+                + "single-colour blob; the shade differs from the fills of the parent's own parent and "
+                + "children, and the response reports it as recededParent. A parent with an authored fill is "
+                + "never touched. Set recede=false to suppress this for the call (default: true).");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("viewId", viewIdProp);
@@ -568,38 +569,32 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-group-to-view")
-                .description("[Mutation] Add a visual grouping rectangle to a view diagram. "
-                        + "Groups are pure visual containers — they do not represent model elements. "
-                        + "Use groups to visually organize elements on a diagram. After creating a group, "
-                        + "use add-to-view with parentViewObjectId to nest elements inside it. "
-                        + "Requires viewId and label; label may be an empty string, which creates an "
-                        + "untitled group (Archi stores and renders one correctly). Prefer that over a "
-                        + "placeholder when the source has no name for the container. "
-                        + "Optional: x, y (both or neither for auto-placement), "
-                        + "width, height (default 300x200), "
-                        + "fillColor, lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth "
-                        + "(1-3), figureType ('rectangular' = flat, or 'tabbed' = folder-tab — Archi default), "
-                        + "textAlignment ('left' / 'centre' / 'right' — horizontal label alignment), "
-                        + "verticalTextAlignment ('top' / 'centre' / 'bottom' — vertical label position within "
-                        + "the figure). "
-                        + "Optional typography: fontName, fontSize, fontStyle. "
-                        + "Optional gradient ('none'/'top-bottom'/'bottom-top'/'left-right'/'right-left'). "
-                        + "Optional deriveLineColor (boolean), outlineOpacity (0-255), "
-                        + "lineStyle ('solid'/'dashed'/'dotted'/'none' — view-object outline style). "
-                        + "NOTE: Groups constrain element positioning and reduce connection "
-                        + "routing quality. Prefer groups on structure/overview views only. "
-                        + "For views needing clean routed connections, use flat layout without groups. "
-                        + "Returns viewObjectId — pass as parentViewObjectId to nest elements "
-                        + "— plus label, resolved bounds, and parentViewObjectId: the container "
-                        + "this group landed in, omitted when it sits on the view itself. That is "
-                        + "the group's own parent, and it is read from the resolved container "
-                        + "rather than echoed from your request, so a nested group says which "
-                        + "container it is in and its bounds have a named origin. The group's "
-                        + "children are still never echoed; use get-view-contents. "
-                        + "Related: add-to-view (place elements inside group), "
-                        + "get-view-contents (inspect view groups), "
-                        + "update-view-object (resize/relabel group), "
-                        + "archimate-view-patterns resource (styling completeness reference).")
+                .description("[Mutation] Add a visual grouping rectangle to a view diagram."
+                        + ResourceHandler.toolTopicPointer("add-group-to-view")
+                        + " Groups are pure visual containers — they do not represent model elements. Use groups to "
+                        + "visually organize elements on a diagram. After creating a group, use add-to-view with "
+                        + "parentViewObjectId to nest elements inside it. Requires viewId and label; label may be an "
+                        + "empty string, which creates an untitled group (Archi stores and renders one correctly). "
+                        + "Prefer that over a placeholder when the source has no name for the container. Optional: x, "
+                        + "y (both or neither for auto-placement), width, height (default 300x200), fillColor, "
+                        + "lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth (1-3), figureType "
+                        + "('rectangular' = flat, or 'tabbed' = folder-tab — Archi default), textAlignment ('left' / "
+                        + "'centre' / 'right' — horizontal label alignment), verticalTextAlignment ('top' / 'centre' / "
+                        + "'bottom' — vertical label position within the figure). Optional typography: fontName, "
+                        + "fontSize, fontStyle. Optional gradient "
+                        + "('none'/'top-bottom'/'bottom-top'/'left-right'/'right-left'). Optional deriveLineColor "
+                        + "(boolean), outlineOpacity (0-255), lineStyle ('solid'/'dashed'/'dotted'/'none' — "
+                        + "view-object outline style). NOTE: Groups constrain element positioning and reduce "
+                        + "connection routing quality. Prefer groups on structure/overview views only. For views "
+                        + "needing clean routed connections, use flat layout without groups. Returns viewObjectId — "
+                        + "pass as parentViewObjectId to nest elements — plus label, resolved bounds, and "
+                        + "parentViewObjectId: the container this group landed in, omitted when it sits on the view "
+                        + "itself. That is the group's own parent, and it is read from the resolved container rather "
+                        + "than echoed from your request, so a nested group says which container it is in and its "
+                        + "bounds have a named origin. The group's children are still never echoed; use "
+                        + "get-view-contents. Related: add-to-view (place elements inside group), get-view-contents "
+                        + "(inspect view groups), update-view-object (resize/relabel group), archimate-view-patterns "
+                        + "resource (styling completeness reference).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -705,9 +700,11 @@ public class ViewPlacementHandler {
         heightProp.put("type", "integer");
         heightProp.put("description",
                 "Optional height. Omit it and the server auto-fits the height to the note's "
-                + "wrapped text (real glyph measurement), with 80 as the floor and 600 as the cap "
-                + "— 80 is what short content resolves to, not a fixed default. Supply a height "
-                + "only to pin a fixed size; too small a value clips the text.");
+                + "wrapped text, laid out as Archi draws it in the note's own font, with 80 as the "
+                + "floor and 600 as the cap — 80 is what short content resolves to, not a fixed "
+                + "default. Text that needs more than 600 is cut there; widen the note. Supply a "
+                + "height only to pin a fixed size; one that cuts the text is kept and raises a "
+                + "NOTE_HEIGHT_TOO_SMALL structured warning whose requiredHeight is the height needed.");
 
         Map<String, Object> positionProp = new LinkedHashMap<>();
         positionProp.put("type", "string");
@@ -759,45 +756,37 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-note-to-view")
-                .description("[Mutation] Add a text note to a view diagram. "
-                        + "Notes are pure visual annotations — they do not represent model elements. "
-                        + "Use notes to add explanatory text, comments, or documentation directly "
-                        + "on a diagram. "
-                        + "Requires viewId and content; content may be an empty string, which creates "
-                        + "an empty placeholder note. Use position='above-content' for title notes "
-                        + "(recommended — automatically places above diagram content after layout; inside "
-                        + "begin-batch or bulk-mutate, add it after the operations that change the content have "
-                        + "run, or pass x/y). "
-                        + "Optional: x, y (both or neither for auto-placement), width "
-                        + "(default 185), height (omit it and the height auto-fits to the wrapped "
-                        + "text, floor 80, cap 600; supply one only to pin a fixed size), "
-                        + "fillColor, lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth "
-                        + "(1-3), textAlignment ('left' / 'centre' / 'right' — horizontal label alignment), "
-                        + "verticalTextAlignment ('top' / 'centre' / 'bottom' — vertical label position within "
-                        + "the note). NOTE: figureType is silently ignored on notes (notes have their own "
-                        + "borderType vocabulary — see below). "
-                        + "Optional typography: fontName, fontSize, fontStyle "
-                        + "('normal'/'bold'/'italic'/'bold-italic'). Optional borderType "
-                        + "('dogear' = Archi default folded-corner / 'rectangle' / 'none') — applies "
-                        + "to notes specifically. Optional gradient, deriveLineColor (boolean), "
-                        + "outlineOpacity (0-255), lineStyle ('solid'/'dashed'/'dotted'/'none'). "
-                        + "Returns viewObjectId, content, resolved bounds, and "
-                        + "parentViewObjectId only when nested. A note field appears only as "
-                        + "a placement warning (position "
-                        + "overrode x/y, or empty view fell back to 10,10). "
-                        + "ORDERING: place a note after auto-route-connections, not before. A note is deliberately "
-                        + "excluded from the router's obstacle set, so a note already sitting in a corridor is "
-                        + "routed straight through rather than avoided. Place it once the routes exist, then re-run "
-                        + "assess-layout: moving a note changes the routes around it, so the count after the move "
-                        + "is not predictable from the count before it. "
-                        + "That ordering is necessary and NOT sufficient — after routing is exactly when there "
-                        + "are corridors to land in. This call measures the resolved rectangle against the routes "
-                        + "already on the view and returns an ANNOTATION_PLACED_IN_ROUTED_CORRIDOR structured "
+                .description("[Mutation] Add a text note to a view diagram."
+                        + ResourceHandler.toolTopicPointer("add-note-to-view")
+                        + " Notes are pure visual annotations — they do not represent model elements. Use notes to add "
+                        + "explanatory text, comments, or documentation directly on a diagram. Requires viewId and "
+                        + "content; content may be an empty string, which creates an empty placeholder note. Use "
+                        + "position='above-content' for title notes (recommended — automatically places above diagram "
+                        + "content after layout; inside begin-batch or bulk-mutate, add it after the operations that "
+                        + "change the content have run, or pass x/y). Optional: x, y (both or neither for "
+                        + "auto-placement), width (default 185), height (omit it and the height auto-fits to the "
+                        + "wrapped text, floor 80, cap 600; supply one only to pin a fixed size), fillColor, "
+                        + "lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth (1-3), textAlignment ('left' "
+                        + "/ 'centre' / 'right' — horizontal label alignment), verticalTextAlignment ('top' / 'centre' "
+                        + "/ 'bottom' — vertical label position within the note). NOTE: figureType is silently ignored "
+                        + "on notes (notes have their own borderType vocabulary — see below). Optional typography: "
+                        + "fontName, fontSize, fontStyle ('normal'/'bold'/'italic'/'bold-italic'). Optional borderType "
+                        + "('dogear' = Archi default folded-corner / 'rectangle' / 'none') — applies to notes "
+                        + "specifically. Optional gradient, deriveLineColor (boolean), outlineOpacity (0-255), "
+                        + "lineStyle ('solid'/'dashed'/'dotted'/'none'). Returns viewObjectId, content, resolved "
+                        + "bounds, and parentViewObjectId only when nested. A note field appears only as a placement "
+                        + "warning (position overrode x/y, or empty view fell back to 10,10). ORDERING: place a note "
+                        + "after auto-route-connections, not before. A note is deliberately excluded from the router's "
+                        + "obstacle set, so a note already sitting in a corridor is routed straight through rather "
+                        + "than avoided. Place it once the routes exist, then re-run assess-layout: moving a note "
+                        + "changes the routes around it, so the count after the move is not predictable from the count "
+                        + "before it. That ordering is necessary and NOT sufficient — after routing is exactly when "
+                        + "there are corridors to land in. This call measures the resolved rectangle against the "
+                        + "routes already on the view and returns an ANNOTATION_PLACED_IN_ROUTED_CORRIDOR structured "
                         + "warning naming every connection it crosses, on the immediate, batched and approval arms "
                         + "alike. A note crossing lands in the informational connectionThroughNoteCount, which caps "
-                        + "the view at good. Move the note with update-view-object rather than re-routing. "
-                        + "Related: get-view-contents (inspect view notes), "
-                        + "update-view-object (edit note text or resize), "
+                        + "the view at good. Move the note with update-view-object rather than re-routing. Related: "
+                        + "get-view-contents (inspect view notes), update-view-object (edit note text or resize), "
                         + "archimate-view-patterns resource (styling completeness reference).")
                 .inputSchema(inputSchema)
                 .build();
@@ -931,49 +920,42 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-view-reference-to-view")
-                .description("[Mutation] Add a view-reference visual object to a view that "
-                        + "embeds another ArchiMate view as a clickable thumbnail — the "
-                        + "agent-driven equivalent of Archi GUI's drag-view-onto-view behaviour. "
-                        + "Use to compose landscape views that embed each layer view as a "
-                        + "thumbnail, build index views that link every viewpoint, or assemble "
-                        + "cross-cutting documentation views that reference detail views. "
-                        + "Requires viewId (TARGET) and referencedViewId (SOURCE) — both must be "
-                        + "IDs of existing ArchiMate views in the same model. "
-                        + "Optional: x, y (both or neither for auto-placement), width, height "
-                        + "(default 185x80), parentViewObjectId (nest inside a group or element; "
-                        + "x/y become parent-relative). "
-                        + "Same visual styling surface as add-note-to-view: fillColor, lineColor, "
-                        + "fontColor (#RRGGBB hex), opacity (0-255), lineWidth (1-3), "
-                        + "fontName, fontSize, fontStyle ('normal'/'bold'/'italic'/'bold-italic'), "
-                        + "gradient, deriveLineColor (boolean), outlineOpacity (0-255), lineStyle "
-                        + "('solid'/'dashed'/'dotted'/'none'), textAlignment ('left'/'centre'/"
-                        + "'right'), verticalTextAlignment ('top'/'centre'/'bottom'). figureType and "
-                        + "borderType are refused: a view reference has neither. "
-                        + "Optional icon, as on add-note-to-view: imagePath (from add-image-to-model or "
-                        + "list-model-images; refused unless it is in the model archive), imagePosition "
-                        + "(e.g. 'top-left'), showIcon ('if-no-image'/'always'/'never'). "
-                        + "The referenced view's name is NOT stored on the visual (Archi reads it "
-                        + "dynamically at render time — renaming the referenced view auto-updates "
-                        + "every embedding visual). "
-                        + "Complement to add-note-to-view: notes are pure annotation, view-references "
-                        + "are navigational links to other views. "
-                        + "Returns viewObjectId, referencedViewId, the resolved x, y, width, "
-                        + "height, the icon fields when set, and parentViewObjectId only when nested. "
-                        + "ORDERING: place a view-reference after auto-route-connections, not before. A "
-                        + "view-reference left in a corridor is worse than a note in the same place: a route "
-                        + "crossing a note is disclosed as an accepted pass-through, while a route crossing a "
-                        + "view-reference is counted as a genuine rated pass-through against the view. Place it "
-                        + "once the routes exist, then re-run assess-layout. "
-                        + "That ordering is necessary and NOT sufficient — after routing is exactly when there "
-                        + "are corridors to land in. This call measures the resolved rectangle against the routes "
-                        + "already on the view and returns an ANNOTATION_PLACED_IN_ROUTED_CORRIDOR structured "
-                        + "warning naming every connection it crosses, on the immediate, batched and approval arms "
-                        + "alike. Move it with update-view-object rather than re-routing around it. "
-                        + "Related: get-views (find view IDs), update-view-object (resize or "
-                        + "restyle an existing view-reference — it's an IDiagramModelObject), "
-                        + "remove-from-view (delete the placement without affecting the referenced "
-                        + "view), delete-view (delete the referenced view itself — cascades "
-                        + "visual placeholders).")
+                .description("[Mutation] Add a view-reference visual object to a view that embeds another ArchiMate view "
+                        + "as a clickable thumbnail — the agent-driven equivalent of Archi GUI's drag-view-onto-view "
+                        + "behaviour."
+                        + ResourceHandler.toolTopicPointer("add-view-reference-to-view")
+                        + " Use to compose landscape views that embed each layer view as a thumbnail, build index "
+                        + "views that link every viewpoint, or assemble cross-cutting documentation views that "
+                        + "reference detail views. Requires viewId (TARGET) and referencedViewId (SOURCE) — both must "
+                        + "be IDs of existing ArchiMate views in the same model. Optional: x, y (both or neither for "
+                        + "auto-placement), width, height (default 185x80), parentViewObjectId (nest inside a group or "
+                        + "element; x/y become parent-relative). Same visual styling surface as add-note-to-view: "
+                        + "fillColor, lineColor, fontColor (#RRGGBB hex), opacity (0-255), lineWidth (1-3), fontName, "
+                        + "fontSize, fontStyle ('normal'/'bold'/'italic'/'bold-italic'), gradient, deriveLineColor "
+                        + "(boolean), outlineOpacity (0-255), lineStyle ('solid'/'dashed'/'dotted'/'none'), "
+                        + "textAlignment ('left'/'centre'/'right'), verticalTextAlignment ('top'/'centre'/'bottom'). "
+                        + "figureType and borderType are refused: a view reference has neither. Optional icon, as on "
+                        + "add-note-to-view: imagePath (from add-image-to-model or list-model-images; refused unless "
+                        + "it is in the model archive), imagePosition (e.g. 'top-left'), showIcon "
+                        + "('if-no-image'/'always'/'never'). The referenced view's name is NOT stored on the visual "
+                        + "(Archi reads it dynamically at render time — renaming the referenced view auto-updates "
+                        + "every embedding visual). Complement to add-note-to-view: notes are pure annotation, "
+                        + "view-references are navigational links to other views. Returns viewObjectId, "
+                        + "referencedViewId, the resolved x, y, width, height, the icon fields when set, and "
+                        + "parentViewObjectId only when nested. ORDERING: place a view-reference after "
+                        + "auto-route-connections, not before. A view-reference left in a corridor is worse than a "
+                        + "note in the same place: a route crossing a note is disclosed as an accepted pass-through, "
+                        + "while a route crossing a view-reference is counted as a genuine rated pass-through against "
+                        + "the view. Place it once the routes exist, then re-run assess-layout. That ordering is "
+                        + "necessary and NOT sufficient — after routing is exactly when there are corridors to land "
+                        + "in. This call measures the resolved rectangle against the routes already on the view and "
+                        + "returns an ANNOTATION_PLACED_IN_ROUTED_CORRIDOR structured warning naming every connection "
+                        + "it crosses, on the immediate, batched and approval arms alike. Move it with "
+                        + "update-view-object rather than re-routing around it. Related: get-views (find view IDs), "
+                        + "update-view-object (resize or restyle an existing view-reference — it's an "
+                        + "IDiagramModelObject), remove-from-view (delete the placement without affecting the "
+                        + "referenced view), delete-view (delete the referenced view itself — cascades visual "
+                        + "placeholders).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -1127,42 +1109,35 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-image-to-view")
-                .description("[Mutation] Add a standalone image visual to a view — Archi renders "
-                        + "the image as a first-class diagram node (sibling to notes, groups, "
-                        + "view-references). Use to embed logos, screenshots, architecture "
-                        + "sketches, or reference imagery on a landscape view. "
-                        + "Requires viewId (target) and imagePath (returned by add-image-to-model "
-                        + "or list-model-images). "
-                        + "Optional: x, y (both or neither for auto-placement), width, height "
-                        + "(default: natural image dimensions read from archive bytes; falls back "
-                        + "to 200x200), parentViewObjectId (nest inside a group or element; "
-                        + "x/y become parent-relative). "
-                        + "Styling: an image takes opacity, outlineOpacity, lineWidth and lineStyle, the "
-                        + "fields Archi draws on one. Every other styling field (fillColor, lineColor, "
-                        + "fontColor, the font fields, textAlignment, verticalTextAlignment, gradient, "
-                        + "figureType, borderType, deriveLineColor) is refused by name, as update-view-object "
-                        + "refuses it on an image. "
-                        + "Different from update-view-object setting an imagePath on an element: "
-                        + "this tool creates a standalone image visual (IDiagramModelImage), "
-                        + "not an icon overlay on an existing element (IIconic.imagePath). "
-                        + "Returns viewObjectId, imagePath, resolved bounds (natural image "
-                        + "size if omitted), and parentViewObjectId only when nested. Only "
-                        + "borderColor and documentation are echoed back. "
-                        + "ORDERING: place a standalone image after auto-route-connections, not before. An image "
-                        + "left in a corridor is worse than a note in the same place: a route crossing a note is "
-                        + "disclosed as an accepted pass-through, while a route crossing an image is counted as a "
-                        + "genuine rated pass-through against the view. Place it once the routes exist, then re-run "
-                        + "assess-layout. "
-                        + "That ordering is necessary and NOT sufficient — after routing is exactly when there "
-                        + "are corridors to land in. This call measures the resolved rectangle against the routes "
-                        + "already on the view and returns an ANNOTATION_PLACED_IN_ROUTED_CORRIDOR structured "
-                        + "warning naming every connection it crosses, on the immediate, batched and approval arms "
-                        + "alike. Move it with update-view-object rather than re-routing around it. "
-                        + "Related: add-image-to-model (import image bytes first), "
-                        + "list-model-images (browse stored images), add-view-reference-to-view "
-                        + "(sibling — embed another view as thumbnail), update-view-object "
-                        + "(resize or restyle an existing image visual — it's an "
-                        + "IDiagramModelObject), remove-from-view (delete the placement).")
+                .description("[Mutation] Add a standalone image visual to a view — Archi renders the image as a "
+                        + "first-class diagram node (sibling to notes, groups, view-references)."
+                        + ResourceHandler.toolTopicPointer("add-image-to-view")
+                        + " Use to embed logos, screenshots, architecture sketches, or reference imagery on a "
+                        + "landscape view. Requires viewId (target) and imagePath (returned by add-image-to-model or "
+                        + "list-model-images). Optional: x, y (both or neither for auto-placement), width, height "
+                        + "(default: natural image dimensions read from archive bytes; falls back to 200x200), "
+                        + "parentViewObjectId (nest inside a group or element; x/y become parent-relative). Styling: "
+                        + "an image takes opacity, outlineOpacity, lineWidth and lineStyle, the fields Archi draws on "
+                        + "one. Every other styling field (fillColor, lineColor, fontColor, the font fields, "
+                        + "textAlignment, verticalTextAlignment, gradient, figureType, borderType, deriveLineColor) is "
+                        + "refused by name, as update-view-object refuses it on an image. Different from "
+                        + "update-view-object setting an imagePath on an element: this tool creates a standalone image "
+                        + "visual (IDiagramModelImage), not an icon overlay on an existing element "
+                        + "(IIconic.imagePath). Returns viewObjectId, imagePath, resolved bounds (natural image size "
+                        + "if omitted), and parentViewObjectId only when nested. Only borderColor and documentation "
+                        + "are echoed back. ORDERING: place a standalone image after auto-route-connections, not "
+                        + "before. An image left in a corridor is worse than a note in the same place: a route "
+                        + "crossing a note is disclosed as an accepted pass-through, while a route crossing an image "
+                        + "is counted as a genuine rated pass-through against the view. Place it once the routes "
+                        + "exist, then re-run assess-layout. That ordering is necessary and NOT sufficient — after "
+                        + "routing is exactly when there are corridors to land in. This call measures the resolved "
+                        + "rectangle against the routes already on the view and returns an "
+                        + "ANNOTATION_PLACED_IN_ROUTED_CORRIDOR structured warning naming every connection it crosses, "
+                        + "on the immediate, batched and approval arms alike. Move it with update-view-object rather "
+                        + "than re-routing around it. Related: add-image-to-model (import image bytes first), "
+                        + "list-model-images (browse stored images), add-view-reference-to-view (sibling — embed "
+                        + "another view as thumbnail), update-view-object (resize or restyle an existing image visual "
+                        + "— it's an IDiagramModelObject), remove-from-view (delete the placement).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -1324,45 +1299,39 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("add-connection-to-view")
-                .description("[Mutation] Add a visual connection between two view objects. "
-                        + "Links an existing model relationship as a visible arrow/line on the diagram. "
-                        + "Requires viewId, relationshipId, sourceViewObjectId, targetViewObjectId. "
-                        + "Optional: bendpoints (relative offsets from source/target element centers) "
-                        + "OR absoluteBendpoints (absolute canvas coordinates, server converts automatically). "
-                        + "Absolute bendpoints are converted when the connection is created, against where the "
-                        + "two view objects are then, so a move, resize or placement an earlier operation of the "
-                        + "same batch or bulk-mutate gives an end is taken into account. "
-                        + "Omit both for a straight line. A connection from a view object to itself given "
-                        + "neither, or only empty lists, is stored with Archi's default loop, the three bendpoints Archi's palette "
-                        + "adds, because with none it draws no line; the loop is sized from the object when the "
-                        + "connection is created, and bendpoints you supply are kept. "
-                        + "Archi renders connection endpoints at element "
-                        + "perimeter intersections automatically (ChopboxAnchor) — you do not need to "
-                        + "specify where lines attach to element edges. "
-                        + "Optional styling: lineColor, fontColor (#RRGGBB hex or empty to clear), "
-                        + "lineWidth (1-3). Optional: showLabel (false to suppress relationship name label). "
-                        + "Optional: labelPosition ('source'/'middle'/'target') to control label placement. "
-                        + "Optional typography: fontName, fontSize, fontStyle "
-                        + "('normal'/'bold'/'italic'/'bold-italic'). "
-                        + "NOTE: lineStyle is a view-object property only; connection line style is "
-                        + "determined by the ArchiMate relationship type and cannot be overridden "
-                        + "on the view. Passing lineStyle here is REJECTED (INVALID_PARAMETER) "
-                        + "rather than ignored. To distinguish connections visually — synchronous "
-                        + "versus asynchronous flows, for example — use lineColor and lineWidth. "
-                        + "The relationship's elements must match the view objects' elements "
-                        + "(either orientation; asked for from the relationship's target, the connection is "
-                        + "drawn the relationship's way, its ends, route and label position exchanged, and "
-                        + "the response's sourceViewObjectId and targetViewObjectId say so: connected the "
-                        + "other way, Archi would turn the relationship itself round in the model). "
-                        + "Refused (CONNECTION_ALREADY_ON_VIEW) only when a connection for the same "
-                        + "relationship already runs from this source to this target, the test Archi applies: "
-                        + "the same relationship between other occurrences of the elements is still drawn. "
-                        + "Returns viewConnectionId, relationshipId, relationshipType and "
-                        + "both endpoint view-object IDs. "
-                        + "Related: add-to-view (place elements first), "
-                        + "get-view-contents (find view object IDs in visualMetadata), "
-                        + "get-relationships (find relationship IDs), "
-                        + "archimate-view-patterns resource (styling completeness reference).")
+                .description("[Mutation] Add a visual connection between two view objects. Links an existing model "
+                        + "relationship as a visible arrow/line on the diagram. Requires viewId, relationshipId, "
+                        + "sourceViewObjectId, targetViewObjectId."
+                        + ResourceHandler.toolTopicPointer("add-connection-to-view")
+                        + " Optional: bendpoints (relative offsets from source/target element centers) OR "
+                        + "absoluteBendpoints (absolute canvas coordinates, server converts automatically). Absolute "
+                        + "bendpoints are converted when the connection is created, against where the two view objects "
+                        + "are then, so a move, resize or placement an earlier operation of the same batch or "
+                        + "bulk-mutate gives an end is taken into account. Omit both for a straight line. A connection "
+                        + "from a view object to itself given neither, or only empty lists, is stored with Archi's "
+                        + "default loop, the three bendpoints Archi's palette adds, because with none it draws no "
+                        + "line; the loop is sized from the object when the connection is created, and bendpoints you "
+                        + "supply are kept. Archi renders connection endpoints at element perimeter intersections "
+                        + "automatically (ChopboxAnchor) — you do not need to specify where lines attach to element "
+                        + "edges. Optional styling: lineColor, fontColor (#RRGGBB hex or empty to clear), lineWidth "
+                        + "(1-3). Optional: showLabel (false to suppress relationship name label). Optional: "
+                        + "labelPosition ('source'/'middle'/'target') to control label placement. Optional typography: "
+                        + "fontName, fontSize, fontStyle ('normal'/'bold'/'italic'/'bold-italic'). NOTE: lineStyle is "
+                        + "a view-object property only; connection line style is determined by the ArchiMate "
+                        + "relationship type and cannot be overridden on the view. Passing lineStyle here is REJECTED "
+                        + "(INVALID_PARAMETER) rather than ignored. To distinguish connections visually — synchronous "
+                        + "versus asynchronous flows, for example — use lineColor and lineWidth. The relationship's "
+                        + "elements must match the view objects' elements (either orientation; asked for from the "
+                        + "relationship's target, the connection is drawn the relationship's way, its ends, route and "
+                        + "label position exchanged, and the response's sourceViewObjectId and targetViewObjectId say "
+                        + "so: connected the other way, Archi would turn the relationship itself round in the model). "
+                        + "Refused (CONNECTION_ALREADY_ON_VIEW) only when a connection for the same relationship "
+                        + "already runs from this source to this target, the test Archi applies: the same relationship "
+                        + "between other occurrences of the elements is still drawn. Returns viewConnectionId, "
+                        + "relationshipId, relationshipType and both endpoint view-object IDs. Related: add-to-view "
+                        + "(place elements first), get-view-contents (find view object IDs in visualMetadata), "
+                        + "get-relationships (find relationship IDs), archimate-view-patterns resource (styling "
+                        + "completeness reference).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -1560,6 +1529,11 @@ public class ViewPlacementHandler {
 
     // ---- update-view-object ----
 
+    /** The served text of update-view-object's parentViewObjectId. */
+    static final String PARENT_MOVE_DESCRIPTION = "Group or element on this view to move into, or the view's "
+            + "id. Keeps its absolute position (clamped to its top/left edge) unless given x/y; only a group "
+            + "grows to fit.";
+
     private McpServerFeatures.SyncToolSpecification buildUpdateViewObjectSpec() {
         Map<String, Object> viewObjectIdProp = new LinkedHashMap<>();
         viewObjectIdProp.put("type", "string");
@@ -1571,16 +1545,14 @@ public class ViewPlacementHandler {
         Map<String, Object> xProp = new LinkedHashMap<>();
         xProp.put("type", "integer");
         xProp.put("description",
-                "New X coordinate (optional, keeps current if omitted). "
-                + "For objects nested inside a group, this is RELATIVE to the parent group's "
-                + "top-left corner, not an absolute canvas coordinate.");
+                "New X coordinate (optional, keeps current if omitted). For objects nested inside a group, "
+                + "this is RELATIVE to the parent group's top-left corner, not an absolute canvas coordinate.");
 
         Map<String, Object> yProp = new LinkedHashMap<>();
         yProp.put("type", "integer");
         yProp.put("description",
-                "New Y coordinate (optional, keeps current if omitted). "
-                + "For objects nested inside a group, this is RELATIVE to the parent group's "
-                + "top-left corner, not an absolute canvas coordinate.");
+                "New Y coordinate (optional, keeps current if omitted). For objects nested inside a group, "
+                + "this is RELATIVE to the parent group's top-left corner, not an absolute canvas coordinate.");
 
         Map<String, Object> widthProp = new LinkedHashMap<>();
         widthProp.put("type", "integer");
@@ -1588,62 +1560,49 @@ public class ViewPlacementHandler {
 
         Map<String, Object> heightProp = new LinkedHashMap<>();
         heightProp.put("type", "integer");
-        heightProp.put("description", "New height (optional, keeps current if omitted). "
-                + "EXCEPTION for a note: omitting height in a request that also changes the note's "
-                + "text or width re-fits the height to the wrapped content (the same auto-fit "
-                + "add-note-to-view applies), so it does not keep its current value. Supply height "
-                + "to pin a fixed size; a request that only moves the note never re-fits it.");
+        heightProp.put("description",
+                "New height (optional, keeps current if omitted). EXCEPTION for a note: omitting height in a "
+                + "request that also changes the note's text, width, font (fontName, fontSize, fontStyle) or "
+                + "labelExpression re-fits the height to the text Archi then draws (the same auto-fit "
+                + "add-note-to-view applies), so it does not keep its current value.");
 
         Map<String, Object> textProp = new LinkedHashMap<>();
         textProp.put("type", "string");
         textProp.put("description",
-                "New text for groups (label) or notes (content). "
-                + "Only valid for group and note view objects — rejected for element view objects. "
-                + "Common escape sequences (\\n, \\t, \\r, \\\\) are automatically interpreted "
-                + "as their corresponding whitespace characters. "
-                + "Omit to leave text unchanged; pass an empty string to clear it, which leaves a "
-                + "group untitled or a note empty. Omitted and empty are different requests. "
-                + "An empty string is still rejected for element view objects — use update-element "
-                + "to change an element's name.");
+                "New text for groups (label) or notes (content). Common escape sequences (\\n, \\t, \\r, "
+                + "\\\\) are automatically interpreted as their corresponding whitespace characters. Omit to "
+                + "leave text unchanged; pass an empty string to clear it, which leaves a group untitled or a "
+                + "note empty. Omitted and empty are different requests.");
 
         Map<String, Object> labelExpressionProp = new LinkedHashMap<>();
         labelExpressionProp.put("type", "string");
         labelExpressionProp.put("description",
-                "Archi label expression — a dynamic rendering template for this view object's "
-                + "label. Most common tokens: '${name}' renders the element's current name (so "
-                + "renaming the element updates every view); '${property:KEY}' renders the value "
-                + "of an element property named KEY (e.g. '${property:Owner}'). "
-                + "Unlike 'text' (which sets a literal stored label for groups and notes), "
-                + "'labelExpression' is the COMPUTED rendering instruction stored on the diagram "
-                + "object. Archi evaluates the expression at render time. "
-                + "Set to a non-empty string to apply; set to empty string (\"\") to clear and "
-                + "fall back to the element's static name; omit to leave unchanged. "
-                + "Archi owns the grammar: a token it does not recognise is drawn literally, and a "
-                + "'${property:KEY}' whose object has no property KEY (an exact, case-sensitive "
-                + "match) is drawn as nothing. The call succeeds either way, and returns a "
-                + "LABEL_EXPRESSION_PROPERTY_MISSING structured warning naming each such key; only "
-                + "the unprefixed '${property:KEY}' is checked, not the prefixed forms "
-                + "('$model{...}', '$parent{...}' and the rest) or '${properties:SEP:KEY}'. The one "
-                + "refusal is a literal HTML/XML entity (e.g. \"&amp;\", \"&lt;\", "
-                + "\"&#160;\") in the template — use the actual character instead. "
-                + "See the archimate-view-patterns reference for details.");
+                "Archi label expression — a dynamic rendering template for this view object's label. Set to "
+                + "a non-empty string to apply; set to empty string (\"\") to clear and fall back to the "
+                + "element's static name; omit to leave unchanged. Archi owns the grammar: a token it does not "
+                + "recognise is drawn literally, and a '${property:KEY}' whose object has no property KEY (an "
+                + "exact, case-sensitive match) is drawn as nothing. The call succeeds either way, and returns "
+                + "a LABEL_EXPRESSION_PROPERTY_MISSING structured warning naming each such key; only the "
+                + "unprefixed '${property:KEY}' is checked, not the prefixed forms ('$model{...}', "
+                + "'$parent{...}' and the rest) or '${properties:SEP:KEY}'. The one refusal is a literal "
+                + "HTML/XML entity (e.g. \"&amp;\", \"&lt;\", \"&#160;\") in the template — use the actual "
+                + "character instead.");
 
         Map<String, Object> anchorTargetProp = new LinkedHashMap<>();
         anchorTargetProp.put("type", "string");
         anchorTargetProp.put("description",
-                "Anchor this object's position to another view object (its viewObjectId) so it "
-                + "follows that target when the target moves or grows, instead of keeping a frozen "
-                + "absolute position. The anchored position is resolved from the target's current "
-                + "bounds plus anchorEdge/dx/dy. Set to a non-empty target id to anchor; set to "
-                + "empty string (\"\") to clear the anchor; omit to leave unchanged. The target and "
-                + "this object must share a coordinate space (both top-level, or both in the same group).");
+                "Anchor this object's position to another view object (its viewObjectId) so it follows that "
+                + "target when the target moves or grows, instead of keeping a frozen absolute position. Set "
+                + "to a non-empty target id to anchor; set to empty string (\"\") to clear the anchor; omit to "
+                + "leave unchanged. The target and this object must share a coordinate space (both top-level, "
+                + "or both in the same group).");
 
         Map<String, Object> anchorEdgeProp = new LinkedHashMap<>();
         anchorEdgeProp.put("type", "string");
         anchorEdgeProp.put("description",
-                "Which edge of the anchor target to track: 'below' (default) keeps this object below "
-                + "the target and follows its growing bottom; 'above', 'right', 'left' track the "
-                + "corresponding edge. Only meaningful with anchorTarget.");
+                "Which edge of the anchor target to track: 'below' (default) keeps this object below the "
+                + "target and follows its growing bottom; 'above', 'right', 'left' track the corresponding "
+                + "edge. Only meaningful with anchorTarget.");
 
         Map<String, Object> dxProp = new LinkedHashMap<>();
         dxProp.put("type", "integer");
@@ -1655,6 +1614,10 @@ public class ViewPlacementHandler {
         dyProp.put("description",
                 "Gap (px) from the anchor edge on the y axis; defaults to 0. Only meaningful with anchorTarget.");
 
+        Map<String, Object> parentProp = new LinkedHashMap<>();
+        parentProp.put("type", "string");
+        parentProp.put("description", PARENT_MOVE_DESCRIPTION);
+
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("viewObjectId", viewObjectIdProp);
         properties.put("x", boundedCoordinate(xProp));
@@ -1663,6 +1626,7 @@ public class ViewPlacementHandler {
         properties.put("height", boundedSize(heightProp));
         properties.put("text", textProp);
         properties.put("labelExpression", labelExpressionProp);
+        properties.put("parentViewObjectId", parentProp);
         properties.put("anchorTarget", anchorTargetProp);
         properties.put("anchorEdge", anchorEdgeProp);
         properties.put("anchorDx", boundedCoordinate(dxProp));
@@ -1675,91 +1639,56 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("update-view-object")
-                .description("[Mutation] Update the visual position, size, styling, image, and/or label "
-                        + "expression of a view object on a view: an element, group, note, image or view "
-                        + "reference. Only provided fields are modified; "
-                        + "unspecified fields remain unchanged. The underlying model element is not "
-                        + "affected — only the visual representation on the diagram changes. At "
-                        + "least one of x, y, width, height, text, styling, image, or labelExpression "
-                        + "parameter must be provided. Required: viewObjectId (string) — "
-                        + "the view object ID (from get-view-contents: visualMetadata for an element, or the "
-                        + "groups, notes, images or viewReferences array). "
-                        + "Optional: x (integer), y (integer) — new position; width (integer), height (integer) "
-                        + "— new size; text (string) — new label for groups or content for notes "
-                        + "(rejected for elements, images and view references); labelExpression (string) — per-view-object dynamic "
-                        + "label template, e.g. '${name}' or '${property:Owner}' (empty string clears, "
-                        + "distinct from text which is the literal stored label); fillColor, lineColor, "
-                        + "fontColor (#RRGGBB hex or empty to clear), opacity (0-255), lineWidth (1-3) "
-                        + "— visual styling; figureType ('rectangular' or 'tabbed' — applies to native "
-                        + "groups and the ArchiMate Grouping element only; silently ignored on notes "
-                        + "and other ArchiMate element classes, refused on images and view references), "
-                        + "textAlignment ('left' / "
-                        + "'centre' / 'right' — horizontal label alignment), verticalTextAlignment "
-                        + "('top' / 'centre' / 'bottom' — vertical label position within the figure); "
-                        + "imagePath (string — from add-image-to-model, empty to remove), "
-                        + "imagePosition (string — e.g. bottom-left), showIcon (string — if-no-image/always/never) "
-                        + "— custom image on element/group/note/view reference; on a standalone image, imagePath "
-                        + "replaces the picture it shows (empty is refused there). An image takes only opacity, "
-                        + "outlineOpacity, lineWidth, lineStyle and imagePath, and a view reference every field "
-                        + "but figureType and borderType: any other field sent to either is refused by name, the "
-                        + "empty clear value included. When an image is set AND its stored "
-                        + "bytes can be decoded, the response reports imageCoveragePercent — the "
-                        + "percentage of the element's area the image actually PAINTS (0-100); both "
-                        + "image fields are omitted if the image cannot be read, so treat their absence "
-                        + "as 'unknown', not as 'no problem'. Archi CLIPS an image to the element box, so an image "
-                        + "larger than its element is cut off at the edge rather than drawn outside it, and "
-                        + "the figure counts only the pixels that render; a 'fill' image is scaled to the box "
-                        + "and so always reads 100. Because the value is capped at 100, it does NOT tell you "
-                        + "an image is oversized — imageCoverageWarning does, and it reports two independent "
-                        + "problems: the image may obscure the element name (high coverage), and/or the image "
-                        + "is larger than its element and will be rendered cut off (either can occur without "
-                        + "the other — an oversized image on a short element is cut off while covering little "
-                        + "of it). Fix a cut-off image by enlarging the element, using a smaller image, or "
-                        + "setting imagePosition to 'fill'. "
-                        + "Optional typography: fontName, fontSize, fontStyle "
-                        + "('normal'/'bold'/'italic'/'bold-italic'). Optional gradient "
-                        + "('none'/'top-bottom'/'bottom-top'/'left-right'/'right-left'). Optional "
-                        + "borderType ('dogear'/'rectangle'/'none' — note-specific, silently ignored "
-                        + "on groups and elements, refused on images and view references). Optional deriveLineColor (boolean — when false, "
-                        + "lineColor is used verbatim instead of derived from fill). Optional "
-                        + "outlineOpacity (0-255). Optional lineStyle ('solid'/'dashed'/'dotted'/'none' "
-                        + "— view-object outline border style). "
-                        + "Optional anchoring: anchorTarget (string — viewObjectId to anchor to; empty "
-                        + "string clears), anchorEdge ('below' default / 'above' / 'right' / 'left'), "
-                        + "anchorDx / anchorDy (integer offsets) — makes this object follow the target when it "
-                        + "moves or grows (e.g. a note that stays below a group as the group grows), "
-                        + "instead of a frozen absolute position. Anchor resolves at commit time. "
-                        + "Respects approval mode (human-gated in Archi). All changes (including labelExpression, "
-                        + "figureType, textAlignment, verticalTextAlignment, typography, gradient, borderType, "
-                        + "deriveLineColor, outlineOpacity, lineStyle) execute as a single undo unit. "
-                        + "RESPONSE: the returned x, y, width and height are the EFFECTIVE geometry the "
-                        + "model holds after the write — Archi auto-fits a container to its children, so "
-                        + "these can differ from the values you passed; treat the response, not your "
-                        + "request, as the current state. 'parentViewObjectId' names the container "
-                        + "this object sits in, omitted when it sits on the view itself — the same "
-                        + "key get-view-contents publishes, and the origin the x and y above are "
-                        + "relative to. 'resizedAncestors' names any container this "
-                        + "update GREW underneath itself (the parent-fit cascade, which can run several "
-                        + "levels up) and 'movedObjects' names any object ANCHORED to something this "
-                        + "update moved or grew, each with the position or rectangle it landed at. Both "
-                        + "are omitted when empty, and both report observations — an ancestor recomputed "
-                        + "to an unchanged rectangle appears in neither. In a batch or pending approval "
-                        + "nothing has executed, so no effective geometry or collateral is reported and "
-                        + "the entity is nested under 'preview'. "
-                        + "A container it grew that now overlaps a sibling it did not overlap "
-                        + "before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the "
-                        + "siblings in remediationViolatorIds); nothing is moved to make room. In a batch "
-                        + "or pending approval it is measured against the view as it stands and says so. "
+                .description("[Mutation] Update the visual position, size, styling, image, and/or label expression of a "
+                        + "view object on a view: an element, group, note, image or view reference. Required: "
+                        + "viewObjectId (string) — the view object ID (from get-view-contents: visualMetadata for an "
+                        + "element, or the groups, notes, images or viewReferences array)."
+                        + ResourceHandler.toolTopicPointer("update-view-object")
+                        + " At least one of x, y, width, height, text, styling, image, labelExpression or parentViewObjectId "
+                        + "must be provided. Optional: x (integer), y (integer) — new position; width (integer), "
+                        + "height (integer) — new size; text (string) — new label for groups or content for notes "
+                        + "(rejected for elements, images and view references); labelExpression (string) — "
+                        + "per-view-object dynamic label template, e.g. '${name}' or '${property:Owner}' (empty string "
+                        + "clears, distinct from text which is the literal stored label); fillColor, lineColor, "
+                        + "fontColor (#RRGGBB hex or empty to clear), opacity (0-255), lineWidth (1-3) — visual "
+                        + "styling; figureType ('rectangular' or 'tabbed' — applies to native groups and the ArchiMate "
+                        + "Grouping element only; silently ignored on notes and other ArchiMate element classes, "
+                        + "refused on images and view references), textAlignment ('left' / 'centre' / 'right' — "
+                        + "horizontal label alignment), verticalTextAlignment ('top' / 'centre' / 'bottom' — vertical "
+                        + "label position within the figure); imagePath (string — from add-image-to-model, empty to "
+                        + "remove), imagePosition (string — e.g. bottom-left), showIcon (string — "
+                        + "if-no-image/always/never) — custom image on element/group/note/view reference; on a "
+                        + "standalone image, imagePath replaces the picture it shows (empty is refused there). "
                         + "ORDERING: size a hub element — one carrying five or more connections — before "
                         + "auto-route-connections, so the router sees the larger perimeter and can spread its ports "
-                        + "across the extra faces; a hub enlarged afterwards leaves every route computed against "
-                        + "the old box. The same holds for any move or resize on a view that has already been "
-                        + "routed: the stored bendpoints stay anchored to bounds that have since moved and the "
-                        + "drawn polyline shears away from the stored one. Re-run auto-route-connections after such "
-                        + "a change, and confirm assess-layout reports anchorDriftCount back at zero. "
-                        + "Related: get-view-contents (inspect view + get viewObjectIds), "
-                        + "add-to-view (place elements), add-image-to-model (import images), "
-                        + "archimate-view-patterns (label expression + styling completeness reference).")
+                        + "across the extra faces; a hub enlarged afterwards leaves every route computed against the "
+                        + "old box. The same holds for any move or resize on a view that has already been routed: the "
+                        + "stored bendpoints stay anchored to bounds that have since moved and the drawn polyline "
+                        + "shears away from the stored one. Re-run auto-route-connections after such a change, and "
+                        + "confirm assess-layout reports anchorDriftCount back at zero. When an image is set AND its "
+                        + "stored bytes can be decoded, the response reports imageCoveragePercent — the percentage of "
+                        + "the element's area the image actually PAINTS (0-100); both image fields are omitted if the "
+                        + "image cannot be read, so treat their absence as 'unknown', not as 'no problem'. Archi CLIPS "
+                        + "an image to the element box, so an image larger than its element is cut off at the edge "
+                        + "rather than drawn outside it, and the figure counts only the pixels that render; a 'fill' "
+                        + "image is scaled to the box and so always reads 100. Because the value is capped at 100, it "
+                        + "does NOT tell you an image is oversized — imageCoverageWarning does, and it reports two "
+                        + "independent problems: the image may obscure the element name (high coverage), and/or the "
+                        + "image is larger than its element and will be rendered cut off (either can occur without the "
+                        + "other — an oversized image on a short element is cut off while covering little of it). Fix "
+                        + "a cut-off image by enlarging the element, using a smaller image, or setting imagePosition "
+                        + "to 'fill'. In a batch or pending approval nothing has executed, so no effective geometry or "
+                        + "collateral is reported and the entity is nested under 'preview'. 'resizedAncestors' names "
+                        + "any container this update GREW underneath itself (the parent-fit cascade, which can run "
+                        + "several levels up) and 'movedObjects' names any object ANCHORED to something this update "
+                        + "moved or grew, each with the position or rectangle it landed at. A container it grew that "
+                        + "now overlaps a sibling it did not overlap before is named in structuredWarnings (code "
+                        + "CASCADE_GROWN_INTO_SIBLING, the siblings in remediationViolatorIds); nothing is moved to "
+                        + "make room. RESPONSE: the returned x, y, width and height are the EFFECTIVE geometry the "
+                        + "model holds after the write — Archi auto-fits a container to its children, so these can "
+                        + "differ from the values you passed; treat the response, not your request, as the current "
+                        + "state. The underlying model element is not affected — only the visual representation on the "
+                        + "diagram changes.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -1805,9 +1734,17 @@ public class ViewPlacementHandler {
                         null);
             }
 
+            String parentViewObjectId = ToolArguments.optionalText(args, "parentViewObjectId", true);
+            if (parentViewObjectId != null && parentViewObjectId.isBlank()) {
+                throw new ModelAccessException("parentViewObjectId must name a container or the view, got a blank "
+                        + "string. Nothing was changed.", ErrorCode.INVALID_PARAMETER, null,
+                        "Pass the viewObjectId of a group or element, or the view's id, or omit parentViewObjectId.",
+                        null);
+            }
+
             MutationResult<ViewObjectDto> result = accessor.updateViewObject(
                     sessionId, viewObjectId, x, y, width, height, text, styling, imageParams,
-                    labelExpression, anchorTarget, anchorEdge, anchorDx, anchorDy);
+                    labelExpression, anchorTarget, anchorEdge, anchorDx, anchorDy, parentViewObjectId);
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildUpdateViewObjectNextSteps(result), accessor, formatter);
@@ -1918,49 +1855,38 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("update-view-connection")
-                .description("[Mutation] Replace the bendpoints and/or update styling of a "
-                        + "connection on a view. "
-                        + "Bendpoints define routing waypoints for the visual connection line. "
-                        + "Providing an empty array removes all bendpoints (straight line; on a "
-                        + "connection from an object to itself, no line at all, since both ends are "
-                        + "then on the element's centre). "
-                        + "Supports two formats: bendpoints (relative offsets: "
-                        + "{startX, startY, endX, endY} from source/target element centers) "
-                        + "or absoluteBendpoints (absolute canvas coordinates: {x, y}, "
-                        + "server converts automatically). Absolute bendpoints are converted when "
-                        + "the change is applied, so they hold for an end that an earlier operation "
-                        + "of the same batch or bulk-mutate moved. A connection added earlier in the "
-                        + "same batch or bulk-mutate has no ends until it is committed, so it cannot "
-                        + "take absoluteBendpoints until then; give its route on add-connection-to-view "
-                        + "instead. The underlying model relationship "
-                        + "is not affected. Archi renders connection endpoints at element "
-                        + "perimeter intersections automatically (ChopboxAnchor) — bendpoints "
-                        + "only control intermediate routing waypoints, not where lines attach "
-                        + "to element edges. Required: viewConnectionId (string). "
-                        + "Provide either bendpoints or absoluteBendpoints (not both). "
-                        + "Optional styling: lineColor, fontColor (#RRGGBB hex or empty to clear), "
-                        + "lineWidth (1-3). Optional: showLabel (false to suppress relationship "
-                        + "name label, true to restore). "
-                        + "Optional: labelPosition ('source'/'middle'/'target') to control label placement. "
-                        + "Optional typography: fontName, fontSize, fontStyle "
-                        + "('normal'/'bold'/'italic'/'bold-italic'). "
-                        + "NOTE: lineStyle is a view-object property; connection line style is determined "
-                        + "by the ArchiMate relationship type and cannot be overridden on the view. "
-                        + "Passing lineStyle here is REJECTED (INVALID_PARAMETER) rather than ignored, "
-                        + "and so is any other argument this tool does not list. Every argument you send "
-                        + "must read, or the call is refused: a listed argument holding a value it cannot "
-                        + "read (a wrong type, a blank fontStyle, null) is refused even beside one it can, "
-                        + "and nothing is changed. "
-                        + "To distinguish connections visually — synchronous versus asynchronous flows, "
-                        + "for example — use lineColor and lineWidth. "
-                        + "Respects approval mode (human-gated in Archi). All changes execute as a single undo unit. "
-                        + "Returns post-update viewConnectionId, relationshipId, endpoint IDs "
-                        + "and stored bendpoints. The nameVisible field is present only when the "
-                        + "label "
-                        + "is hidden — absence means visible. "
-                        + "Related: get-view-contents (inspect view + get connection IDs and "
-                        + "absoluteBendpoints), add-connection-to-view (add connections), "
-                        + "archimate-view-patterns resource (styling completeness reference).")
+                .description("[Mutation] Replace the bendpoints and/or update styling of a connection on a view."
+                        + ResourceHandler.toolTopicPointer("update-view-connection")
+                        + " Bendpoints define routing waypoints for the visual connection line. Providing an empty "
+                        + "array removes all bendpoints (straight line; on a connection from an object to itself, no "
+                        + "line at all, since both ends are then on the element's centre). Supports two formats: "
+                        + "bendpoints (relative offsets: {startX, startY, endX, endY} from source/target element "
+                        + "centers) or absoluteBendpoints (absolute canvas coordinates: {x, y}, server converts "
+                        + "automatically). Absolute bendpoints are converted when the change is applied, so they hold "
+                        + "for an end that an earlier operation of the same batch or bulk-mutate moved. A connection "
+                        + "added earlier in the same batch or bulk-mutate has no ends until it is committed, so it "
+                        + "cannot take absoluteBendpoints until then; give its route on add-connection-to-view "
+                        + "instead. The underlying model relationship is not affected. Archi renders connection "
+                        + "endpoints at element perimeter intersections automatically (ChopboxAnchor) — bendpoints "
+                        + "only control intermediate routing waypoints, not where lines attach to element edges. "
+                        + "Required: viewConnectionId (string). Provide either bendpoints or absoluteBendpoints (not "
+                        + "both). Optional styling: lineColor, fontColor (#RRGGBB hex or empty to clear), lineWidth "
+                        + "(1-3). Optional: showLabel (false to suppress relationship name label, true to restore). "
+                        + "Optional: labelPosition ('source'/'middle'/'target') to control label placement. Optional "
+                        + "typography: fontName, fontSize, fontStyle ('normal'/'bold'/'italic'/'bold-italic'). NOTE: "
+                        + "lineStyle is a view-object property; connection line style is determined by the ArchiMate "
+                        + "relationship type and cannot be overridden on the view. Passing lineStyle here is REJECTED "
+                        + "(INVALID_PARAMETER) rather than ignored, and so is any other argument this tool does not "
+                        + "list. Every argument you send must read, or the call is refused: a listed argument holding "
+                        + "a value it cannot read (a wrong type, a blank fontStyle, null) is refused even beside one "
+                        + "it can, and nothing is changed. To distinguish connections visually — synchronous versus "
+                        + "asynchronous flows, for example — use lineColor and lineWidth. Respects approval mode "
+                        + "(human-gated in Archi). All changes execute as a single undo unit. Returns post-update "
+                        + "viewConnectionId, relationshipId, endpoint IDs and stored bendpoints. The nameVisible field "
+                        + "is present only when the label is hidden — absence means visible. Related: "
+                        + "get-view-contents (inspect view + get connection IDs and absoluteBendpoints), "
+                        + "add-connection-to-view (add connections), archimate-view-patterns resource (styling "
+                        + "completeness reference).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -2167,11 +2093,9 @@ public class ViewPlacementHandler {
         Map<String, Object> viewObjectIdProp = new LinkedHashMap<>();
         viewObjectIdProp.put("type", "string");
         viewObjectIdProp.put("description",
-                "ID of the view object or connection to remove "
-                + "(a viewObjectId from get-view-contents visualMetadata, groups, notes, images or "
-                + "viewReferences, a viewConnectionId from connections or nonArchimateConnections, or "
-                + "the viewObjectId an add tool "
-                + "returned)");
+                "ID of the view object or connection to remove (a viewObjectId from get-view-contents "
+                + "visualMetadata, groups, notes, images or viewReferences, a viewConnectionId from "
+                + "connections or nonArchimateConnections, or the viewObjectId an add tool returned)");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("viewId", viewIdProp);
@@ -2182,24 +2106,19 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("remove-from-view")
-                .description("[Mutation] Remove a visual element, group, note, view reference, "
-                        + "image or connection from a view without deleting any model object. As "
-                        + "Archi's own Delete does, the removal also takes every connection attached "
-                        + "to the object or to anything inside it, and every connection attached to "
-                        + "those connections. The viewObjectId can reference any view object, or any "
-                        + "view connection, ArchiMate or not. Required: viewId (string), viewObjectId "
-                        + "(string) — the ID of the view object or connection to remove. "
-                        + "Respects approval mode (human-gated in Archi). "
-                        + "Returns removedObjectId and removedObjectType (viewObject/group/"
-                        + "note/viewReference/image/viewConnection; connection for a connection that "
-                        + "is not an ArchiMate one; the Archi type name for any other view object). "
-                        + "The cascadeRemovedConnectionIds list is omitted, "
-                        + "not "
-                        + "empty, when nothing cascaded; for a group it also lists descendant "
-                        + "view-object IDs. "
-                        + "Related: get-view-contents (inspect view + get IDs), "
-                        + "add-to-view (re-place elements), "
-                        + "add-connection-to-view (re-add connections).")
+                .description("[Mutation] Remove a visual element, group, note, view reference, image or connection from a "
+                        + "view without deleting any model object."
+                        + ResourceHandler.toolTopicPointer("remove-from-view")
+                        + " As Archi's own Delete does, the removal also takes every connection attached to the object "
+                        + "or to anything inside it, and every connection attached to those connections. The "
+                        + "viewObjectId can reference any view object, or any view connection, ArchiMate or not. "
+                        + "Required: viewId (string), viewObjectId (string) — the ID of the view object or connection "
+                        + "to remove. Respects approval mode (human-gated in Archi). Returns removedObjectId and "
+                        + "removedObjectType (viewObject/group/note/viewReference/image/viewConnection; connection for "
+                        + "a connection that is not an ArchiMate one; the Archi type name for any other view object). "
+                        + "It lists cascadeRemovedConnectionIds (connections taken) and cascadeRemovedViewObjectIds "
+                        + "(nested objects); omitted, not empty, if none. Related: get-view-contents (inspect view + "
+                        + "get IDs), add-to-view (re-place elements), add-connection-to-view (re-add connections).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -2254,7 +2173,8 @@ public class ViewPlacementHandler {
             " Underlying model relationship is unchanged.";
 
     /**
-     * How many attached connections go with the object, and how firmly that is known.
+     * What goes with the object, counted per kind (nested view objects, attached connections), and
+     * how firmly that is known.
      *
      * <p>The list is collected when the call is made. An applied removal runs at once, against the
      * same view, so its count is a fact; a stored proposal re-prepares on approval, so the walk runs
@@ -2262,15 +2182,14 @@ public class ViewPlacementHandler {
      * any connection an earlier operation of the batch drew to the object, so a count stated now
      * could be short: the queued arm states none.</p>
      */
-    private static String removedCascadeNote(int cascadeCount, DispatchArm arm) {
-        if (cascadeCount == 0) {
+    private static String removedCascadeNote(String cascadeCounts, DispatchArm arm) {
+        if (cascadeCounts.isEmpty()) {
             return "";
         }
-        String plural = " (" + cascadeCount + " connection" + (cascadeCount > 1 ? "s" : "");
         return switch (arm) {
-            case APPLIED -> plural + " also removed)";
+            case APPLIED -> " (" + cascadeCounts + " also removed)";
             case QUEUED -> "";
-            case AWAITING_APPROVAL -> plural + " will also be removed, re-counted on approval)";
+            case AWAITING_APPROVAL -> " (" + cascadeCounts + " will also be removed, re-counted on approval)";
         };
     }
 
@@ -2390,10 +2309,7 @@ public class ViewPlacementHandler {
             return List.of();
         }
         RemovedKind kind = removedKind(dto.removedObjectType());
-        int cascadeCount = dto.cascadeRemovedConnectionIds() != null
-                ? dto.cascadeRemovedConnectionIds().size() : 0;
-        String note = "viewObject".equals(dto.removedObjectType())
-                ? removedCascadeNote(cascadeCount, arm) : "";
+        String note = removedCascadeNote(dto.cascadeCounts(), arm);
         return List.of(
                 removedObjectStep(kind, note, arm),
                 removedInspectStep(arm),
@@ -2616,10 +2532,11 @@ public class ViewPlacementHandler {
 
         Map<String, Object> posHeightProp = new LinkedHashMap<>();
         posHeightProp.put("type", "integer");
-        posHeightProp.put("description", "New height (omit to keep current). "
-                + "EXCEPTION for a note: omitting height while supplying width re-fits the height "
-                + "to the wrapped text, exactly as update-view-object does — the same rule reaches "
-                + "a note through whichever tool changes its wrap.");
+        posHeightProp.put("description",
+                "New height (omit to keep current). EXCEPTION for a note: omitting height while supplying "
+                + "width re-fits the height to the wrapped text, exactly as update-view-object does — the same "
+                + "rule reaches a note through whichever tool changes its wrap. A height that cuts a note's "
+                + "text raises NOTE_HEIGHT_TOO_SMALL, with requiredHeight, in structuredWarnings.");
 
         Map<String, Object> posItemProps = new LinkedHashMap<>();
         posItemProps.put("viewObjectId", posViewObjectIdProp);
@@ -2658,9 +2575,9 @@ public class ViewPlacementHandler {
         Map<String, Object> bendpointsProp = new LinkedHashMap<>();
         bendpointsProp.put("type", "array");
         bendpointsProp.put("description",
-                "Relative bendpoints (mutually exclusive with absoluteBendpoints). "
-                        + "An empty array clears the route (straight line), as does an entry naming "
-                        + "neither key; a value that is not an array of bendpoints is refused.");
+                "Relative bendpoints (mutually exclusive with absoluteBendpoints). An empty array clears the "
+                + "route (straight line), as does an entry naming neither key; a value that is not an array of "
+                + "bendpoints is refused.");
         bendpointsProp.put("items", bpItemSchema);
 
         // absoluteBendpoints sub-schema
@@ -2716,61 +2633,48 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("apply-positions")
-                .description("[Mutation] Apply a complete visual layout to a view as a single "
-                        + "atomic operation. Repositions elements/groups/notes and updates "
-                        + "connection bendpoints with up to 10,000 total entries (vs bulk-mutate's "
-                        + "150-operation limit). All changes form a single undo unit in Archi. "
-                        + "Requires viewId. Optional: positions (array of viewObjectId with "
-                        + "x/y/width/height), connections (array of viewConnectionId with "
-                        + "bendpoints or absoluteBendpoints). Absolute bendpoints are converted "
-                        + "against where each connection's ends are after this call's positions, "
-                        + "and in a batch any earlier queued change, have been applied. A connection "
-                        + "added earlier in the same batch has no ends until it is committed, so it "
-                        + "cannot take absoluteBendpoints until then; give its route on "
-                        + "add-connection-to-view instead. "
-                        + "At least one of positions or "
-                        + "connections must be provided. All-or-nothing: if any entry fails "
-                        + "validation, no changes are applied. Validation does not stop at the "
-                        + "first bad entry: every entry failing the same check is listed in a "
-                        + "'failed' array, each naming the array it came from, its index in that "
-                        + "array and its own errorCode — those per-entry codes are the authority, "
-                        + "since the single code on the error describes the first failure only. Rows "
-                        + "do not repeat what they share: a long ending common to every row of one "
-                        + "error code is published once beside the array — in 'messages' and "
-                        + "'corrections', keyed by that error code — and the row names it with "
-                        + "'messageRef' or 'correctionRef'. A split row keeps its own head under the "
-                        + "field's own name, so head followed by the shared string is the whole value; "
-                        + "a row that shares the WHOLE of its suggestedCorrection carries "
-                        + "'correctionRef' and no 'suggestedCorrection' at all, so resolve the "
-                        + "reference rather than reading that row as having no remedy. "
-                        + "Unreadable entry shapes are checked before ids are resolved, so a "
-                        + "payload with both kinds of defect reports the shapes first and the "
-                        + "unresolvable ids on the next call. "
-                        + "CONTAINERS GROW: a position that pushes an object past the bounds of the "
-                        + "container it sits in re-fits that container, and every ancestor above it, and "
-                        + "carries any object anchored to something the call repositions along with it. "
-                        + "Each container is measured ONCE per call against what the same call has already "
-                        + "decided about it, so two entries needing different axes of the same group both "
-                        + "survive and the order they arrive in does not change the result. Those re-fits are "
-                        + "committed AFTER every position lands. A container that also has its own entry in "
-                        + "'positions' takes its re-fit into that entry: asking for it SMALLER than its children "
-                        + "need loses to the fit — the canvas cannot show a container clipping its own contents — "
-                        + "but it still lands where the entry puts it, and a side asked BIGGER keeps that size. "
-                        + "The response "
-                        + "reports counts only — it does NOT return the geometry those containers ended at, "
-                        + "so re-read with get-view-contents before computing anything from a container's size. "
-                        + "SPECULATIVE EXECUTION: "
-                        + "To preview layout quality, apply layout → assess-layout → "
-                        + "undo if unsatisfied. No dry-run needed — undo is cheap and instant. "
-                        + "ORDERING: applying positions to a view that has already been routed leaves the stored "
-                        + "bendpoints anchored to bounds that have since moved, and the drawn polyline shears away "
-                        + "from the stored one — worst at its first and last bendpoint. Re-run "
-                        + "auto-route-connections after such a call and confirm assess-layout reports "
-                        + "anchorDriftCount back at zero. "
-                        + "Related: get-view-contents (get current layout and IDs), "
-                        + "bulk-mutate (general mutations), update-view-object (single "
-                        + "element), update-view-connection (single connection), undo "
-                        + "(roll back if unsatisfied).")
+                .description("[Mutation] Apply a complete visual layout to a view as a single atomic operation."
+                        + ResourceHandler.toolTopicPointer("apply-positions")
+                        + " Repositions elements/groups/notes and updates connection bendpoints with up to 10,000 "
+                        + "total entries (vs bulk-mutate's 150-operation limit). All changes form a single undo unit "
+                        + "in Archi. Requires viewId. Optional: positions (array of viewObjectId with "
+                        + "x/y/width/height), connections (array of viewConnectionId with bendpoints or "
+                        + "absoluteBendpoints). Absolute bendpoints are converted against where each connection's ends "
+                        + "are after this call's positions, and in a batch any earlier queued change, have been "
+                        + "applied. A connection added earlier in the same batch has no ends until it is committed, so "
+                        + "it cannot take absoluteBendpoints until then; give its route on add-connection-to-view "
+                        + "instead. At least one of positions or connections must be provided. All-or-nothing: if any "
+                        + "entry fails validation, no changes are applied. Validation does not stop at the first bad "
+                        + "entry: every entry failing the same check is listed in a 'failed' array, each naming the "
+                        + "array it came from, its index in that array and its own errorCode — those per-entry codes "
+                        + "are the authority, since the single code on the error describes the first failure only. "
+                        + "Rows do not repeat what they share: a long ending common to every row of one error code is "
+                        + "published once beside the array — in 'messages' and 'corrections', keyed by that error code "
+                        + "— and the row names it with 'messageRef' or 'correctionRef'. A split row keeps its own head "
+                        + "under the field's own name, so head followed by the shared string is the whole value; a row "
+                        + "that shares the WHOLE of its suggestedCorrection carries 'correctionRef' and no "
+                        + "'suggestedCorrection' at all, so resolve the reference rather than reading that row as "
+                        + "having no remedy. Unreadable entry shapes are checked before ids are resolved, so a payload "
+                        + "with both kinds of defect reports the shapes first and the unresolvable ids on the next "
+                        + "call. CONTAINERS GROW: a position that pushes an object past the bounds of the container it "
+                        + "sits in re-fits that container, and every ancestor above it, and carries any object "
+                        + "anchored to something the call repositions along with it. Each container is measured ONCE "
+                        + "per call against what the same call has already decided about it, so two entries needing "
+                        + "different axes of the same group both survive and the order they arrive in does not change "
+                        + "the result. Those re-fits are committed AFTER every position lands. A container that also "
+                        + "has its own entry in 'positions' takes its re-fit into that entry: asking for it SMALLER "
+                        + "than its children need loses to the fit — the canvas cannot show a container clipping its "
+                        + "own contents — but it still lands where the entry puts it, and a side asked BIGGER keeps "
+                        + "that size. The response's movedObjects names every object it placed and every container it "
+                        + "re-fitted, at the rectangle each landed at. SPECULATIVE EXECUTION: To preview layout quality, apply "
+                        + "layout → assess-layout → undo if unsatisfied. No dry-run needed — undo is cheap and "
+                        + "instant. ORDERING: applying positions to a view that has already been routed leaves the "
+                        + "stored bendpoints anchored to bounds that have since moved, and the drawn polyline shears "
+                        + "away from the stored one — worst at its first and last bendpoint. Re-run "
+                        + "auto-route-connections after such a call and confirm assess-layout reports anchorDriftCount "
+                        + "back at zero. Related: get-view-contents (get current layout and IDs), bulk-mutate (general "
+                        + "mutations), update-view-object (single element), update-view-connection (single "
+                        + "connection), undo (roll back if unsatisfied).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -2794,6 +2698,7 @@ public class ViewPlacementHandler {
             // Both arrays are read before either is judged. A caller must not have to fix the
             // positions array to discover that the connections array is wrong too, and a shape
             // failure in one entry must not hide the other entries beside it.
+            LayoutOperationLimit.requireRaw(args, "positions", "connections"); // before any entry is read
             LayoutValidationFailures failures = new LayoutValidationFailures();
             List<ViewPositionSpec> positions = parsePositions(args, failures);
             List<ViewConnectionSpec> connections = parseConnections(args, failures);
@@ -3121,39 +3026,36 @@ public class ViewPlacementHandler {
         Map<String, Object> includeViolatorIdsProp = new LinkedHashMap<>();
         includeViolatorIdsProp.put("type", "boolean");
         includeViolatorIdsProp.put("description",
-                "If true, includes a violatorIds map with per-metric visual object IDs "
-                + "of elements/connections that violate each metric. Enables targeted "
-                + "surgical fixes instead of global re-layout. Covers: overlaps (both "
-                + "element IDs), passThroughs (connection IDs, cross-element and own-end), "
-                + "coincidentSegments (connection IDs), nonOrthogonalTerminals (connection "
-                + "IDs, the whole flagged population) plus its two disjoint halves "
-                + "nonOrthogonalTerminalsZeroBendpoint (straight lines between two element "
-                + "centres, no route to preserve) and nonOrthogonalTerminalsRouted (connections "
-                + "carrying stored bendpoints, the half to pass to auto-route-connections as "
-                + "connectionIds), boundaryViolations (child element IDs). Crossings excluded "
-                + "(emergent property, not per-connection fixable). Empty metrics omitted. "
-                + "Default: false.");
+                "If true, includes a violatorIds map with per-metric visual object IDs of "
+                + "elements/connections that violate each metric. Crossings excluded (emergent property, not "
+                + "per-connection fixable). Empty metrics omitted.\nVIOLATOR IDS (opt-in via "
+                + "includeViolatorIds=true): Crossings excluded — use auto-route-connections for crossing "
+                + "reduction. Empty metrics omitted from map.");
 
         Map<String, Object> scopeProp = new LinkedHashMap<>();
         scopeProp.put("type", "string");
         scopeProp.put("enum", List.of("single", "all-views"));
         scopeProp.put("default", "single");
         scopeProp.put("description",
-                "Assessment scope. 'single' (default) assesses the one view named by "
-                + "viewId and returns the full assessment. 'all-views' assesses every "
-                + "diagram in the model and returns a compact per-view map (keyed by view "
-                + "id) of {name, overallRating, overallExcludingAcceptedCosmetics, "
-                + "elementCount, connectionCount, overlapCount, cousinOverlapCount, "
-                + "ownIconOverLabelCount, boundaryViolationCount, "
-                + "parentLabelObscuredCount, "
-                + "nonOrthogonalTerminalCount, crossElementPassThroughCount, "
-                + "ownEndpointPassThroughCount, "
-                + "contextualPartialDimensions} — one cheap overview call instead of one full "
-                + "payload per view. The contextualPartialDimensions list names the dimensions "
-                + "that view's "
-                + "run could not fully examine, so the counts beside it are honestly zero yet "
-                + "certify nothing; it is ALWAYS present, and empty means nothing was left "
-                + "unexamined. The viewId argument is ignored when scope is 'all-views'.");
+                "Assessment scope. The contextualPartialDimensions list names the dimensions that view's run "
+                + "could not fully examine, so the counts beside it are honestly zero yet certify nothing; it "
+                + "is ALWAYS present, and empty means nothing was left unexamined. The viewId argument is "
+                + "ignored when scope is 'all-views'. With scope='all-views', viewId is ignored and the result "
+                + "is a compact map keyed by view id — each value {name, overallRating, "
+                + "overallExcludingAcceptedCosmetics, elementCount, connectionCount, overlapCount, "
+                + "cousinOverlapCount, ownIconOverLabelCount, boundaryViolationCount, "
+                + "parentLabelObscuredCount, nonOrthogonalTerminalCount, crossElementPassThroughCount, "
+                + "ownEndpointPassThroughCount, contextualPartialDimensions} — for a one-call overview of "
+                + "every diagram (e.g. a final close-out sweep). It omits violatorIds, descriptions, and the "
+                + "per-metric breakdown; drill into any view that rates 'fair'/'poor' with a single-scope call "
+                + "for the full assessment. `ownIconOverLabelCount` is carried because it contributes to no "
+                + "rating, so a view can read 'excellent' while carrying it — drill into a non-zero count "
+                + "whatever the rating says. `contextualPartialDimensions` is carried for the reason that "
+                + "matters most to a close-out sweep: it names the dimensions that view's run could not fully "
+                + "examine, so every zero beside it on that view is honest but proves nothing. It lists only "
+                + "the CONTEXTUAL downgrades — the permanent `partial` declarations and the standing "
+                + "`not-checked` are present on every run and are read from the full `coverage` map with a "
+                + "single-scope call.");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("viewId", viewIdProp);
@@ -3167,669 +3069,210 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("assess-layout")
-                .description("Assess the layout quality of a view with objective metrics. "
-                        + "Returns overlap count, edge crossing count, average element spacing, "
-                        + "alignment score (0-100), crossingsPerConnection density, and overall "
-                        + "quality rating (poor/fair/good/excellent). Includes `ratingBreakdown` "
-                        + "showing each metric's individual contribution to the rating — use this "
-                        + "to understand WHY the rating is what it is and which metric to fix. "
-                        + "Also detects boundary violations (elements outside their parent "
-                        + "container, which may be a group or another element), "
-                        + "connection pass-throughs (connections crossing unrelated elements), "
-                        + "and off-canvas warnings. "
-                        + "Use before and after any mutation to measure improvement. "
-                        + "PRECONDITIONS: the response carries `unsizedHubs` — every element whose connection "
-                        + "count is above the fan-out gate and whose box is below the absolute floor for that "
-                        + "count (300 + 10 × max(0, count − 7) wide, 250 + 8 × max(0, count − 7) tall), with the "
-                        + "element and view-object ids, the name, the count, the box it has and the box it needs. "
-                        + "This is the FLOOR, not detect-hub-elements' sizing suggestion, which grows off the "
-                        + "element's current size and so can never be satisfied. It answers on a view with no "
-                        + "stored routing — where hubPortQualityScore is vacuously 1.0 and cannot — so it is the "
-                        + "one signal available while sizing a hub is still free, before the first "
-                        + "auto-route-connections. It feeds no rating: no breakdown entry, no tier. "
-                        + "SPECULATIVE WORKFLOW: apply mutation → assess-layout → undo if "
-                        + "unsatisfied → adjust parameters → retry. This is the recommended "
-                        + "way to 'preview' layout or routing changes without needing a dry-run. "
-                        + "Related: auto-layout-and-route (automatic ELK layout + routing), auto-route-connections "
-                        + "(routing), adjust-view-spacing (inflate spacing and re-route in "
-                        + "one call), undo (roll back if unsatisfied), get-view-contents "
-                        + "(inspect elements), export-view (visual verification).\n\n"
-                        + "Overlap metrics distinguish between `overlapCount` (same-parent "
-                        + "overlaps: two children of one container, or two top-level objects, "
-                        + "which count as siblings of each other) and `containmentOverlaps` "
-                        + "(expected overlaps from ancestor-descendant containment, e.g., "
-                        + "elements inside groups). Only same-parent overlaps affect the quality "
-                        + "rating and trigger suggestions.\n\n"
-                        + "A CROSS-BRANCH overlap — two objects in different containers with no "
-                        + "ancestor relationship between them — is deliberately NOT counted by "
-                        + "`overlapCount` under those two objects' own names, but it is never "
-                        + "thereby hidden. If both objects sit inside their containers, then "
-                        + "those containers overlap too and `overlapCount` reports the container "
-                        + "pair; if one object escaped its container instead, "
-                        + "`boundaryViolationCount` reports the escape. Either way the view is rated "
-                        + "on it. `cousinOverlapCount` (with `cousinOverlaps`) counts EVERY "
-                        + "overlapping cross-branch pair, so the two objects a reader sees "
-                        + "colliding are named among them — which `overlapCount` cannot do, since "
-                        + "it reports their containers instead. Read it as a list of pairs to "
-                        + "inspect, not as a count of distinct visible collisions: one collision "
-                        + "between two nested objects usually yields several pairs, because each "
-                        + "object also overlaps the other's container. It is informational and "
-                        + "never affects the rating. Reposition one object of each pair to "
-                        + "separate them; where the two belong under one parent, nesting them "
-                        + "there also brings the overlap under `overlapCount`, which IS rated. "
-                        + "Both `cousinOverlaps` and "
-                        + "`boundaryViolations` are description lists capped at 10 entries, so "
-                        + "on a badly broken view each is shorter than its own count — use "
-                        + "`cousinOverlapCount` and `boundaryViolationCount` as the counts, and "
-                        + "`includeViolatorIds=true` to enumerate the objects behind them past "
-                        + "the cap.\n\n"
-                        + "The overall rating uses the two-dimensional M6 severity-tiered model "
-                        + "(worse of a layout tier and a routing tier). Routing: Tier-1R (critical: "
-                        + "passThroughs, interiorTerminations, zigzags, coincidentSegments) can produce "
-                        + "'poor'; Tier-2R (cap 'fair': nonOrthogonalTerminals, nonOrthogonalInteriorSegments, "
-                        + "offFaceParallelTerminals, connectionEdgeCoincidence, hubPortQuality, "
-                        + "labelOverlaps, labelTruncations) — connectionEdgeCoincidence escalates to "
-                        + "Tier-1R once its count reaches 7, so an eye-obvious hug-storm can drive "
-                        + "'poor' instead of being masked at 'fair'; "
-                        + "Tier-3R (cap 'good': edgeCrossings, connectionThroughNote). Layout: Tier-1L "
+                .description("Assess the layout quality of a view with objective metrics."
+                        + ResourceHandler.toolTopicPointer("assess-layout")
+                        + "\n"
+                        + "The overall rating uses the two-dimensional M6 severity-tiered model (worse of a layout "
+                        + "tier and a routing tier). Routing: Tier-1R (critical: passThroughs, "
+                        + "interiorTerminations, zigzags, coincidentSegments) can produce 'poor'; Tier-2R (cap "
+                        + "'fair': nonOrthogonalTerminals, nonOrthogonalInteriorSegments, "
+                        + "offFaceParallelTerminals, connectionEdgeCoincidence, hubPortQuality, labelOverlaps, "
+                        + "labelTruncations) — connectionEdgeCoincidence escalates to Tier-1R once its count "
+                        + "reaches 7, so an eye-obvious hug-storm can drive 'poor' instead of being masked at "
+                        + "'fair'; Tier-3R (cap 'good': edgeCrossings, connectionThroughNote, "
+                        + "connectionThroughTitle). Layout: Tier-1L "
                         + "(critical: overlaps, boundaryViolations, parentLabelObscured) can produce 'poor'; "
-                        + "Tier-2L (cap 'fair': spacing, offCanvas, hubNeighbourCrowding); Tier-3L (cap "
-                        + "'good': alignment). The `ratingBreakdown` map shows per-metric ratings. When "
-                        + "edgeCrossings measures 'fair' or 'poor' and is the only metric holding the "
-                        + "view at 'good', a suggestion says so, with the crossing count and the "
-                        + "crossings per connection, because the 'good' headline cannot show it.\n\n"
-                        + "SUGGESTION ORDER: on a RATED view, `suggestions` is ordered by measured "
-                        + "severity, not by the order the checks run in. Any large-view "
-                        + "performance warning comes first because it qualifies the whole "
-                        + "assessment; then every sentence a rated metric ranks, worst CAPPED "
-                        + "CONTRIBUTION first; then the sentences no rated metric ranks, in the "
-                        + "order the checks produced them; and last the closing disclosures (a "
-                        + "finding no sentence explained, the coverage-scoped verdict, and any "
-                        + "dimension this run could not fully examine). Each rated sentence ends "
-                        + "with a clause naming its metric, the tier band that metric sits in, "
-                        + "what that band caps its contribution at, and whether it is one of the "
-                        + "metrics holding this view where it is — a tier CAPS a contribution and "
-                        + "does not pin it, so a cap-'fair' metric sitting at 'good' says so and "
-                        + "is not the limiter. Read the clauses rather than the position alone: "
-                        + "the ordering ranks the sentences that EXIST, and SEVERAL METRICS EMIT "
-                        + "A SENTENCE ONLY PAST A REMEDY THRESHOLD of their own — `edgeCrossings`, "
-                        + "`spacing` and `alignment` among them — so a metric can be "
-                        + "non-`pass` in "
-                        + "`ratingBreakdown` and put no sentence in the list for the ordering to "
-                        + "rank. Every rating-bearing metric that has no such threshold, "
-                        + "`passThroughs` and `hubNeighbourCrowding` included, emits its sentence "
-                        + "whenever it fires. `ratingBreakdown` is the complete per-metric record "
-                        + "and is where to confirm what holds a view down. A DEGENERATE view (at "
-                        + "most one object) is not rated, so its "
-                        + "suggestions are neither ordered nor annotated — they are emitted in "
-                        + "detection order with no clause, and there is no limiter to name. Where "
-                        + "auto-layout-and-route and adjust-view-spacing republish this list they "
-                        + "republish it exactly as assess-layout built it, so both the ordering "
-                        + "and the clauses reach them under the same conditions.\n\n"
-                        + "DE-NOISED HEADLINE: `ratingBreakdown` also carries "
-                        + "`overallExcludingAcceptedCosmetics` — the same overall rating recomputed with "
-                        + "the `nonOrthogonalTerminals` contribution removed. Diagonal terminal segments "
-                        + "are the straight-line signature of ELK auto-layout and routinely push an "
-                        + "otherwise-clean view to 'fair'. Compare the two: when `overallRating` is 'fair' "
-                        + "but `overallExcludingAcceptedCosmetics` is 'good'/'excellent', the 'fair' is "
-                        + "terminal cosmetics only (run auto-route-connections mode='terminals-only' to "
-                        + "clear it, or accept it); when the two are EQUAL, the rating reflects a real "
-                        + "routing/layout defect to fix. It is a floor, never a lift — it can only equal "
-                        + "or improve `overallRating`, never worsen it. "
-                        + "The carve-out is not something you switch on, and there is no field that "
-                        + "reports whether it ran: `overallExcludingAcceptedCosmetics` is on every "
-                        + "response, and `ratingBreakdown.nonOrthogonalTerminals` keeps its LIVE value "
-                        + "because the neutralisation happens on a copy — so a 'poor' there beside an "
-                        + "`overallExcludingAcceptedCosmetics` no worse than `overallRating` is the "
-                        + "recompute having RUN, not having been skipped. "
-                        + "So when the two are equal and the rating is still capped, the terminals are "
-                        + "not the cause and iterating on them cannot move the headline: read the rest "
-                        + "of `ratingBreakdown` and act on whichever metric is still below pass. A "
-                        + "Tier-2R or Tier-2L metric rated 'fair' or 'poor' holds the rating at "
-                        + "'fair' on its own, so one is enough to keep it there with the terminals "
-                        + "already excluded — but a tier CAPS its contribution, it does not pin it, so "
-                        + "a Tier-2 metric sitting at 'good' leaves the rating at 'good'. "
-                        + "The carve-out covers exactly one metric — `nonOrthogonalTerminals` — and only "
-                        + "its ROUTING-tier contribution: the layout tier is recomputed from the "
-                        + "untouched breakdown, so a layout defect holds the headline whatever the "
-                        + "terminals do.\n\n"
-                        + "Edge crossing rating is lenient for grouped views: when containers with "
-                        + "inter-container connections are present and crossings are the main issue "
-                        + "(zero overlaps, good alignment, pass-throughs <= 3), crossings get a "
-                        + "one-tier boost — cross-container edge crossings are topologically unavoidable. "
-                        + "`hasGroups` reports whether this applies, and it counts BOTH container kinds: "
-                        + "a native group from add-group-to-view and an ArchiMate Grouping element placed "
-                        + "by add-to-view. Every group-aware metric, suggestion and nextStep here reads "
-                        + "it that way, because the group-aware remedies work on either.\n\n"
-                        + "`coincidentSegmentCount` reports overlapping connection route segments "
-                        + "— connections sharing identical path segments that visually overlap. "
-                        + "Rated as a Tier 1 (critical) metric in the quality breakdown. "
-                        + "Increase element spacing or re-run auto-route-connections to fix.\n\n"
-                        + "PERCEPTION-ALIGNED METRICS (supplements to the legacy 8-metric set above): "
-                        + "`interiorTerminationCount` (M2) flags connections terminating inside an "
-                        + "element body rather than on its perimeter face. "
-                        + "`zigzagCount` (M3) flags route shapes that backtrack or zigzag along an axis. "
-                        + "`connectionEdgeCoincidenceCount` (M4) flags connection-vs-element-edge "
-                        + "coincidence (separate from the legacy connection-vs-connection "
-                        + "`coincidentSegmentCount`); it counts CONNECTIONS that hug at least one "
-                        + "element edge (stops at the first graze) and is the rating-bearing tally. "
-                        + "`edgeCoincidenceGrazedElementCount` is the informational companion that "
-                        + "enumerates EVERY distinct (connection, element) graze — a single trunk "
-                        + "hugging three element edges contributes 3 here but 1 to "
-                        + "`connectionEdgeCoincidenceCount`; the grazed element IDs are listed under "
-                        + "the `edgeCoincidenceGrazedElements` violator key. Note the count sums "
-                        + "distinct grazed elements PER CONNECTION (one element grazed by two "
-                        + "different connections counts twice), whereas the "
-                        + "`edgeCoincidenceGrazedElements` ID set is deduplicated view-wide — so the "
-                        + "set can be smaller than the count; do not use the set size as the count. "
-                        + "`hubPortQualityScore` (M5) is a 0–1 score measuring port distribution "
-                        + "evenness across hub-element faces (1.0 = perfectly distributed, "
-                        + "0.18 = catastrophic 1-slot-for-7-connections). When this score is below "
-                        + "0.5, run detect-hub-elements and resize the violating hubs via "
-                        + "update-view-object. "
-                        + "`corridorUtilisationScore` (R8) is a 0–1 score measuring multi-occupant "
-                        + "corridor occupancy/spread — how widely two or more parallel routes sharing "
-                        + "a wall-pair fan out across the available corridor width. It does NOT "
-                        + "measure whether a single route sits centred in its corridor versus hugs an "
-                        + "edge: a single-occupant corridor is skipped (a view with no multi-occupant "
-                        + "corridor scores 1.0 vacuously) and multi-occupant wall-hugging clamps to "
-                        + "1.0 (edge-hugging surfaces via the edge-coincidence metric, not here). A "
-                        + "perfect 1.0 therefore does NOT certify route centring — see the "
-                        + "`corridorCentering` coverage dimension (not-checked) and render-verify. "
-                        + "M1 (`nonOrthogonalTerminalCount`) tests the end segment Archi draws: an end "
-                        + "bendpoint level with an element face gets a stub at right angles to that "
-                        + "face, which is never counted, so only a bendpoint off a corner can give a "
-                        + "diagonal end (measured from the corner, where Archi anchors a plain "
-                        + "rectangle), and one under 3px is ignored as invisible; a connection with "
-                        + "no bendpoints is tested on the line Archi draws, straight when the two "
-                        + "elements overlap on one axis and corner to corner when they overlap on "
-                        + "neither. Not modelled: a rounded shape (most Services, Processes, "
-                        + "Functions, Interactions and Events, a service pill, a Value ellipse) "
-                        + "attaches an end off a corner, or one level with a face near its edge, on "
-                        + "its curved corner, 3px to 10px in on the common rounded box and more on "
-                        + "a pill or an ellipse. "
-                        + "M6 reports a two-dimensional `(layoutTier, routingTier)` rating that "
-                        + "decouples layout quality from routing quality so a poor-routing fix "
-                        + "doesn't drag a strong-layout view's tier. "
-                        + "`parallelConnectionGap` is the 5th perception-aligned metric — it "
-                        + "measures how close together parallel connection segments are at the "
-                        + "worst tail of the per-axis distribution. The primary signal "
-                        + "`vAxisParallelGapP10` (10th-percentile V-axis parallel gap in pixels) "
-                        + "anchors against an ArchiMate manual-routed reference at 13.30 ± 0.5; "
-                        + "the secondary signal `vAxisParallelGapNarrow25Count` counts V-axis "
-                        + "segments below 25 px gap (more = worse), and "
-                        + "`hAxisParallelGapNarrow25Count` is the same count on the H axis. "
-                        + "Currently INFORMATIONAL "
-                        + "(no rating impact) — narrow-corridor regressions show up as "
-                        + "`vAxisParallelGapP10` drops vs the baseline. Convenience spacing "
-                        + "tools cannot mitigate a narrow-corridor floor; if `vAxisParallelGapP10` "
-                        + "is persistently low, redesign topology (reduce hub fan-out / split the "
-                        + "view) or apply manual bendpoint surgery via update-view-connection. "
-                        + "Full per-axis detail (mean/min/p10/narrowGapCount@{15,25,40} for V and "
-                        + "H axes) is in `parallelConnectionGapDetail` when "
-                        + "`includeViolatorIds=true`.\n\n"
-                        + "`contentBounds` returns the axis-aligned bounding box ({x, y, width, height}) "
-                        + "of all visual content (elements, groups, notes) in absolute canvas coordinates. "
-                        + "Use this for safe placement calculations — e.g., place a title note at "
-                        + "(contentBounds.x, contentBounds.y - 40) without inspecting individual elements. "
-                        + "Null/omitted on empty views.\n\n"
-                        + "RATING-AFFECTING DETECTIONS: "
-                        + "`labelTruncationCount` / `labelTruncations` — elements whose label text "
-                        + "exceeds the available display width (element width minus type-icon area). "
-                        + "Since M6 a nonzero count caps routingTier at 'fair' (Tier-2R). "
-                        + "Use resize-elements-to-fit or increase element width to fix. "
-                        + "`parentLabelObscuredCount` / `parentLabelObscuredDescriptions` — parent "
-                        + "elements (groups) whose label text area is overlapped by the topmost child. "
-                        + "Since M6 a nonzero count drops layoutTier to 'poor' and vetoes the overall rating (Tier-1L), "
-                        + "so fix it before a view can rate 'good'. "
-                        + "Move children down or increase parent top padding. "
-                        + "The band tested is the one that RENDERS - one label line, two when the "
-                        + "name is too wide for the box and wraps, and never deeper than the parent "
-                        + "itself, because Archi clips a figure's contents to the figure. So a child "
-                        + "sitting at or below its parent's bottom edge is NOT counted here; a "
-                        + "child with any height is reported by `boundaryViolationCount` instead, "
-                        + "which describes it correctly, and both are Tier-1L, so a view is not "
-                        + "rated any better for it - move the child back inside the parent and clear "
-                        + "of its title. The one gap: a ZERO-height child sitting exactly on the "
-                        + "parent's bottom edge draws nothing and is reported by neither metric, so "
-                        + "do not read a clean pair of counts as proof no such object exists. "
-                        + "`hubNeighbourClearanceMin` — the smallest clearance (px) between a hub "
-                        + "element's edge and the row of spoke neighbours packed against it (measured "
-                        + "only on a hub face carrying >= 3 overlapping spoke neighbours; -1.0 = no "
-                        + "measurable hub). A value at/above 0 and below the 60 px crowding floor caps "
-                        + "layoutTier at 'fair' so a hub enlarged until it crowds its neighbours cannot "
-                        + "rate 'good'; the -1.0 sentinel and clearances at/above the floor have no "
-                        + "rating impact. This is orthogonal to hubPortQualityScore (which scores port "
-                        + "DISTRIBUTION, not the room the enlarged box leaves for neighbours), so a hub "
-                        + "can max hubPortQuality yet still crowd. On a near-saturated container-nested-"
-                        + "hub view, nextSteps emits a single diagnostic resize-vs-reposition step gated "
-                        + "on this clearance instead of generic spacing inflation. "
-                        + "`connectionThroughNoteCount` / `connectionThroughNoteDescriptions` — "
-                        + "connections whose route passes straight through a Note's box or an "
-                        + "element's rendered image rectangle (the \"line runs through the caption/"
-                        + "legend\" defect). Any nonzero count contributes to `routingRating` "
-                        + "(cap-good, Tier-3R): a line through a note/image is always jarring to the "
-                        + "reader, so a single crossing nudges the routing tier to 'good' (binary "
-                        + "presence — one crossing and several both rate 'good', never worse). "
-                        + "For NOTE crossings you do not have to come here to find them: "
-                        + "auto-route-connections already named them on the call that applied the "
-                        + "route, in a CONNECTION_ROUTED_THROUGH_NOTE structured warning carrying "
-                        + "the note ids. Both use the same geometry, so the two always agree — but "
-                        + "this count also covers element-embedded IMAGES, which that warning does "
-                        + "not, so a count higher than the routing call reported means an image. "
-                        + "Counted per connection×visual. Notes are excluded from the element "
-                        + "pass-through scoring set, so it catches note clutter the box-based "
-                        + "`connectionPassThroughs` (Tier-1R) misses. For image-bearing elements it "
-                        + "tests the rendered image RECTANGLE, which is clipped to the element box — "
-                        + "an image never renders outside its element — so a route through an "
-                        + "element's image also crosses that element's box; where a route trips both, "
-                        + "the routing tier takes the max so the Tier-1R "
-                        + "pass-through dominates (no double penalty). A visual on a connection's own "
-                        + "endpoint/container is not flagged. Reroute the connection or move the "
-                        + "note/image clear.\n\n"
-                        + "INFORMATIONAL DETECTIONS (no rating impact): each is NAMED IN "
-                        + "`suggestions` on any run where its count is nonzero, carrying the count, "
-                        + "the remedy quoted below, and a pointer to the description field or "
-                        + "violator key that lists the objects — plus the shortfall and its size "
-                        + "where the count outruns the 10-entry description cap and no violator key "
-                        + "can recover the rest. A finding that no suggestion accounted for is named "
-                        + "by a terminal disclosure instead, inline with its count, whether or not "
-                        + "other defects were reported. Being informational governs the rating, not "
-                        + "the prose. "
-                        + "`imageSiblingOverlapCount` / `imageSiblingOverlapDescriptions` — elements "
-                        + "whose image area (custom image or specialization icon, sized from its true "
-                        + "rendered dimensions) is overlapped by a sibling element. "
-                        + "Increase element spacing, reposition the image, or shrink the icon. "
-                        + "`overlayIconCollisionCount` / `overlayIconCollisionDescriptions` — the "
-                        + "containment companion: an element's overlay icon colliding with the icon "
-                        + "of an element that contains it (e.g. a nested cluster and its zone both "
-                        + "carrying a bottom-left icon). Ordinary nesting is not flagged — only "
-                        + "icon-on-icon. Move the nested element, put one icon in a different "
-                        + "corner, or shrink it. "
-                        + "`ownIconOverLabelCount` / `ownIconOverLabelDescriptions` — the third "
-                        + "icon axis: an element's OWN icon drawn on top of its OWN title "
-                        + "(a large specialization glyph burying the element name on a narrow box). "
-                        + "The two counts above compare an icon against other elements' geometry, "
-                        + "so neither can see this. Where the title sits is read from the element "
-                        + "itself on BOTH axes — horizontally from its own `textAlignment`, "
-                        + "vertically from its own `verticalTextAlignment` — so a title centred or "
-                        + "footed in its box is tested where it actually renders rather than at the "
-                        + "top. The remedy depends on the alignment and each description names the "
-                        + "one it found: widen the element, move the icon to a corner that title "
-                        + "does not reach, or change the object's `textAlignment` or "
-                        + "`verticalTextAlignment`. "
-                        // Kept on one line: this phrase is asserted verbatim against this source
-                        // text, and a concatenation boundary inside it reads as absent.
-                        + "Both alignments are properties of the VIEW OBJECT, not of the model element, so the fix must be repeated on every view that shows the element"
-                        + " — correcting one view leaves the others colliding. "
-                        + "An object whose title width could NOT be measured is not examined at all "
-                        + "— a visual Group (never measured), or an element whose text measurement "
-                        + "failed. A view holding one reports this dimension as "
-                        + "`partial` in `coverage`, meaning the zero is 'not examined' rather than "
-                        + "'clean' — verify those objects against the render. "
-                        + "`noteOverlapCount` / `noteOverlapDescriptions` — notes whose box overlaps "
-                        + "an element or a group (the \"sticky note dropped on top of the diagram\" "
-                        + "defect). "
-                        + "A note NESTED inside a container is not flagged: a note whose parent is the "
-                        + "container it sits in is deliberate placement, not a collision. Counted per "
-                        + "(note, object) PAIR, so one note lying across three elements reports 3, not "
-                        + "1 — the count can exceed the number of notes on the view. Move the note "
-                        + "clear with update-view-object, or nest it inside the container it belongs "
-                        + "to. This dimension publishes no violator-id key, so past the 10-entry "
-                        + "description cap the remaining pairs have to be found in the render. "
-                        + "`noteOnNoteOverlapCount` / `noteOnNoteOverlapDescriptions` — notes lying on "
-                        + "another note, which hides the lower note's text (noteOverlapCount tests a note "
-                        + "only against objects that are not notes). Counted once per unordered note pair, "
-                        + "at any depth; the notes are under violatorIds key noteOnNoteOverlap with "
-                        + "includeViolatorIds. Informational: no rating reads it. Move one note clear with "
-                        + "update-view-object, or re-add it with position below-content. "
-                        + "`noteClipCount` / `noteClipDescriptions` — notes whose text content needs "
-                        + "more height than their box provides (clipped). Re-send the note's `text` "
-                        + "(or its `width`) through update-view-object with `height` omitted and the "
-                        + "server re-fits the height to the wrapped content; or raise the height / "
-                        + "reduce the font size. A clip can only arise from an explicitly pinned "
-                        + "height, since an auto-fitted note is by construction tall enough. "
-                        + "`connectionRedundantBendpointCount` / `connectionRedundantBendpointDescriptions` "
-                        + "— bendpoints that are collinear along a HORIZONTAL or VERTICAL segment and "
-                        + "lie between their neighbours, so removing the point would not change the "
-                        + "orthogonal route (the \"many unnecessary bendpoints / wobbles\" defect). "
-                        + "Near-collinear DIAGONAL micro-jogs and sub-pixel artifacts are NOT reported "
-                        + "— removing them would diagonalise an orthogonal segment, so they are not "
-                        + "redundant. Terminal egress-stub bendpoints (a first/last bendpoint sitting "
-                        + "on its element's perimeter face) are also NOT reported: the router pins "
-                        + "them for terminal anchoring / port distribution, so they are intentional "
-                        + "and re-running auto-route will not remove them. Counted per redundant "
-                        + "bendpoint and distinct from the reversal-based `zigzagCount`. The reported "
-                        + "points are genuinely removable: remove each with update-view-connection by "
-                        + "writing the connection's bendpoints without it (the drawn route does not "
-                        + "change); that works for every reported point. Re-running "
-                        + "auto-route-connections removes an interior one, but not a first or last "
-                        + "bendpoint off its element's face and in line with that element's centre: "
-                        + "the router's collinear sweep compares bendpoints with their neighbouring "
-                        + "bendpoints only, never with the element centres, so that point survives "
-                        + "every routing mode, full or terminals-only.\n\n"
-                        + "FURTHER RATING-AFFECTING DETECTIONS (these two DO affect routingRating, "
-                        + "despite following the informational block above): "
-                        + "`nonOrthogonalInteriorSegmentCount` / `nonOrthogonalInteriorSegmentDescriptions` "
-                        + "— connections with at least one off-cardinal (more than ~5° from horizontal/"
-                        + "vertical) segment in the INTERIOR of the route, i.e. between the two terminal "
-                        + "segments. This generalises `nonOrthogonalTerminalCount` (which checks only the "
-                        + "source/target segments) to mid-route bends. It contributes to `routingRating` "
-                        + "(cap-fair, tier 2), ratio-bucketed identically to `nonOrthogonalTerminalCount` "
-                        + "(a low interior-diagonal-per-connection ratio rates good, a high one fair); the "
-                        + "two are SEPARATE breakdown entries but the routing tier combines them by max, so "
-                        + "a connection diagonal at both a terminal and an interior segment is capped once. "
-                        + "Counted per connection. Re-run auto-route-connections for clean orthogonal paths. "
-                        + "`offFaceParallelTerminalCount` / `offFaceParallelTerminalDescriptions` "
-                        + "— connections whose terminal route departs an element face then immediately runs "
-                        + "PARALLEL to and hugs that same face (the first exterior segment travels along the "
-                        + "departed face with a perpendicular clearance below ~8px). This catches the visible "
-                        + "\"hugging exit\" that `nonOrthogonalTerminalCount` cannot see: when a route exits "
-                        + "a face and turns to run just beside it, the exit stub is drawn at right angles to "
-                        + "the face, so the terminal-angle check rightly reports nothing. "
-                        + "Measured against the face the route departs, not the raw segment angle; a "
-                        + "one-pixel jog at the terminal is not a run. auto-route-connections judges hugs by "
-                        + "the same rule, so on the same routes its EGRESS_LIFT_PRE_GATED ids name the same "
-                        + "connections. Counted per "
-                        + "connection (a route hugging at either terminal counts once). It contributes to "
-                        + "`routingRating` (cap-fair, tier 2) on BINARY PRESENCE, not on a ratio: any nonzero "
-                        + "count caps the routing tier at fair, because a low hug-per-connection ratio is still "
-                        + "a visible defect. It is deliberately NOT part of the accepted-cosmetics carve-out, "
-                        + "so it caps `overallExcludingAcceptedCosmetics` too — a layout-bound hug is real and "
-                        + "actionable, not an ELK cosmetic. "
-                        + "Push the first segment perpendicular off the face before turning; if "
-                        + "auto-route-connections reports EGRESS_LIFT_LAYOUT_BOUND or EGRESS_LIFT_PRE_GATED "
-                        + "the hug cannot be routed away and the remedy is to spread the elements. A "
-                        + "re-route can itself crowd the parallel runs below the router's 8px lift floor "
-                        + "(EGRESS_LIFT_PRE_GATED), even where the routes as currently drawn clear it.\n\n"
-                        + "COORDINATE FRAME: every metric here is computed over a path this tool "
-                        + "DERIVES, not over stored geometry. Each bendpoint is resolved by "
-                        + "interpolating its two stored reconstructions (source-relative and "
-                        + "target-relative) at the weight Archi renders with — bendpoint i of n sits "
-                        + "(i+1)/(n+1) of the way from the source-anchored reconstruction to the "
-                        + "target-anchored one — so these metrics describe the polyline a reader sees. "
-                        + "The interpolation runs in floating point against element centres that are "
-                        + "also floating point, deliberately: the sub-pixel disagreement between the two "
-                        + "reconstructions is what anchorDriftCount measures, and rounding the centres "
-                        + "would quantise it away. A coordinate reported here can therefore carry a "
-                        + "half-pixel and can differ from the same bendpoint as get-view-contents "
-                        + "reports it, which uses whole-pixel centres and returns the pixel Archi draws: "
-                        + "the same weight held as Archi holds it, in single precision, and the blend "
-                        + "rounded down. That difference is bounded by 1.5 px — half a pixel from the "
-                        + "truncated centres, plus what the rounding down discards, which is up to "
-                        + "n/(n+1) on a connection carrying n bendpoints and a whole pixel where the "
-                        + "single-precision weight is inexact. It is exactly 1 px for a lone bendpoint "
-                        + "and 0.5 + n/(n+1) px whenever n+1 is a power of two (1.25 at three, 1.375 at "
-                        + "seven), and reaches 1.5 px at every other count. "
-                        + "Neither frame is the router's: it works in whole pixels throughout. Treat a "
-                        + "coordinate in this response as a measurement, not as a value to write "
-                        + "back.\n\n"
-                        + "FURTHER INFORMATIONAL DETECTIONS (no rating impact): "
-                        + "`anchorDriftCount` / `anchorDriftDescriptions` "
-                        + "— connections whose STORED ROUTE NO LONGER MATCHES THE GEOMETRY it was "
-                        + "computed for. Every bendpoint is stored twice, once relative to the source "
-                        + "centre and once relative to the target centre; both describe the same point "
-                        + "at the moment the route was written, so moving or resizing an endpoint "
-                        + "afterwards leaves the two reconstructions disagreeing by however far the "
-                        + "element travelled. The descriptions carry the MEASURED drift in px on each "
-                        + "axis, and the `anchorDrift` violator key names the connections. While the two "
-                        + "disagree the connection is drawn SHEARED rather than displaced: each bendpoint "
-                        + "is pulled from the halfway position by (weight - 0.5) x drift, furthest at the "
-                        + "first and last bendpoints and least in the middle, so the terminal segments are "
-                        + "the part a reader notices. This is NOT a "
-                        + "route-shape defect and no shape-based dimension can see it: the stored path "
-                        + "was correct when written. Re-route the named connections (auto-route-connections) "
-                        + "so they are recomputed against the current geometry — straightening cannot "
-                        + "repair a route whose shape was never the problem. "
-                        + "`lateralJogReversalCount` / `lateralJogReversalDescriptions` "
-                        + "— connections that DOUBLE BACK through a sidestep too narrow to be routing "
-                        + "around anything: two arms running in opposite directions along one axis, "
-                        + "separated by a perpendicular jog of at most 8px. The descriptions carry the "
-                        + "four coordinates of each window. Distinct from `zigzagCount`, which needs "
-                        + "three points sharing ONE axis — the sidestep puts the two arms on two "
-                        + "parallel lines, so no triple in the window shares an axis and the zigzag "
-                        + "test cannot express the shape at any tolerance. Counted per connection, and "
-                        + "never double-counted: a connection already reported as a pass-through or a "
-                        + "zigzag is skipped. Re-run auto-route-connections. "
-                        + "`coincidentFacePortCount` / `coincidentFacePortDescriptions` "
-                        + "— element faces on which TWO OR MORE connection terminals collide onto the "
-                        + "same perimeter port (within ~1px along the face axis), so two edges appear to "
-                        + "leave one point. This closes a blind spot in `hubPortQualityScore` (M5): its "
-                        + "per-face guard only scores a face carrying four or more connections, so a face "
-                        + "with two or three coincident terminals reads a vacuous 1.0 despite the "
-                        + "collision. Counted per face (the `coincidentFacePorts` violator key carries the "
-                        + "colliding connection IDs), informational (no rating impact — M5 is untouched). "
-                        + "Spread the terminals across the face with auto-route-connections, which "
-                        + "dissolves a coincident same-face pair on a low-degree element. "
-                        + "`containerFillEqualsChildCount` / `containerFillEqualsChildDescriptions` "
-                        + "— containers whose AUTHORED fill colour equals a nested child's fill, so the "
-                        + "parent and its children merge into one flat single-colour block (the "
-                        + "\"flat-blob\" defect). Counted per container, informational (no rating impact). "
-                        + "Note: when you place a child inside a container whose fill is unauthored, "
-                        + "add-to-view / add-group-to-view already auto-recede the parent to a backdrop "
-                        + "(opt out with recede:false), so this only flags blobs from an explicit "
-                        + "same-colour fill — give the container a distinct (lighter) fill. "
-                        + "`connectionGrazesVisualCount` / `connectionGrazesVisualDescriptions` "
-                        + "— connections whose route touches/clips a Note's or image's BORDER (the "
-                        + "outer band the through-visual interior test discards), including visuals "
-                        + "too small to inset that a route crosses. Counted per connection×visual and "
-                        + "DISJOINT from `connectionThroughNoteCount` (interior penetration): a single "
-                        + "crossing is classified as exactly one of through or graze. Informational "
-                        + "(no rating impact). Reroute the connection or move the note/image clear. "
-                        + "A connection that draws no line, its two ends landing on one point (in "
-                        + "practice a self-connection stored with no bendpoints), is counted in neither "
-                        + "this nor `connectionThroughNoteCount`; when one is present on a view holding "
-                        + "a note or image, both report coverage 'partial', because the arrowhead a "
-                        + "decorated one still paints is not measured. Give a self-connection a loop "
-                        + "with update-view-connection or auto-route-connections. "
-                        + "`labelOnNoteCount` / `labelOnNoteDescriptions` — connection LABELS rendered "
-                        + "on a Note's rectangle (the caption/legend collision the route detectors "
-                        + "cannot see, since a label is positioned independently of the line). Counted "
-                        + "per label×note. Informational (no rating impact) and independent of "
-                        + "`connectionThroughNoteCount` / `connectionGrazesVisualCount`. Reposition the "
-                        + "label (apply a Label Offset / auto-route-connections) or move the note clear. "
-                        + "`labelOnGroupCount` / `labelOnGroupDescriptions` — connection LABELS rendered "
-                        + "on a CONTAINER's TITLE BAND — a native group or an ArchiMate Grouping alike "
-                        + "(the title collision the label-overlap detector cannot see, since it skips "
-                        + "containers wholesale as transparent). Only "
-                        + "the container's top title strip is tested, so a label sitting inside the "
-                        + "body is normal and NOT flagged. Counted per label×container. Informational (no "
-                        + "rating impact). Reposition the label or reroute the connection clear of the "
-                        + "container title. "
-                        + "`labelOnForeignLineCount` / `labelOnForeignLineDescriptions` — connection LABELS "
-                        + "drawn on ANOTHER connection's line (a reader takes the label for that line's "
-                        + "label; neither the label-overlap detector nor the route detectors test a label "
-                        + "against a line). Every other line between two diagram objects counts, labelled "
-                        + "or not, its label shown or hidden; the label's own line never does. Counted per "
-                        + "label×line. Informational (no rating impact). Reposition the label (set its "
-                        + "text position, or run a full auto-route-connections, without connectionIds, "
-                        + "whose label placement weighs other connections' lines) or reroute the other "
-                        + "connection clear of it.\n\n"
-                        + "CONNECTION-LABEL OVERLAP: `labelOverlapCount` is render-calibrated "
-                        + "(the estimated glyph box is widened to match how Archi actually renders, "
-                        + "so short, tight segments are no longer under-flagged) and now also flags "
-                        + "a label rendered on its OWN source/target box when more than ~30% of its "
-                        + "area falls on that endpoint — own-endpoint bleed the earlier "
-                        + "source/target exclusion masked. Light grazing of the attached box is "
-                        + "tolerated. Three companion rules cover what the area fraction misses: a "
-                        + "box-coverage rule flags a label blanketing a TINY endpoint box (e.g. a "
-                        + "junction) when the overlap covers ~60%+ of that box; a short-segment "
-                        + "rule lowers the bar to ~15% when the label is wider than the segment it "
-                        + "hangs from (for a source/target label the first/last segment of the drawn "
-                        + "line; a long label on a short terminal segment); and a junction rule drops the bar to ~5% when the endpoint is "
-                        + "a Junction (a solid dark shape with no readable interior), catching an "
-                        + "oversized junction grazed by a label. Every label check (element, label, "
-                        + "own endpoint, note, group title) scores a Middle label where Archi draws "
-                        + "it with an applied Label Offset: moved by half its own size plus 5 px on "
-                        + "each axis the offset names, so one lifted clear is not reported and one "
-                        + "lifted onto something is. Source and Target labels are scored where Archi "
-                        + "draws them, just past that end of the line and outside the element, and "
-                        + "ignore an offset, as Archi does. On Archi 5.10, clear an own-endpoint bleed with "
-                        + "auto-route-connections, which applies a Label Offset where the drawn "
-                        + "lift clears the box. Labels suppressed with `showLabel: false` "
-                        + "reserve and flag nothing.\n\n"
-                        + "VIOLATOR IDS (opt-in via includeViolatorIds=true): "
-                        + "Returns a `violatorIds` map keyed by metric name, each value a list "
-                        + "of visual object IDs. Use these IDs with update-view-object or "
-                        + "remove-from-view for targeted per-element/per-connection fixes. "
-                        + "Metrics: overlaps (both element IDs from each pair), passThroughs "
-                        + "(connection IDs, cross-element and own-end), coincidentSegments (connection "
-                        + "IDs), nonOrthogonalTerminals (connection IDs — the whole flagged "
-                        + "population, unchanged), nonOrthogonalTerminalsZeroBendpoint and "
-                        + "nonOrthogonalTerminalsRouted (the two disjoint halves of that "
-                        + "population, counted by zeroBendpointNonOrthogonalTerminalCount and "
-                        + "routedNonOrthogonalTerminalCount; the halves have opposite remedies, "
-                        + "and the routed half's IDs are what scope an auto-route-connections "
-                        + "call via connectionIds so it cannot disturb the other half), "
-                        + "boundaryViolations "
-                        + "(child element IDs), interiorTerminations (connection IDs), "
-                        + "zigzags (connection IDs), edgeCoincidence (connection IDs), "
-                        + "edgeCoincidenceGrazedElements (the element IDs every edge-coincident "
-                        + "route hugs — the full breadth of each graze), "
-                        + "redundantBendpoints (connection IDs), "
-                        + "nonOrthogonalInteriorSegments (connection IDs), "
-                        + "containerFillRecession (container element/group IDs), "
-                        + "labelOnNote (note IDs carrying a connection label), "
-                        + "labelOnGroup (container IDs whose title band carries a connection label), "
-                        + "labelOnForeignLine (connection IDs whose label lies on another connection's line), "
-                        + "coincidentFacePorts (connection IDs colliding onto a shared face port), "
-                        + "viewpointNonConforming (view-object and connection IDs the viewpoint does "
-                        + "not allow), "
-                        + "hubPortLowQuality (element IDs), parallelConnectionGapV "
-                        + "(connection IDs with V-axis gap < 25 px), parallelConnectionGapH "
-                        + "(connection IDs with H-axis gap < 25 px). Crossings excluded — "
-                        + "use auto-route-connections for crossing reduction. Empty metrics "
-                        + "omitted from map.\n\n"
-                        + "COVERAGE DECLARATION: the `coverage` map declares, per defect "
-                        + "dimension, whether this run actually evaluated it. Each value is one "
-                        + "of `checked` (the detector ran and fully covers this dimension's "
-                        + "failure modes — regardless of whether it found anything, so `checked` "
-                        + "with a zero/absent metric means genuinely clean), `partial` (a "
-                        + "detector ran but covers only SOME of this dimension's failure modes — "
-                        + "a zero/absent metric means only the covered modes are clean, so the "
-                        + "uncovered modes must be render-verified before certifying clean), "
-                        + "`not-checked` (this defect class was NOT evaluated — there "
-                        + "is no detector for it yet, so absence of a finding is NOT evidence "
-                        + "of absence; treat it as unknown, never as clean), or "
-                        + "`not-applicable` (the view structurally cannot exhibit it). The map "
-                        + "is keyed by dimension id and is always populated — never empty. A "
-                        + "DEGENERATE view (zero or one object, counting groups and notes as "
-                        + "objects) short-circuits before any detector runs, and declares that "
-                        + "fact rather than staying silent: with zero objects every dimension "
-                        + "reads `not-applicable`, and with one object a dimension reads "
-                        + "`not-applicable` only where the defect needs two or more objects and "
-                        + "`not-checked` everywhere else — including the whole connection family, "
-                        + "which a self-referencing connection keeps reachable. On such a view "
-                        + "`overallRating: not-applicable` is NOT a clean bill of health: "
-                        + "`labelTruncations` and `offCanvas` would affect the rating on a normal "
-                        + "run and are merely suppressed here, so render-verify before "
-                        + "certifying. It is informational only and never affects any rating. A "
-                        + "done-gate must read BOTH `coverage` and `ratingBreakdown`: a "
-                        + "dimension is only 'clean' when coverage==checked AND breakdown==pass. "
-                        + "A `partial` dimension is NOT certifiable as clean from the metric "
-                        + "alone — render-verify its uncovered modes. Most defect-class dimensions "
-                        + "report `checked`. The exceptions come in two kinds. CONTEXTUAL — declared "
-                        + "`checked`, reported `partial` only on a run that triggers them: "
-                        + "`labelOverlaps` when the run carries a connection label wider than its "
-                        + "hosting segment, since such a label can crowd a neighbour while clearing "
-                        + "it geometrically, so an overlap count of zero cannot certify that crowding "
-                        + "mode clean; "
-                        // Kept on one line: this phrase is asserted verbatim against this source
-                        // text, and a concatenation boundary inside it reads as absent.
-                        + "`ownIconOverLabel` when the run carries a named icon-bearing object whose title width could not be measured"
-                        + ", so that object was never examined; "
-                        + "`connectionThroughNote` and `connectionGrazesVisual` when the run carries a "
-                        + "connection that draws no line, its two ends on one point (in practice a "
-                        + "self-connection stored with no bendpoints) and a note or image on the view, "
-                        + "since the arrowhead a decorated one still paints there is not compared "
-                        + "against notes or images; `connectionPassThroughs` when the run carries "
-                        + "such a connection, whatever else the view holds, since it is not tested for passing through "
-                        + "an element rather than read as a route through a box over its centre; and "
-                        // Kept on one line each: these phrases are asserted verbatim against this
-                        // source text, and a concatenation boundary inside one reads as absent.
-                        + "`parentLabelObscured` when the run carries a parent whose title band width was never measured"
-                        + " — a visual group, which is never measured, or an element whose label "
-                        + "measurement failed. That parent IS examined and does get a verdict, but "
-                        + "its title band is sized as a single line"
-                        + " however long the title is, so a title that wraps onto further rows is "
-                        + "compared against only its first row and a child sitting under the rest is "
-                        + "not flagged; "
-                        + "render-verify such a parent's title against its topmost child"
-                        + " before certifying this dimension clean. PERMANENT — reported on every run, "
-                        + "because the gap is structural rather than run-dependent: `edgeCoincidence` "
-                        + "is always `partial`, because its detector classifies each segment as "
-                        + "horizontal or vertical and skips everything else outright, so a DIAGONAL "
-                        + "segment is never compared against any element edge; its zero certifies "
-                        + "only that no axis-aligned segment hugs within the tolerance band, and a "
-                        + "done-gate must render-verify diagonal routes before certifying this "
-                        + "dimension clean. A route hugging the face it just departed is also "
-                        + "measured by `offFaceParallelTerminalCount`, which uses a wider band and "
-                        + "applies no overlap floor. Which of the two reports such a route depends "
-                        + "on how far off the face it runs: within `edgeCoincidence`'s own "
-                        + "tolerance both count it; beyond that tolerance but still inside the "
-                        + "wider band, only `offFaceParallelTerminalCount` does. The two are "
-                        + "therefore not independent evidence about that class, and a drop in this "
-                        + "count is not on its own evidence that such a route was fixed — it can "
-                        + "equally mean the route moved from one detector's range into the "
-                        + "other's. "
-                        + "`labelTruncations` is always `partial`, because its "
-                        + "detector compares a label against its box only for measured, non-group "
-                        + "objects: a visual GROUP's title is never measured and the node is skipped "
-                        + "before its box is consulted, and "
-                        + "an element whose label width could not be measured "
-                        + "is skipped by the separate width test that follows. Its count and rating stay "
-                        + "meaningful — a nonzero count is a real truncation — but a zero certifies "
-                        + "only that every MEASURED element label fits, so render-verify group titles "
-                        + "before certifying this dimension clean. "
-                        + "`corridorCentering` is always `not-checked` — no detector "
-                        + "measures whether a single route sits centred in its corridor versus hugs "
-                        + "an edge (the `corridorUtilisationScore` metric only measures multi-occupant "
-                        + "spread), so render-verify centring regardless of that score. "
-                        + "`not-applicable` appears on the degenerate views described above, and "
-                        + "on a view with NO connection: there every dimension that needs a "
-                        + "connection (edgeCrossings, the label-vs-connection dimensions, the route, "
-                        + "terminal, port and corridor dimensions, anchorDrift and the rest) reads "
-                        + "`not-applicable`, and `routingRating` reads `not-applicable` rather than "
-                        + "`excellent`, because there is no routing to rate. The ratingBreakdown "
-                        + "entries still read `pass` and `overallRating` is the layout's. A "
-                        + "routing-tier entry that does not need a connection (`labelTruncations`, "
-                        + "on an element's own label) still rates such a view's routing tier when "
-                        + "it fires.\n\n"
-                        + "VIEWPOINT: viewpointNonConformingCount counts the view objects and "
-                        + "connections the view's viewpoint does not allow, which Archi draws "
-                        + "ghosted (add-to-view places an element whatever the viewpoint). Detection "
-                        + "only, no rating impact. Archi's rule: an element is allowed when the "
-                        + "viewpoint lists its type, a Junction and a Grouping always; a connection "
-                        + "when its relationship's type is and both its ends are; notes, groups, "
-                        + "images and view references always. "
-                        + "The `viewpointConformance` coverage entry reads `checked` when the "
-                        + "viewpoint's definitions were read, `not-applicable` on a view with no "
-                        + "viewpoint, and `not-checked` (count omitted) when they could not be read. "
-                        + "Remedy: remove the object, or change the viewpoint with update-view.\n\n"
-                        + "SCOPE: the `scope` parameter selects single-view (default) or whole-model "
-                        + "assessment. With scope='all-views', viewId is ignored and the result is a "
-                        + "compact map keyed by view id — each value {name, overallRating, "
-                        + "overallExcludingAcceptedCosmetics, elementCount, connectionCount, "
-                        + "overlapCount, cousinOverlapCount, ownIconOverLabelCount, "
-                        + "boundaryViolationCount, parentLabelObscuredCount, "
-                        + "nonOrthogonalTerminalCount, crossElementPassThroughCount, "
-                        + "ownEndpointPassThroughCount, "
-                        + "contextualPartialDimensions} — for a "
-                        + "one-call overview of every diagram (e.g. a final close-out sweep). It omits "
-                        + "violatorIds, descriptions, and the per-metric breakdown; drill into any view "
-                        + "that rates 'fair'/'poor' with a single-scope call for the full assessment. "
-                        + "`ownIconOverLabelCount` is carried because it contributes to no rating, so a "
-                        + "view can read 'excellent' while carrying it — drill into a non-zero count "
-                        + "whatever the rating says. `contextualPartialDimensions` is carried for "
-                        + "the reason that matters most to a close-out sweep: it names the "
-                        + "dimensions that view's run could not fully examine, so every zero beside "
-                        + "it on that view is honest but proves nothing. It lists only the "
-                        + "CONTEXTUAL downgrades — the permanent `partial` declarations and the "
-                        + "standing `not-checked` are present on every run and are read from the "
-                        + "full `coverage` map with a single-scope call. The key is ALWAYS present: "
-                        + "an empty list means nothing was left unexamined on that view, which is a "
-                        + "measured result and not a missing field. An "
-                        + "empty model returns an empty map.")
+                        + "Tier-2L (cap 'fair': spacing, offCanvas, hubNeighbourCrowding); Tier-3L (cap 'good': "
+                        + "alignment). M6 reports a two-dimensional `(layoutTier, routingTier)` rating that "
+                        + "decouples layout quality from routing quality so a poor-routing fix doesn't drag a "
+                        + "strong-layout view's tier.\n"
+                        + "COVERAGE DECLARATION: the `coverage` map declares, per defect dimension, whether this "
+                        + "run actually evaluated it. Each value is one of `checked` (the detector ran and fully "
+                        + "covers this dimension's failure modes — regardless of whether it found anything, so "
+                        + "`checked` with a zero/absent metric means genuinely clean), `partial` (a detector ran "
+                        + "but covers only SOME of this dimension's failure modes — a zero/absent metric means "
+                        + "only the covered modes are clean, so the uncovered modes must be render-verified before "
+                        + "certifying clean), `not-checked` (this defect class was NOT evaluated — there is no "
+                        + "detector for it yet, so absence of a finding is NOT evidence of absence; treat it as "
+                        + "unknown, never as clean), or `not-applicable` (the view structurally cannot exhibit "
+                        + "it). It is informational only and never affects any rating. A done-gate must read BOTH "
+                        + "`coverage` and `ratingBreakdown`: a dimension is only 'clean' when coverage==checked "
+                        + "AND breakdown==pass. PRECONDITIONS: the response carries `unsizedHubs` — every element "
+                        + "whose connection count is above the fan-out gate and whose box is below the absolute "
+                        + "floor for that count (300 + 10 × max(0, count − 7) wide, 250 + 8 × max(0, count − 7) "
+                        + "tall), with the element and view-object ids, the name, the count, the box it has and "
+                        + "the box it needs. This is the FLOOR, not detect-hub-elements' sizing suggestion, which "
+                        + "grows off the element's current size and so can never be satisfied. It answers on a "
+                        + "view with no stored routing — where hubPortQualityScore is vacuously 1.0 and cannot — "
+                        + "so it is the one signal available while sizing a hub is still free, before the first "
+                        + "auto-route-connections. It feeds no rating: no breakdown entry, no tier.\n"
+                        + "`parentLabelObscuredCount` / `parentLabelObscuredDescriptions` — parent elements "
+                        + "(groups) whose label text area is overlapped by a child. The band tested is "
+                        + "the one that RENDERS, at the top, middle or bottom - one label line, two when the name is too wide for the box and "
+                        + "wraps, and never deeper than the parent itself, because Archi clips a figure's contents "
+                        + "to the figure. So a child sitting at or below its parent's bottom edge is NOT counted "
+                        + "here; a child with any height is reported by `boundaryViolationCount` instead, which "
+                        + "describes it correctly, and both are Tier-1L, so a view is not rated any better for it "
+                        + "- move the child back inside the parent and clear of its title. The one gap: a "
+                        + "ZERO-height child sitting exactly on the parent's bottom edge draws nothing and is "
+                        + "reported by neither metric, so do not read a clean pair of counts as proof no such "
+                        + "object exists. SPECULATIVE WORKFLOW: apply mutation → assess-layout → undo if "
+                        + "unsatisfied → adjust parameters → retry. This is the recommended way to 'preview' "
+                        + "layout or routing changes without needing a dry-run. Use before and after any mutation "
+                        + "to measure improvement.\n"
+                        + "SUGGESTION ORDER: on a RATED view, `suggestions` is ordered by measured severity, not "
+                        + "by the order the checks run in. Each rated sentence ends with a clause naming its "
+                        + "metric, the tier band that metric sits in, what that band caps its contribution at, and "
+                        + "whether it is one of the metrics holding this view where it is — a tier CAPS a "
+                        + "contribution and does not pin it, so a cap-'fair' metric sitting at 'good' says so and "
+                        + "is not the limiter. Read the clauses rather than the position alone: the ordering ranks "
+                        + "the sentences that EXIST, and SEVERAL METRICS EMIT A SENTENCE ONLY PAST A REMEDY "
+                        + "THRESHOLD of their own — `edgeCrossings`, `spacing` and `alignment` among them — so a "
+                        + "metric can be non-`pass` in `ratingBreakdown` and put no sentence in the list for the "
+                        + "ordering to rank. `ratingBreakdown` is the complete per-metric record and is where to "
+                        + "confirm what holds a view down.\n"
+                        + "`hubPortQualityScore` (M5) is a 0–1 score measuring port distribution evenness across "
+                        + "hub-element faces (1.0 = perfectly distributed, 0.18 = catastrophic "
+                        + "1-slot-for-7-connections). `coincidentFacePortCount` / `coincidentFacePortDescriptions` "
+                        + "— element faces on which TWO OR MORE connection terminals collide onto the same "
+                        + "perimeter port (within ~1px along the face axis), so two edges appear to leave one "
+                        + "point. This closes a blind spot in `hubPortQualityScore` (M5): its per-face guard only "
+                        + "scores a face carrying four or more connections, so a face with two or three coincident "
+                        + "terminals reads a vacuous 1.0 despite the collision. `corridorUtilisationScore` (R8) is "
+                        + "a 0–1 score measuring multi-occupant corridor occupancy/spread — how widely two or more "
+                        + "parallel routes sharing a wall-pair fan out across the available corridor width. It "
+                        + "does NOT measure whether a single route sits centred in its corridor versus hugs an "
+                        + "edge: a single-occupant corridor is skipped (a view with no multi-occupant corridor "
+                        + "scores 1.0 vacuously) and multi-occupant wall-hugging clamps to 1.0 (edge-hugging "
+                        + "surfaces via the edge-coincidence metric, not here). A perfect 1.0 therefore does NOT "
+                        + "certify route centring — see the `corridorCentering` coverage dimension (not-checked) "
+                        + "and render-verify.\n"
+                        + "A DEGENERATE view (zero or one object, counting groups and notes as objects) "
+                        + "short-circuits before any detector runs, and declares that fact rather than staying "
+                        + "silent: with zero objects every dimension reads `not-applicable`, and with one object a "
+                        + "dimension reads `not-applicable` only where the defect needs two or more objects and "
+                        + "`not-checked` everywhere else — including the whole connection family, which a "
+                        + "self-referencing connection keeps reachable. On such a view `overallRating: "
+                        + "not-applicable` is NOT a clean bill of health: `labelTruncations` and `offCanvas` would "
+                        + "affect the rating on a normal run and are merely suppressed here, so render-verify "
+                        + "before certifying.\n"
+                        + "PERMANENT — reported on every run, because the gap is structural rather than "
+                        + "run-dependent: `edgeCoincidence` is always `partial`, because its detector classifies "
+                        + "each segment as horizontal or vertical and skips everything else outright, so a "
+                        + "DIAGONAL segment is never compared against any element edge; its zero certifies only "
+                        + "that no axis-aligned segment hugs within the tolerance band, and a done-gate must "
+                        + "render-verify diagonal routes before certifying this dimension clean. A route hugging "
+                        + "the face it just departed is also measured by `offFaceParallelTerminalCount`, which "
+                        + "uses a wider band and applies no overlap floor. Which of the two reports such a route "
+                        + "depends on how far off the face it runs: within `edgeCoincidence`'s own tolerance both "
+                        + "count it; beyond that tolerance but still inside the wider band, only "
+                        + "`offFaceParallelTerminalCount` does. The two are therefore not independent evidence "
+                        + "about that class, and a drop in this count is not on its own evidence that such a route "
+                        + "was fixed — it can equally mean the route moved from one detector's range into the "
+                        + "other's. `labelTruncations` is always `partial`, because its detector compares a label "
+                        + "against its box only for measured, non-group objects: a visual GROUP's title is never "
+                        + "measured and the node is skipped before its box is consulted, and an element whose "
+                        + "label width could not be measured is skipped by the separate width test that follows. "
+                        + "Its count and rating stay meaningful — a nonzero count is a cut or broken name — but a "
+                        + "zero certifies only that every MEASURED element label fits, so render-verify group "
+                        + "titles before certifying this dimension clean. `corridorCentering` is always "
+                        + "`not-checked` — no detector measures whether a single route sits centred in its "
+                        + "corridor versus hugs an edge (the `corridorUtilisationScore` metric only measures "
+                        + "multi-occupant spread), so render-verify centring regardless of that score.\n"
+                        + "CONTEXTUAL — declared `checked`, reported `partial` only on a run that triggers them: "
+                        + "`labelOverlaps` when the run carries a connection label wider than its hosting segment, "
+                        + "since such a label can crowd a neighbour while clearing it geometrically, so an overlap "
+                        + "count of zero cannot certify that crowding mode clean; `ownIconOverLabel` when the run "
+                        + "carries a named icon-bearing object whose title width could not be measured, so that "
+                        + "object was never examined; `connectionThroughNote` and `connectionGrazesVisual` when "
+                        + "the run carries a connection that draws no line, its two ends on one point (in practice "
+                        + "a self-connection stored with no bendpoints) and a note or image on the view, since the "
+                        + "arrowhead a decorated one still paints there is not compared against notes or images; "
+                        + "`connectionPassThroughs` when the run carries such a connection, whatever else the view "
+                        + "holds, since it is not tested for passing through an element rather than read as a "
+                        + "route through a box over its centre; `connectionThroughTitle` when a container's title "
+                        + "could not be measured, so no connection was tested against it; and "
+                        + "`parentLabelObscured` when the run carries a parent whose title band width was never "
+                        + "measured — a visual group with its title at the top, which is never "
+                        + "measured, or an element whose label measurement failed. That parent IS examined and "
+                        + "does get a verdict, but its title band is sized as a single line however long the title "
+                        + "is, so a title that wraps onto further rows is compared against only its first row and "
+                        + "a child sitting under the rest is not flagged; render-verify such a parent's title "
+                        + "against its topmost child before certifying this dimension clean.\n"
+                        + "DE-NOISED HEADLINE: `ratingBreakdown` also carries `overallExcludingAcceptedCosmetics` "
+                        + "— the same overall rating recomputed with the `nonOrthogonalTerminals` contribution "
+                        + "removed. Compare the two: when `overallRating` is 'fair' but "
+                        + "`overallExcludingAcceptedCosmetics` is 'good'/'excellent', the 'fair' is terminal "
+                        + "cosmetics only (run auto-route-connections mode='terminals-only' to clear it, or accept "
+                        + "it); when the two are EQUAL, the rating reflects a real routing/layout defect to fix. "
+                        + "The carve-out is not something you switch on, and there is no field that reports "
+                        + "whether it ran: `overallExcludingAcceptedCosmetics` is on every response, and "
+                        + "`ratingBreakdown.nonOrthogonalTerminals` keeps its LIVE value because the "
+                        + "neutralisation happens on a copy — so a 'poor' there beside an "
+                        + "`overallExcludingAcceptedCosmetics` no worse than `overallRating` is the recompute "
+                        + "having RUN, not having been skipped. So when the two are equal and the rating is still "
+                        + "capped, the terminals are not the cause and iterating on them cannot move the headline: "
+                        + "read the rest of `ratingBreakdown` and act on whichever metric is still below pass. A "
+                        + "Tier-2R or Tier-2L metric rated 'fair' or 'poor' holds the rating at 'fair' on its own, "
+                        + "so one is enough to keep it there with the terminals already excluded — but a tier CAPS "
+                        + "its contribution, it does not pin it, so a Tier-2 metric sitting at 'good' leaves the "
+                        + "rating at 'good'. The carve-out covers exactly one metric — `nonOrthogonalTerminals` — "
+                        + "and only its ROUTING-tier contribution: the layout tier is recomputed from the "
+                        + "untouched breakdown, so a layout defect holds the headline whatever the terminals do.\n"
+                        + "Only same-parent overlaps affect the quality rating and trigger suggestions. A "
+                        + "CROSS-BRANCH overlap — two objects in different containers with no ancestor "
+                        + "relationship between them — is deliberately NOT counted by `overlapCount` under those "
+                        + "two objects' own names, but it is never thereby hidden. If both objects sit inside "
+                        + "their containers, then those containers overlap too and `overlapCount` reports the "
+                        + "container pair; if one object escaped its container instead, `boundaryViolationCount` "
+                        + "reports the escape. Either way the view is rated on it. `cousinOverlapCount` (with "
+                        + "`cousinOverlaps`) counts EVERY overlapping cross-branch pair, so the two objects a "
+                        + "reader sees colliding are named among them — which `overlapCount` cannot do, since it "
+                        + "reports their containers instead. Both `cousinOverlaps` and `boundaryViolations` are "
+                        + "description lists capped at 10 entries, so on a badly broken view each is shorter than "
+                        + "its own count — use `cousinOverlapCount` and `boundaryViolationCount` as the counts, "
+                        + "and `includeViolatorIds=true` to enumerate the objects behind them past the cap.\n"
+                        + "M1 (`nonOrthogonalTerminalCount`) tests the end segment Archi draws: an end bendpoint "
+                        + "level with an element face gets a stub at right angles to that face, which is never "
+                        + "counted, so only a bendpoint off a corner can give a diagonal end (measured from the "
+                        + "corner, where Archi anchors a plain rectangle), and one under 3px is ignored as "
+                        + "invisible; a connection with no bendpoints is tested on the line Archi draws, straight "
+                        + "when the two elements overlap on one axis and corner to corner when they overlap on "
+                        + "neither. Not modelled: a rounded shape (most Services, Processes, Functions, "
+                        + "Interactions and Events, a service pill, a Value ellipse) attaches an end off a corner, "
+                        + "or one level with a face near its edge, on its curved corner, 3px to 10px in on the "
+                        + "common rounded box and more on a pill or an ellipse.\n"
+                        + "`connectionGrazesVisualCount` / `connectionGrazesVisualDescriptions` — connections "
+                        + "whose route touches/clips a Note's or image's BORDER, including visuals too small to inset that a route crosses. A "
+                        + "connection that draws no line, its two ends landing on one point (in practice a "
+                        + "self-connection stored with no bendpoints), is counted in neither this nor "
+                        + "`connectionThroughNoteCount`; when one is present on a view holding a note or image, "
+                        + "both report coverage 'partial', because the arrowhead a decorated one still paints is "
+                        + "not measured. Give a self-connection a loop with update-view-connection or "
+                        + "auto-route-connections.\n"
+                        + "A DEGENERATE view (at most one object) is not rated, so its suggestions are neither "
+                        + "ordered nor annotated — they are emitted in detection order with no clause, and there "
+                        + "is no limiter to name.\n"
+                        + "Treat a coordinate in this response as a measurement, not as a value to write back.\n"
+                        + "`connectionThroughNoteCount` / `connectionThroughNoteDescriptions` — connections whose "
+                        + "route passes straight through a Note's box or an element's rendered image rectangle. A visual on a connection's own endpoint/container is not flagged. "
+                        + "`connectionThroughTitleCount` — connections through the text of a container's title. "
+                        + "`hubNeighbourClearanceMin` — the "
+                        + "smallest clearance (px) between a hub element's edge and the row of spoke neighbours "
+                        + "packed against it (measured only on a hub face carrying >= 3 overlapping spoke "
+                        + "neighbours; -1.0 = no measurable hub). A value at/above 0 and below the 60 px crowding "
+                        + "floor caps layoutTier at 'fair' so a hub enlarged until it crowds its neighbours cannot "
+                        + "rate 'good'; the -1.0 sentinel and clearances at/above the floor have no rating impact. "
+                        + "`offFaceParallelTerminalCount` / `offFaceParallelTerminalDescriptions` — connections "
+                        + "whose terminal route departs an element face then immediately runs PARALLEL to and hugs "
+                        + "that same face (the first exterior segment travels along the departed face with a "
+                        + "perpendicular clearance below ~8px). `labelOverlapCount` scores each label at the size "
+                        + "Archi draws it and also flags a label rendered on its OWN source/target box when "
+                        + "more than ~30% of its area falls on that endpoint. Light grazing of the attached box is tolerated. "
+                        + "`noteClipCount` / `noteClipDescriptions` — notes whose "
+                        + "text content needs more height than their box provides (clipped). `anchorDriftCount` / "
+                        + "`anchorDriftDescriptions` — connections whose STORED ROUTE NO LONGER MATCHES THE "
+                        + "GEOMETRY it was computed for.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -3889,8 +3332,10 @@ public class ViewPlacementHandler {
         Map<String, Object> perView = new LinkedHashMap<>();
         boolean anyOwnIconOverLabel = false;
         boolean anyContextualPartial = false;
+        Set<String> metricWarnings = new LinkedHashSet<>();
         for (ViewDto view : accessor.getViews(null)) {
             AssessLayoutResultDto dto = accessor.assessLayout(view.id(), false);
+            metricWarnings.addAll(MetricWarnings.ofSweep(dto));
             Map<String, Object> summary = new LinkedHashMap<>();
             summary.put("name", view.name());
             summary.put("overallRating", dto.overallRating());
@@ -3987,6 +3432,7 @@ public class ViewPlacementHandler {
                         + "present, so its emptiness is a measured result and not a missing "
                         + "field. Render-verify the named dimensions with export-view.");
             }
+            sweepSteps.addAll(metricWarnings);
             nextSteps = List.copyOf(sweepSteps);
         }
         String modelVersion = accessor.getModelVersion();
@@ -4358,13 +3804,13 @@ public class ViewPlacementHandler {
         // inside the switch would be swallowed on exactly the ratings this reaches.
         List<String> unexamined = dto.contextualPartialDimensions();
         if (unexamined != null && !unexamined.isEmpty()) {
-            steps.add("Coverage on this view is incomplete: " + String.join(", ", unexamined)
+            steps.add(CallWarnings.record("Coverage on this view is incomplete: " + String.join(", ", unexamined)
                     + (unexamined.size() == 1 ? " was" : " were")
                     + " not fully examined on this run, so a zero on "
                     + (unexamined.size() == 1 ? "that dimension" : "those dimensions")
                     + " is not evidence of absence. The export-view step below is what settles "
                     + (unexamined.size() == 1 ? "it" : "them")
-                    + " — read the coverage map for the per-dimension detail.");
+                    + " — read the coverage map for the per-dimension detail."));
         }
 
         switch (rating) {
@@ -4480,6 +3926,8 @@ public class ViewPlacementHandler {
                 break;
         }
 
+        steps.addAll(MetricWarnings.of(dto));
+
         // Always end with export-view
         steps.add("Use export-view to visually inspect the current layout.");
 
@@ -4499,112 +3947,100 @@ public class ViewPlacementHandler {
         connIdItems.put("type", "string");
         connectionIdsProp.put("items", connIdItems);
         connectionIdsProp.put("description",
-                "Specific connection IDs to re-route. Only these connections will be "
-                + "routed; all other connections on the view retain their existing "
-                + "bendpoints unchanged. Omit to route all connections; an empty array is refused. Invalid IDs "
-                + "are reported as warnings; valid connections are still routed.");
+                "Specific connection IDs to re-route. Invalid IDs are reported as warnings; valid "
+                + "connections are still routed.");
 
         Map<String, Object> strategyProp = new LinkedHashMap<>();
         strategyProp.put("type", "string");
         strategyProp.put("description",
-                "Routing strategy. 'orthogonal' (default) computes right-angle "
-                + "bendpoints. 'clear' removes all bendpoints (straight lines). Under either "
-                + "strategy a connection from an object to itself is not routed: it keeps a stored "
-                + "loop, or is given Archi's default loop if it has none, judged in a batch or "
-                + "awaiting approval by the bendpoints it holds when the change is applied.");
+                "Routing strategy. 'clear' removes all bendpoints (straight lines).");
 
         Map<String, Object> forceProp = new LinkedHashMap<>();
         forceProp.put("type", "boolean");
         forceProp.put("description",
-                "When true, applies all routes including those violating constraints "
-                + "(element crossings). Default false — excludes constraint-violating "
-                + "routes and returns failure details with move recommendations. "
-                + "Recommended workflow: (1) route with default mode, (2) review "
-                + "failures and recommendations, (3) either adjust layout per "
-                + "recommendations and re-route, OR (4) re-run with force=true "
-                + "to accept trade-offs as a last resort.");
+                "When true, applies all routes including those violating constraints (element crossings). "
+                + "Recommended workflow: (1) route with default mode, (2) review failures and recommendations, "
+                + "(3) either adjust layout per recommendations and re-route, OR (4) re-run with force=true to "
+                + "accept trade-offs as a last resort.");
 
         Map<String, Object> autoNudgeProp = new LinkedHashMap<>();
         autoNudgeProp.put("type", "boolean");
         autoNudgeProp.put("description",
-                "When true, automatically applies move recommendations and re-routes "
-                + "affected connections in a single atomic operation. Collapses the "
-                + "manual iterate-nudge-reroute loop into one call. Reports nudged "
-                + "elements in the response. The entire operation (route + nudge + "
-                + "re-route) is undoable as a single undo step. Default false. "
-                + "Ignored when force=true (force already applies all routes). "
-                + "Up to 2 nudge iterations are attempted. The nudgedElements list names only "
-                + "elements that ended somewhere new: an element whose iterations summed "
-                + "to a zero displacement is omitted from the list and from the nudge "
-                + "count in nextSteps, and is named instead by an AUTO_NUDGE_NET_ZERO "
-                + "structured warning. The list is omitted entirely when empty, so its "
-                + "absence means nothing moved, not that autoNudge did not run.");
+                "When true, automatically applies move recommendations and re-routes affected connections in "
+                + "a single atomic operation. Ignored when force=true (force already applies all routes). It "
+                + "is a full re-route: after an ELK layout (auto-layout-and-route in auto mode) it can raise "
+                + "crossings, because ELK placed elements and routes together. There, prefer "
+                + "mode='terminals-only' or mode='labels-only'. Up to 2 nudge iterations are attempted. The "
+                + "nudgedElements list names only elements that ended somewhere new: an element whose "
+                + "iterations summed to a zero displacement is omitted from the list and from the nudge count "
+                + "in nextSteps, and is named instead by an AUTO_NUDGE_NET_ZERO structured warning. The list "
+                + "is omitted entirely when empty, so its absence means nothing moved, not that autoNudge did "
+                + "not run. When invoked with autoNudge=true on a view with overlapping sibling elements, the "
+                + "autoNudge phase is skipped and a structuredWarnings entry is emitted with "
+                + "code=AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP, remediationTool=\"layout-within-group\" and "
+                + "remediationViolatorIds naming the offending sibling pair. AUTO_NUDGE_NET_ZERO is emitted "
+                + "when autoNudge moved one or more elements and their iterations summed to a zero "
+                + "displacement, so each ended where it started: those elements are absent from nudgedElements "
+                + "and uncounted in nextSteps, their ids are in remediationViolatorIds, and remediationTool "
+                + "names a spacing lever because re-routing recomputes the same recommendation against the "
+                + "same geometry and reproduces the same zero.");
 
         Map<String, Object> snapThresholdProp = new LinkedHashMap<>();
         snapThresholdProp.put("type", "integer");
         snapThresholdProp.put("minimum", 0);
         snapThresholdProp.put("maximum", 50);
         snapThresholdProp.put("description",
-                "Snap-to-straight threshold in pixels (0-50). When source and target "
-                + "ports differ by at most this many pixels in one axis, the router "
-                + "produces a single straight segment instead of a Z-bend. Default 20. "
-                + "Set to 0 to disable snap-to-straight.");
+                "Snap-to-straight threshold in pixels (0-50).");
 
         Map<String, Object> perimeterMarginProp = new LinkedHashMap<>();
         perimeterMarginProp.put("type", "integer");
         perimeterMarginProp.put("minimum", 10);
         perimeterMarginProp.put("maximum", 200);
         perimeterMarginProp.put("description",
-                "Exterior perimeter margin in pixels (10-200). Controls how far "
-                + "beyond the outermost elements the routing graph extends, creating "
-                + "space for connections to route around dense element clusters. "
-                + "Default 50. Increase for views with tightly packed elements where "
-                + "many connections fail to find orthogonal paths. Decrease if exterior "
-                + "routes are too far from content.");
+                "Exterior perimeter margin in pixels (10-200).");
 
         Map<String, Object> modeProp = new LinkedHashMap<>();
         modeProp.put("type", "string");
         modeProp.put("description",
-                "Routing scope. 'full' (default) re-routes whole connections "
-                + "via visibility-graph A*. 'terminals-only' leaves intermediate "
-                + "bendpoints unchanged and only adjusts the terminal segments: it "
-                + "makes them orthogonal and, when a terminal departs a face and then "
-                + "runs parallel hugging that face within a few pixels, pushes that first "
-                + "trunk clear of the face. Use terminals-only "
-                + "to fix diagonal terminal entries/exits and off-face hugs on ELK-laid-out "
-                + "views without the crossing inflation that a full re-route causes "
-                + "(assess-layout reports zero-bendpoint connections as the signature). "
-                + "The terminals-only mode is mutually exclusive with strategy='clear' and "
-                + "autoNudge=true. 'labels-only' re-routes nothing and moves nothing: it "
-                + "places every connection label on the view (text position and Label "
-                + "Offset) over the routes as they are stored. It also refuses strategy='clear', "
-                + "autoNudge=true, connectionIds and labelPolicy='auto-hide-on-collision', "
-                + "and a view in Archi's manhattan router.");
+                "Routing scope. Use terminals-only to fix diagonal terminal entries/exits and off-face hugs "
+                + "on ELK-laid-out views without the crossing inflation that a full re-route causes "
+                + "(assess-layout reports zero-bendpoint connections as the signature). The terminals-only "
+                + "mode is mutually exclusive with strategy='clear' and autoNudge=true. 'labels-only' "
+                + "re-routes nothing and moves nothing: it places every connection label on the view (text "
+                + "position and Label Offset) over the routes as they are stored. Use when assess-layout "
+                + "reports non-orthogonal terminals on a view with otherwise good routing — a full re-route "
+                + "would inflate crossings on ELK views (~3x measured). Each rectification is gated by an "
+                + "interior + zigzag + obstacle + crossing veto — connections whose L-bend would terminate "
+                + "inside its own element (an interior termination), introduce a zigzag/reversal, add a "
+                + "pass-through, cross an unrelated element, or add a new edge crossing with another "
+                + "connection are left unchanged and counted in connectionsSkipped (with vetoedByInterior, "
+                + "vetoedByZigzag, vetoedByObstacle and vetoedByCrossing sub-counts). This preserves the "
+                + "rating tier but means dense ELK views (high non-orth rate) may see only a small number of "
+                + "connections actually modified. Most effective on sparse-to-moderate layouts; on very dense "
+                + "views, accept the residual non-orth count as cosmetic or increase element spacing first. "
+                + "The terminals-only mode is mutually exclusive with strategy='clear' and autoNudge=true. It "
+                + "runs the same label search a routing pass runs, and moves the labels only when the best "
+                + "placement it finds has fewer collisions than the current one by that search's own measure, "
+                + "or as many and fewer labels less than 6 px from another connection's line; otherwise every "
+                + "label keeps its position and a warning says so, while Label Offsets (Archi 5.10 and later) "
+                + "are still kept, reset or searched for. labelsOptimized counts the connections whose label "
+                + "changed.");
 
         Map<String, Object> enableChannelNudgingProp = new LinkedHashMap<>();
         enableChannelNudgingProp.put("type", "boolean");
         enableChannelNudgingProp.put("description",
-                "When true (default), routes are post-processed by a channel-global "
-                + "ordered nudging pass that centres single-occupant routes in their "
-                + "corridors and fans out parallel runs sharing a corridor. Set false "
-                + "to disable channel nudging and reproduce the pre-nudging routing "
-                + "output (useful for before/after comparison).");
+                "When true (default), routes are post-processed by a channel-global ordered nudging pass "
+                + "that centres single-occupant routes in their corridors and fans out parallel runs sharing a "
+                + "corridor.");
         enableChannelNudgingProp.put("default", true);
 
         Map<String, Object> labelPolicyProp = new LinkedHashMap<>();
         labelPolicyProp.put("type", "string");
         labelPolicyProp.put("enum", List.of("keep", "auto-hide-on-collision"));
         labelPolicyProp.put("description",
-                "What to do with a connection label that has NO collision-free position. The router "
-                + "already evaluates all three label positions (source, middle, target) for every "
-                + "labelled connection; on a dense view a few labels collide at all three and no "
-                + "Label Offset anchor clears them either (Archi 5.10). \"keep\" (DEFAULT) never changes label "
-                + "visibility. \"auto-hide-on-collision\" hides exactly those unplaceable labels and "
-                + "leaves every placeable one visible. Hidden labels are listed individually in "
-                + "hiddenLabels (connectionId + reason) — never just a count — and each one is "
-                + "reversible with update-view-connection(showLabel: true). A label you hid yourself "
-                + "is never overridden and never counted as a policy hide. Omit this parameter for "
-                + "byte-identical label behaviour: hiding is opt-in, never automatic.");
+                "What to do with a connection label that has NO collision-free position. "
+                + "\"auto-hide-on-collision\" hides exactly those unplaceable labels and leaves every "
+                + "placeable one visible.");
         labelPolicyProp.put("default", "keep");
 
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -4624,238 +4060,87 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("auto-route-connections")
-                .description("[Mutation] Apply automated orthogonal routing "
-                        + "to connections on a view using visibility-graph A* pathfinding "
-                        + "that routes around element obstacles. Computes right-angle "
-                        + "bendpoints stored on each connection. THIS IS THE PRIMARY "
-                        + "ROUTING TOOL for any connected view — produces clean orthogonal "
-                        + "(right-angle) paths that avoid crossing through elements. Works "
-                        + "correctly with grouped views — routing quality depends on element "
-                        + "spacing, not group presence. Use 40px+ spacing for grouped views, "
-                        + "100px+ for dense layouts. "
-                        + "NOTES ARE NOT OBSTACLES: a note is excluded from the obstacle set on "
-                        + "purpose (notes are often large and treating them as solid would "
-                        + "over-constrain routing), so a connection WILL be routed straight "
-                        + "through a note that sits in its corridor. THIS RESPONSE NAMES THE ONES IT "
-                        + "APPLIED: a structuredWarnings entry coded "
-                        + "CONNECTION_ROUTED_THROUGH_NOTE lists every (connection, note) pair, with "
-                        + "the crossed note ids in remediationViolatorIds — you do not need a "
-                        + "second call to find out which note was crossed. One entry per call, "
-                        + "never truncated, and emitted on EVERY strategy and mode that applies a "
-                        + "route — orthogonal, clear (a straight line crosses more notes, not "
-                        + "fewer) and terminals-only alike. A connection a veto left unchanged is "
-                        + "never named, because this call did not route it. It covers the "
-                        + "crossings THIS CALL applied; "
-                        + "assess-layout's connectionThroughNoteCount is a whole-view figure on "
-                        + "the same geometry, so it agrees pair-for-pair on what this call routed "
-                        + "but can be higher — it also counts connections this call did not route "
-                        + "and element images, which this warning never reports. Then either move "
-                        + "the note clear with "
-                        + "update-view-object or accept the crossing. Because moving a note changes "
-                        + "the routes around it, position notes AFTER routing and then re-assess. "
-                        + "ITERATIVE WORKFLOW: route → assess-layout "
-                        + "→ if poor, increase spacing via layout-within-group → re-route → "
-                        + "repeat. Use autoNudge=true to automatically apply move "
-                        + "recommendations and re-route in a single call. "
-                        + "IMPORTANT: If the view uses manhattan connectionRouterType, "
-                        + "this tool automatically switches to bendpoint mode (connections "
-                        + "remain orthogonal/right-angle — only the storage format changes, "
-                        + "not the visual style). Use strategy \"clear\" to remove all "
-                        + "bendpoints (straight lines; does not change router type). "
-                        + "Near-aligned connections (port offset ≤ snapThreshold) are "
-                        + "automatically straightened to eliminate Z-bends. "
-                        + "Response includes straightLineCrossings (straight-line "
-                        + "crossing estimate) alongside crossingsBefore/crossingsAfter. "
-                        + "crossingsAfter counts the routes as the view stores them, so the "
-                        + "next call on an untouched view reads the same figure as its "
-                        + "crossingsBefore. labelsOptimized counts the labels the call writes "
-                        + "(a text position or a Label Offset); a label moves only with a route "
-                        + "the call writes, and never while the label policy hides it. "
-                        + "A warning is emitted if routed crossings exceed 1.5x the "
-                        + "straight-line estimate — indicates layout is too dense for "
-                        + "clean orthogonal routing (increase element spacing and re-route). "
-                        + "COINCIDENT PORT DISSOLUTION: a gated final pass separates two "
-                        + "connection terminals that a downstream stage collapsed onto the "
-                        + "SAME perimeter port of a low-degree element face (the "
-                        + "coincidentFacePortCount defect assess-layout reports) — it moves "
-                        + "whichever terminal can move to a free along-face slot, and is a "
-                        + "byte-identical no-op unless there is an actual collision with a "
-                        + "clear slot, so it never disturbs a dense hub's own distribution "
-                        + "or adds a crossing. "
-                        + "LABEL OFFSET (Archi 5.10): when a Middle-positioned connection "
-                        + "label still renders on its own source/target box after position "
-                        + "selection, the router applies the connection \"Label Offset\" "
-                        + "(relativePosition) whose drawn lift clears it (Archi moves the "
-                        + "label by half its size plus 5 px; if no direction clears, none "
-                        + "is written) — on a position-preserving "
-                        + "route this is the only channel that can clear own-endpoint label "
-                        + "bleed. Read the applied anchor back via get-view-contents "
-                        + "(relativePosition); export-view draws the offset label. Runtime-guarded: "
-                        + "a silent no-op on Archi releases before 5.10, which lack the feature. "
-                        + "Connections are updated atomically as a single undo unit. "
-                        + "Supports batch and approval modes, but inside a batch that has already "
-                        + "moved, resized, added or removed something on the view, or added a connection "
-                        + "to it, the call is refused: commit with end-batch first, then route. "
-                        + "A call in mode='terminals-only' is also refused after a bendpoint edit to a "
-                        + "connection it rectifies; one with strategy='clear', or whose every target is a "
-                        + "self-connection, is refused only for an added connection. "
-                        + "A call in mode='labels-only' is also refused after a bendpoint edit to any "
-                        + "connection on the view (a queued route included), a label position or Label "
-                        + "Offset edit, a rename of a relationship drawn on it, or a router-type change; "
-                        + "styling and showLabel edits do not refuse it. "
-                        + "SPECULATIVE EXECUTION: "
-                        + "To preview routing quality, apply routing → assess-layout → "
-                        + "undo if unsatisfied. No dry-run needed — undo is cheap and instant. "
-                        + "TERMINALS-ONLY MODE: pass mode='terminals-only' to fix "
-                        + "diagonal source/target entries on ELK-laid-out views without "
-                        + "re-routing the body. Preserves all intermediate bendpoints and "
-                        + "element positions; only the first/last bendpoint of each "
-                        + "connection may change. Use when assess-layout reports "
-                        + "non-orthogonal terminals on a view with otherwise good routing — "
-                        + "a full re-route would inflate crossings on ELK views (~3x measured). "
-                        + "Each rectification is gated by an interior + zigzag + obstacle + "
-                        + "crossing veto — connections whose L-bend would terminate inside its "
-                        + "own element (an interior termination), introduce a zigzag/reversal, "
-                        + "add a pass-through, cross an unrelated element, or add a new edge "
-                        + "crossing with another connection are left unchanged and counted in "
-                        + "connectionsSkipped (with vetoedByInterior, vetoedByZigzag, "
-                        + "vetoedByObstacle and vetoedByCrossing sub-counts). This preserves "
-                        + "the rating tier but means dense ELK views (high non-orth rate) may "
-                        + "see only a small number of connections actually modified. Most "
-                        + "effective on sparse-to-moderate layouts; on very dense views, accept "
-                        + "the residual non-orth count as cosmetic or increase element spacing "
-                        + "first. Pass force=true to bypass all four vetoes and force-apply "
-                        + "every L-bend (matches force semantics on the orthogonal strategy). "
-                        + "The terminals-only mode is mutually exclusive with strategy='clear' "
-                        + "and autoNudge=true. It also sweeps redundant INTERIOR collinear "
-                        + "bendpoints (an inserted terminal L-bend that lands collinear with "
-                        + "the existing trunk), without touching the pinned terminal egress "
-                        + "anchors. It does not remove a first or last bendpoint that sits off its "
-                        + "element's face in line with that element's centre, which "
+                .description("[Mutation] Apply automated orthogonal routing to connections on a view using "
+                        + "visibility-graph A* pathfinding that routes around element obstacles."
+                        + ResourceHandler.toolTopicPointer("auto-route-connections")
+                        + " THIS IS THE PRIMARY ROUTING TOOL for any connected view — produces clean orthogonal "
+                        + "(right-angle) paths that avoid crossing through elements. NOTES ARE NOT OBSTACLES: a note "
+                        + "is excluded from the obstacle set on purpose (notes are often large and treating them as "
+                        + "solid would over-constrain routing), so a connection WILL be routed straight through a note "
+                        + "that sits in its corridor. THIS RESPONSE NAMES THE ONES IT APPLIED: a structuredWarnings "
+                        + "entry coded CONNECTION_ROUTED_THROUGH_NOTE lists every (connection, note) pair, with the "
+                        + "crossed note ids in remediationViolatorIds — you do not need a second call to find out "
+                        + "which note was crossed. Because moving a note changes the routes around it, position notes "
+                        + "AFTER routing and then re-assess. PRECONDITION CHECKLIST: fetch "
+                        + "archimate://prompts/routing-preconditions-checklist before invoking this tool on any "
+                        + "non-trivial view. The pipeline cannot recover from missing preconditions (hub sizing, "
+                        + "inter-element spacing, inter-group spacing) — it can only route the geometry the agent has "
+                        + "set up. Any archimate:// URI named here can also be read by calling get-guidance with that "
+                        + "uri, for clients that do not expose MCP resources. If the view uses manhattan "
+                        + "connectionRouterType, this tool automatically switches to bendpoint mode (connections "
+                        + "remain orthogonal/right-angle — only the storage format changes, not the visual style). "
+                        + "AUTO_ROUTE_CROSSINGS_REGRESSED is emitted when a full re-route left the view with more edge "
+                        + "crossings than the geometry it replaced, naming both the before and after figures; the "
+                        + "route is still applied, its remediationTool is undo rather than this tool, and it is gated "
+                        + "on the input having been routed so a first route of an unrouted view is never advised to "
+                        + "undo a good result. RECOMMENDED ITERATION: when structuredWarnings[].code == "
+                        + "AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP, invoke layout-within-group on the parent of "
+                        + "remediationViolatorIds BEFORE re-running auto-route-connections — the autoNudge skip is a "
+                        + "hard gate driven by degenerate geometry that the routing pipeline cannot resolve, so "
+                        + "re-running without first separating the siblings will reproduce the same skip. When you see "
+                        + "blockedRecommendations populated, resolve the underlying overlap via layout-within-group "
+                        + "(or apply the listed recommendations manually) and re-run auto-route-connections — the "
+                        + "routing pipeline cannot apply the recommendations directly until the sibling overlap is "
+                        + "resolved. SELF_CONNECTION_NOT_ROUTED is emitted when a target is a connection from an "
+                        + "object to itself, which this router would turn into a stub: none is routed or counted in "
+                        + "connectionsRouted. One with stored bendpoints keeps them unchanged; one stored with none "
+                        + "draws no line and is given Archi's default loop (the three bendpoints Archi's palette adds) "
+                        + "under every strategy, clear included. SPECULATIVE EXECUTION: To preview routing quality, "
+                        + "apply routing → assess-layout → undo if unsatisfied. No dry-run needed — undo is cheap and "
+                        + "instant. ITERATIVE WORKFLOW: route → assess-layout → if poor, increase spacing via "
+                        + "layout-within-group → re-route → repeat. CASCADE_GROWN_INTO_SIBLING is emitted when a group "
+                        + "autoNudge's parent-fit grew (listed in resizedGroups) now overlaps a sibling it did not "
+                        + "overlap before. Nothing is moved to make room; remediationViolatorIds lists the siblings, "
+                        + "and remediationTool is arrange-groups for a top-level group or layout-within-group for a "
+                        + "nested one. CONNECTION_NOT_FOUND is emitted when one or more ids passed in connectionIds "
+                        + "did not resolve on the view: the connections that were found are routed normally, the "
+                        + "unknown ids are skipped, and remediationViolatorIds lists every id that missed. "
+                        + "TERMINALS-ONLY MODE: pass mode='terminals-only' to fix diagonal source/target entries on "
+                        + "ELK-laid-out views without re-routing the body. It also sweeps redundant INTERIOR collinear "
+                        + "bendpoints (an inserted terminal L-bend that lands collinear with the existing trunk), "
+                        + "without touching the pinned terminal egress anchors. It does not remove a first or last "
+                        + "bendpoint that sits off its element's face in line with that element's centre, which "
                         + "connectionRedundantBendpointCount can still report: remove that one with "
-                        + "update-view-connection. "
-                        + "LABELS-ONLY MODE: pass mode='labels-only' to place connection labels "
-                        + "without re-routing. It re-routes nothing and moves nothing: no "
-                        + "bendpoint, element, router type or label visibility is written, only "
-                        + "each label's text position and Label Offset. It runs only when asked "
-                        + "(no other call triggers it), and the whole view is in scope. It runs "
-                        + "the same label search a routing pass runs, and moves the labels only "
-                        + "when the best placement it finds scores strictly lower than the "
-                        + "current one by that search's own measure; otherwise every label keeps "
-                        + "its position and a warning says so, while Label Offsets (Archi 5.10 "
-                        + "and later) are still kept, reset or searched for. labelsOptimized counts the connections "
-                        + "whose label changed. Refused on a view drawn by Archi's manhattan "
-                        + "router, which ignores the stored bendpoints the labels are placed "
-                        + "against: run a full auto-route first. Refused with connectionIds, "
-                        + "strategy='clear', autoNudge=true or labelPolicy='auto-hide-on-collision'; "
-                        + "force, snapThreshold, perimeterMargin and enableChannelNudging are "
-                        + "accepted and ignored. "
-                        + "Related: auto-layout-and-route (position elements first), assess-layout "
-                        + "(evaluate quality after routing), adjust-view-spacing (inflate "
-                        + "spacing and re-route in one call), apply-element-spacing-recommendations "
-                        + "and apply-group-spacing-recommendations (precondition convenience tools), "
-                        + "detect-hub-elements (hub-fan-out precondition), undo (roll back if "
-                        + "unsatisfied), export-view (visual verification). "
-                        + "PRECONDITION CHECKLIST: fetch "
-                        + "archimate://prompts/routing-preconditions-checklist before invoking "
-                        + "this tool on any non-trivial view. The pipeline cannot recover from "
-                        + "missing preconditions (hub sizing, inter-element spacing, inter-group "
-                        + "spacing) — it can only route the geometry the agent has set up. "
-                        + "STRUCTURED WARNINGS: in addition to the free-text "
-                        + "warnings: List<String> field, the response carries a parallel "
-                        + "structuredWarnings: List<StructuredWarningDto> field with "
-                        + "machine-parseable {code, message, remediationTool, remediationViolatorIds} "
-                        + "entries for deterministic LLM iteration. When invoked with autoNudge=true "
-                        + "on a view with overlapping sibling elements, the autoNudge phase is "
-                        + "skipped and a structuredWarnings entry is emitted with "
-                        + "code=AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP, "
-                        + "remediationTool=\"layout-within-group\" and remediationViolatorIds "
-                        + "naming the offending sibling pair. "
-                        + "EGRESS_LIFT_LAYOUT_BOUND is emitted when the router generated one or "
-                        + "more off-face terminal egress lifts but rolled them back because "
-                        + "applying them would narrow a parallel-connection gap below the 15px "
-                        + "healthy floor — i.e. the residual off-face hug is layout-bound, not a "
-                        + "routing bug, so it names spreading the elements (a matching layout-bound "
-                        + "nextSteps entry accompanies it) rather than declining silently. "
-                        + "EGRESS_LIFT_PRE_GATED is emitted when the router skipped its off-face "
-                        + "lift pass for the whole view because the vertical connection runs it "
-                        + "had just routed sit closer together than 8px at the 10th percentile, and "
-                        + "at least one connection still hugs the face it leaves: the message gives "
-                        + "the measured gap and the floor, remediationViolatorIds names the hugging "
-                        + "connections, and the remedy is to spread the parallel runs (element "
-                        + "spacing) and re-route — this routing can itself crowd the runs below "
-                        + "the floor, so re-routing alone will not lift them. "
-                        + "AUTO_NUDGE_NET_ZERO is emitted when autoNudge moved "
-                        + "one or more elements and their iterations summed to a zero "
-                        + "displacement, so each ended where it started: those elements are "
-                        + "absent from nudgedElements and uncounted in nextSteps, their ids are "
-                        + "in remediationViolatorIds, and remediationTool names a spacing lever "
-                        + "because re-routing recomputes the same recommendation against the "
-                        + "same geometry and reproduces the same zero. The message states that "
-                        + "outcome and does not claim which of the two producers caused it - a "
-                        + "move a later iteration reversed, or one the parent-containment clamp "
-                        + "absorbed - because the summed deltas cannot tell them apart. "
-                        + "MOVE_RECOMMENDATION_WITHHELD_BY_PARENT is emitted when a recommended "
-                        + "move was withheld because the element already sits at (or, on x, left "
-                        + "of) its parent's left "
-                        + "padding or title band on the side the move points, so the clamp that "
-                        + "keeps a nested child inside its parent would absorb it: every pass's "
-                        + "recommendations are checked against that same clamp first, a move it "
-                        + "would shorten is offered shortened, and a move it would zero or reverse "
-                        + "is in neither recommendations nor blockedRecommendations and is not "
-                        + "attempted. It names each element, its parent and the side, carries the "
-                        + "element ids then the parent ids in remediationViolatorIds, names "
-                        + "update-view-object (moving the parent carries every child with it, so "
-                        + "it helps only when the blocked connection's other end lies outside the "
-                        + "parent; otherwise move the element or its neighbours, re-arrange the "
-                        + "parent with layout-within-group, or move the element out of it), fires "
-                        + "whether or not autoNudge is on, and reads the "
-                        + "same applied, queued or awaiting approval. "
-                        + "AUTO_ROUTE_CROSSINGS_REGRESSED is emitted when a full re-route left the "
-                        + "view with more edge crossings than the geometry it replaced, naming both "
-                        + "the before and after figures; the route is still applied, its "
-                        + "remediationTool is undo rather than this tool, and it is gated on the "
-                        + "input having been routed so a first route of an unrouted view is never "
-                        + "advised to undo a good result. "
-                        + "CONNECTION_NOT_FOUND is emitted when one or more ids passed in "
-                        + "connectionIds did not resolve on the view: the connections that were "
-                        + "found are routed normally, the unknown ids are skipped, and "
-                        + "remediationViolatorIds lists every id that missed. "
-                        + "SELF_CONNECTION_NOT_ROUTED is emitted when a target is a connection from "
-                        + "an object to itself, which this router would turn into a stub: none is "
-                        + "routed or counted in connectionsRouted. One with stored bendpoints keeps "
-                        + "them unchanged; one stored with none draws no line and is given Archi's "
-                        + "default loop (the three bendpoints Archi's palette adds) under every "
-                        + "strategy, clear included. In a batch or awaiting approval that is "
-                        + "decided from the bendpoints each holds when the change is applied, so an "
-                        + "earlier edit in the same batch is kept and a cleared loop is restored. "
-                        + "remediationViolatorIds lists the kept ids "
-                        + "first, then the looped ones, and remediationTool is "
-                        + "update-view-connection, which reshapes a loop by hand. "
-                        + "CASCADE_GROWN_INTO_SIBLING is emitted when a group autoNudge's "
-                        + "parent-fit grew (listed in resizedGroups) now overlaps a sibling it did "
-                        + "not overlap before. Nothing is moved to make room; remediationViolatorIds "
-                        + "lists the siblings, and remediationTool is arrange-groups for a top-level "
-                        + "group or layout-within-group for a nested one. "
-                        + "RECOMMENDED ITERATION: when "
-                        + "structuredWarnings[].code == AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP, "
-                        + "invoke layout-within-group on the parent of remediationViolatorIds "
-                        + "BEFORE re-running auto-route-connections — the autoNudge skip is a "
-                        + "hard gate driven by degenerate geometry that the routing pipeline "
-                        + "cannot resolve, so re-running without first separating the siblings "
-                        + "will reproduce the same skip. "
-                        + "BLOCKED RECOMMENDATIONS: when autoNudge=true is requested AND the "
-                        + "autoNudge phase is blocked by overlapping sibling elements, the move "
-                        + "recommendations are surfaced under blockedRecommendations (not "
-                        + "recommendations) and a top-level nudgeBlockedReason field carries the "
-                        + "canonical reason (currently only \"sibling_overlap\"). The "
-                        + "recommendations field is reserved for the advisory (autoNudge=false) "
-                        + "path. When you see blockedRecommendations populated, resolve the "
-                        + "underlying overlap via layout-within-group (or apply the listed "
-                        + "recommendations manually) and re-run auto-route-connections — the "
-                        + "routing pipeline cannot apply the recommendations directly until the "
-                        + "sibling overlap is resolved."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                        + "update-view-connection. MOVE_RECOMMENDATION_WITHHELD_BY_PARENT is emitted when a "
+                        + "recommended move was withheld because the element already sits at (or, on x, left of) its "
+                        + "parent's left padding or title band on the side the move points, so the clamp that keeps a "
+                        + "nested child inside its parent would absorb it: every pass's recommendations are checked "
+                        + "against that same clamp first, a move it would shorten is offered shortened, and a move it "
+                        + "would zero or reverse is in neither recommendations nor blockedRecommendations and is not "
+                        + "attempted. Works correctly with grouped views — routing quality depends on element spacing, "
+                        + "not group presence. Use 40px+ spacing for grouped views, 100px+ for dense layouts. Response "
+                        + "includes straightLineCrossings (straight-line crossing estimate) alongside "
+                        + "crossingsBefore/crossingsAfter. crossingsAfter counts the stored routes from box to box, "
+                        + "so the next call on an untouched view reads the same figure as its crossingsBefore. "
+                        + "labelsOptimized counts the labels the call writes (a text position or a Label Offset); a "
+                        + "label moves only with a route the call writes, and never while the label policy hides it. "
+                        + "LABEL OFFSET (Archi 5.10): when a Middle-positioned connection label still renders on its "
+                        + "own source/target box after position selection, the router applies the connection \"Label "
+                        + "Offset\" (relativePosition) whose drawn lift clears it (Archi moves the label by half its "
+                        + "size plus 5 px; if no direction clears, none is written) — on a position-preserving route "
+                        + "this is the only channel that can clear own-endpoint label bleed. Runtime-guarded: a silent "
+                        + "no-op on Archi releases before 5.10, which lack the feature. EGRESS_LIFT_LAYOUT_BOUND is "
+                        + "emitted when the router generated one or more off-face terminal egress lifts but rolled "
+                        + "them back because applying them would narrow a parallel-connection gap below the 15px "
+                        + "healthy floor — i.e. the residual off-face hug is layout-bound, not a routing bug, so it "
+                        + "names spreading the elements (a matching layout-bound warning accompanies it) "
+                        + "rather than declining silently. EGRESS_LIFT_PRE_GATED is emitted when the router skipped "
+                        + "its off-face lift pass for the whole view because the vertical connection runs it had just "
+                        + "routed sit closer together than 8px at the 10th percentile, and at least one connection "
+                        + "still hugs the face it leaves: the message gives the measured gap and the floor, "
+                        + "remediationViolatorIds names the hugging connections, and the remedy is to spread the "
+                        + "parallel runs (element spacing) and re-route — this routing can itself crowd the runs below "
+                        + "the floor, so re-routing alone will not lift them.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -5344,6 +4629,34 @@ public class ViewPlacementHandler {
                     + "the same unmutated view. Run assess-layout after end-batch to find out "
                     + "whether the queued spacing improved the view or degraded it.";
 
+    /** The recovery on the awaiting-approval arm: the human's, so no tool is named as one. */
+    private static final String SPACING_AWAITING_APPROVAL_STEP =
+            "The figures here were measured on a trial run that was undone; operations queued in an open "
+                    + "batch are not included in the measurement. Nothing has been applied, so "
+                    + "undo would revert whichever command is on top of the stack. After the approval, "
+                    + "use assess-layout to verify the result.";
+
+    /**
+     * What a spacing tool that iterates tells a caller whose run awaits approval. Unlike a queued run,
+     * the comparison is real: the kept steps were run together, assessed, and undone.
+     */
+    private List<String> spacingApprovalDisclosures(AssessLayoutResultDto before, AssessLayoutResultDto after,
+            List<StructuredWarningDto> warnings) {
+        List<String> steps = new ArrayList<>();
+        if (before != null && after != null) {
+            steps.add("Overall rating " + before.overallRating() + " now, " + after.overallRating()
+                    + " with this change. Coincident segments: " + before.coincidentSegmentCount() + " now, "
+                    + after.coincidentSegmentCount() + " with it.");
+        }
+        if (hasSpacingRatingRegressedWarning(warnings)) {
+            steps.add(CallWarnings.record("Approving this change would leave the view worse than it is now. "
+                    + "Tell the user before they decide: the structuredWarnings entry "
+                    + "(SPACING_RATING_REGRESSED) names both ratings and the metric counts that moved."));
+        }
+        steps.add(SPACING_AWAITING_APPROVAL_STEP);
+        return steps;
+    }
+
     /** True when a spacing result carries the rating-regression structured warning. */
     private boolean hasSpacingRatingRegressedWarning(List<StructuredWarningDto> warnings) {
         return warnings != null && warnings.stream().anyMatch(
@@ -5456,6 +4769,7 @@ public class ViewPlacementHandler {
         if (noteStep != null) {
             disclosures.add(noteStep);
         }
+        disclosures.replaceAll(CallWarnings::record);
         return disclosures;
     }
 
@@ -5491,9 +4805,9 @@ public class ViewPlacementHandler {
         }
         steps.addAll(autoRouteDisclosures(result.entity(), DispatchArm.APPLIED));
         if (result.entity() != null && !result.entity().violations().isEmpty()) {
-            steps.add("Routes applied with " + result.entity().violations().size()
+            steps.add(CallWarnings.record("Routes applied with " + result.entity().violations().size()
                     + " constraint violation(s). Consider using assess-layout to check "
-                    + "overall quality.");
+                    + "overall quality."));
             steps.add("For higher quality, move elements per the violation details "
                     + "and re-route without force.");
         }
@@ -5538,7 +4852,7 @@ public class ViewPlacementHandler {
                 msg.append(" To force-apply the vetoed rectifications, re-run with "
                         + "force=true, or increase element spacing first.");
             }
-            steps.add(msg.toString());
+            steps.add(CallWarnings.record(msg.toString()));
         }
         if (result.entity() != null && !result.entity().nudgedElements().isEmpty()) {
             steps.add(result.entity().nudgedElements().size()
@@ -5555,10 +4869,10 @@ public class ViewPlacementHandler {
                     + "Run arrange-groups if group alignment needs adjustment.");
         }
         if (result.entity() != null && result.entity().connectionsFailed() > 0) {
-            steps.add(result.entity().connectionsFailed()
+            steps.add(CallWarnings.record(result.entity().connectionsFailed()
                     + " connection(s) could not be routed without crossing elements. "
                     + "Check the 'failed' array for details. Consider moving elements "
-                    + "to create more routing space, then re-route the failed connections.");
+                    + "to create more routing space, then re-route the failed connections."));
             if (result.entity().recommendations() != null
                     && !result.entity().recommendations().isEmpty()) {
                 steps.add("Move recommendations suggest repositioning elements to unblock "
@@ -5569,7 +4883,7 @@ public class ViewPlacementHandler {
         if ("labels-only".equals(mode)) {
             // Nothing was routed, so the routing follow-ups below (re-route a subset, edit bendpoints) do not apply.
             steps.add("Use export-view (PNG) to see where the labels now sit.");
-            steps.add("Use assess-layout to re-measure labelOverlapCount and labelOnForeignLineCount.");
+            steps.add("Use assess-layout to re-measure labelOverlapCount, labelOnForeignLineCount and crampedLabelCount.");
             return steps;
         }
         steps.add("Use export-view to visually verify the connection routing.");
@@ -5631,6 +4945,12 @@ public class ViewPlacementHandler {
         properties.put("elementIds", elementIdsProp);
         properties.put("relationshipTypes", relTypesProp);
         properties.put("relationshipIds", relIdsProp);
+        Map<String, Object> directionProp = new LinkedHashMap<>();
+        directionProp.put("type", "string");
+        directionProp.put("enum", List.of("both", "outgoing", "incoming"));
+        directionProp.put("description", "With elementIds: 'both' (default), 'outgoing' (source is one) or "
+                + "'incoming' (target is one).");
+        properties.put("direction", directionProp);
         properties.put("showLabel", showLabelProp);
         addConnectionStylingProperties(properties);
 
@@ -5639,48 +4959,40 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("auto-connect-view")
-                .description("[Mutation] Retroactively create visual connections on a view "
-                        + "for all existing model relationships between elements already "
-                        + "placed on that view. Draws what Archi draws when a relationship is dragged onto "
-                        + "a view: for each relationship, a connection from every occurrence of its source to "
-                        + "every occurrence of its target, skipping a pair the relationship already runs "
-                        + "between in that direction (counted in connectionsSkipped), so an element placed "
-                        + "twice is connected twice; relationshipIdsConnected names a relationship once per "
-                        + "connection drawn. Use after placing elements "
-                        + "via add-to-view to batch-create all connections at once. "
-                        + "RECOMMENDED: Use the relationshipTypes filter to connect only "
-                        + "the relationship types relevant to the view's perspective — "
-                        + "omitting the filter connects ALL relationship types which can "
-                        + "clutter the diagram. "
-                        + "For a precise curated slice (e.g. a directional producer→hub→consumer "
-                        + "flow, or excluding same-type reverse edges), pass relationshipIds — an "
-                        + "explicit allow-list of relationship IDs, AND-composed with the type/element "
-                        + "filters — instead of many single add-connection-to-view calls. "
-                        + "Optional: showLabel (false to suppress labels on all created connections). "
-                        + "Optional: lineColor (#RRGGBB hex, empty string clears), "
-                        + "fontColor (#RRGGBB hex, empty string clears), "
-                        + "lineWidth (1-3) — applied to all created connections. "
-                        + "NOTE: lineStyle is a view-object property only; connection line style is "
-                        + "determined by the ArchiMate relationship type and cannot be overridden on "
-                        + "the view. Passing lineStyle here is REJECTED (INVALID_PARAMETER) rather "
-                        + "than ignored. To distinguish connections visually — synchronous versus "
-                        + "asynchronous flows, for example — use lineColor and lineWidth, both "
-                        + "available on this call. "
-                        + "TIP: Call multiple times with different relationshipTypes + lineColor "
-                        + "to colour-code connections by type (e.g. blue for API calls, orange for events). "
-                        + "Pairs where one endpoint is visually nested inside the other on this view "
-                        + "are skipped (a connection between ancestor and descendant on the view "
-                        + "renders as a self-pass-through). Skipped pairs are reported in the response "
-                        + "under skippedDueToNesting; the model relationship is preserved. "
-                        + "A relationship from an element to itself departs from Archi's drag, which draws no "
-                        + "connection from an object to itself: each occurrence that has no loop for it gets "
-                        + "one, and two occurrences are joined both ways, as Archi joins them. The loop is "
+                .description("[Mutation] Retroactively create visual connections on a view for all existing model "
+                        + "relationships between elements already placed on that view."
+                        + ResourceHandler.toolTopicPointer("auto-connect-view")
+                        + " Draws what Archi draws when a relationship is dragged onto a view: for each relationship, "
+                        + "a connection from every occurrence of its source to every occurrence of its target, "
+                        + "skipping a pair the relationship already runs between in that direction (counted in "
+                        + "connectionsSkipped), so an element placed twice is connected twice; "
+                        + "relationshipIdsConnected names a relationship once per connection drawn. Use after placing "
+                        + "elements via add-to-view to batch-create all connections at once. RECOMMENDED: Use the "
+                        + "relationshipTypes filter to connect only the relationship types relevant to the view's "
+                        + "perspective — omitting the filter connects ALL relationship types which can clutter the "
+                        + "diagram. For a precise curated slice (e.g. a directional producer→hub→consumer flow, or "
+                        + "excluding same-type reverse edges), pass relationshipIds — an explicit allow-list of "
+                        + "relationship IDs, AND-composed with the type/element filters — instead of many single "
+                        + "add-connection-to-view calls. Optional: showLabel (false to suppress labels on all created "
+                        + "connections). Optional: lineColor (#RRGGBB hex, empty string clears), fontColor (#RRGGBB "
+                        + "hex, empty string clears), lineWidth (1-3) — applied to all created connections. NOTE: "
+                        + "lineStyle is a view-object property only; connection line style is determined by the "
+                        + "ArchiMate relationship type and cannot be overridden on the view. Passing lineStyle here is "
+                        + "REJECTED (INVALID_PARAMETER) rather than ignored. To distinguish connections visually — "
+                        + "synchronous versus asynchronous flows, for example — use lineColor and lineWidth, both "
+                        + "available on this call. TIP: Call multiple times with different relationshipTypes + "
+                        + "lineColor to colour-code connections by type (e.g. blue for API calls, orange for events). "
+                        + "Pairs where one endpoint is visually nested inside the other on this view are skipped (a "
+                        + "connection between ancestor and descendant on the view renders as a self-pass-through). "
+                        + "Skipped pairs are reported in the response under skippedDueToNesting; the model "
+                        + "relationship is preserved. A relationship from an element to itself departs from Archi's "
+                        + "drag, which draws no connection from an object to itself: each occurrence that has no loop "
+                        + "for it gets one, and two occurrences are joined both ways, as Archi joins them. The loop is "
                         + "Archi's default loop, as Archi's palette draws it, since a self-connection with no "
-                        + "bendpoints draws no line. The loop is sized from the element as it is when the "
-                        + "connection is created, so a resize an earlier operation of the same batch makes "
-                        + "counts. "
-                        + "Related: add-connection-to-view (single connection), "
-                        + "auto-route-connections (compute bendpoints for existing connections).")
+                        + "bendpoints draws no line. The loop is sized from the element as it is when the connection "
+                        + "is created, so a resize an earlier operation of the same batch makes counts. Related: "
+                        + "add-connection-to-view (single connection), auto-route-connections (compute bendpoints for "
+                        + "existing connections).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -5705,10 +5017,11 @@ public class ViewPlacementHandler {
             List<String> relationshipIds = ToolArguments.idFilter(args, "relationshipIds");
             Boolean showLabel = ConnectionUpdateArguments.showLabel(args);
             StylingParams styling = extractStylingParams(args);
+            String direction = HandlerUtils.optionalStringParam(args, "direction");
 
             MutationResult<AutoConnectResultDto> result =
                     accessor.autoConnectView(sessionId, viewId, elementIds,
-                            relationshipTypes, relationshipIds, showLabel, styling);
+                            relationshipTypes, relationshipIds, showLabel, styling, direction);
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildAutoConnectNextSteps(result), accessor, formatter);
@@ -5751,9 +5064,9 @@ public class ViewPlacementHandler {
         Map<String, Object> groupViewObjectIdProp = new LinkedHashMap<>();
         groupViewObjectIdProp.put("type", "string");
         groupViewObjectIdProp.put("description",
-                "View object ID of the container (visual group OR ArchiMate-element with "
-                + "nested children) to layout children within. From get-view-contents: "
-                + "groups list OR any element in visualMetadata whose children list is non-empty.");
+                "View object ID of the container (visual group OR ArchiMate-element with nested children) to "
+                + "layout children within. From get-view-contents: groups list OR any element in "
+                + "visualMetadata whose children list is non-empty.");
 
         Map<String, Object> arrangementProp = new LinkedHashMap<>();
         arrangementProp.put("type", "string");
@@ -5909,90 +5222,69 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("layout-within-group")
-                .description("[Mutation] Arrange child elements within a visual group "
-                        + "OR an ArchiMate-element container (e.g. ApplicationComponent, "
-                        + "Node, ApplicationFunction) using row, column, or grid patterns. "
-                        + "Computes positions "
-                        + "server-side so the LLM doesn't need to calculate coordinates. "
-                        + "By default repositions only the direct children of the specified "
-                        + "container (sub-containers treated as fixed boxes). Set "
-                        + "'recursiveChildren' to arrange an entire multi-level nesting "
-                        + "hierarchy in one call (bottom-up), removing the need to hand-compute "
-                        + "coordinates for functions-in-components-in-domains or "
-                        + "region/zone/node/artifact layouts. Use 'columns' to control grid shape "
-                        + "and 'recursive' with 'autoResize' to propagate sizing to parent "
-                        + "groups automatically — noting that the upward pass runs only from a "
-                        + "native view group, so naming an ArchiMate-element container here "
-                        + "arranges its children but resizes nothing above it. "
-                        + "SPECULATIVE EXECUTION: To preview "
-                        + "arrangement quality, apply layout → assess-layout → undo if "
-                        + "unsatisfied (e.g., try different spacing or arrangement, then "
-                        + "undo and retry). "
-                        + "RESPONSE: 'elementsRepositioned' is how many direct children moved; "
-                        + "'arrangement' and 'columnsUsed' echo the pattern actually applied "
-                        + "(columnsUsed is null for row/column). 'groupResized' is an OBSERVATION, "
-                        + "not an echo of your autoResize request — it is false when the group's "
-                        + "size did not change, even if autoResize was true — and "
-                        + "'newGroupWidth'/'newGroupHeight' carry the size it ended at when it did. "
-                        + "'overflow' is true when child positions exceed the group's bounds "
-                        + "(only possible with autoResize=false). 'autoWidth' reports whether "
-                        + "element widths were computed from label text. 'ancestorsResized' counts "
-                        + "the enclosing groups the upward pass actually re-fitted and "
-                        + "'resizedAncestors' says what each of them BECAME (id plus the new "
-                        + "rectangle), so you never have to re-query to learn where a container "
-                        + "above the one you named ended up; both describe the same set, and an "
-                        + "ancestor recomputed to an unchanged rectangle appears in neither "
-                        + "('resizedAncestors' is omitted entirely when empty). "
-                        + "A container it grew that now overlaps a sibling it did not overlap "
-                        + "before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the "
-                        + "siblings in remediationViolatorIds); nothing is moved to make room. In a batch "
-                        + "or pending approval it is measured against the view as it stands and says so. "
-                        + "'ancestorPropagation' is on EVERY response and says how the upward "
-                        + "pass ended, as a stable code, a colon and a short phrase. Triage on "
-                        + "the code: 'not-requested' (you did not set recursive), "
-                        + "'auto-resize-not-requested' (recursive without autoResize), "
-                        + "'container-not-a-native-group' (you named an ArchiMate-element "
-                        + "container, so the pass never started — call again naming an enclosing "
-                        + "view group), 'no-ancestor' (nothing above it; you are done), "
-                        + "'stopped-at-non-native-ancestor' (it met a Grouping or element parent "
-                        + "and stopped — call again on THAT parent, which is now too small), "
-                        + "'depth-cap-reached' (nesting deeper than the pass will walk; call "
-                        + "again higher up), 'all-ancestors-already-fitted' (it walked and found "
-                        + "nothing to change; you are done) and 'propagated' (it re-fitted "
-                        + "everything up to the view). Read this rather than inferring from "
-                        + "'ancestorsResized': the count does not identify the reason in either "
-                        + "direction. Only 'propagated' guarantees a count above 0; five of the "
-                        + "codes always report 0; and BOTH 'stopped-at-non-native-ancestor' and "
-                        + "'depth-cap-reached' can arrive with 0 or with a count above 0 — those "
-                        + "two are the ones that leave a container above yours too small, so a "
-                        + "positive count there is not success. With "
-                        + "'recursiveChildren', 'nestedContainersArranged' counts the descendant "
-                        + "containers arranged, 'nestedContainersFitted' says what each of them "
-                        + "BECAME (id plus the new rectangle) so you never have to re-read the view "
-                        + "to learn where a container BELOW the one you named ended up — the mirror "
-                        + "of 'resizedAncestors', which covers the ones above it — "
-                        + "and 'maxDepthReached' is the deepest level touched "
-                        + "(0 = direct children only). THIS CALL ALSO RESIZES ELEMENTS, on BOTH "
-                        + "paths: every child is written a full rectangle, and in a grid that "
-                        + "rectangle is its CELL, so an element lands at its column's width "
-                        + "however narrow it was. This is NOT conditional on autoWidth and NOT "
-                        + "conditional on recursiveChildren — leaving autoWidth unset does not "
-                        + "opt out of it. 'resizedElements' names every child whose SIZE actually "
-                        + "changed, with the rectangle it ended at, so you do not plan your next "
-                        + "call against a width this one already replaced; it is an observation "
-                        + "(a child re-written to the size it already had does not appear), it is "
-                        + "disjoint from 'nestedContainersFitted' (a container the pass descended "
-                        + "into is named there, never here), and it is omitted entirely when "
-                        + "empty. A child that only MOVED and kept its size is not in it — this "
-                        + "list is about size alone. On a SINGLE-LEVEL grid, set elementWidth to "
-                        + "choose the width yourself instead; with recursiveChildren elementWidth "
-                        + "does NOT prevent the stretch — see that property. In a batch or pending approval nothing has "
-                        + "executed, so no outcome is reported and the entity is nested under 'preview' — "
-                        + "do not read that absence as 'nothing changed'. "
-                        + "Related: add-group-to-view (create groups), "
-                        + "add-to-view with parentViewObjectId (nest elements), "
-                        + "get-view-contents (find groupViewObjectId in groups list), "
-                        + "assess-layout (evaluate result), undo (roll back if unsatisfied).")
+                .description("[Mutation] Arrange child elements within a visual group OR an ArchiMate-element container "
+                        + "(e.g. ApplicationComponent, Node, ApplicationFunction) using row, column, or grid patterns."
+                        + ResourceHandler.toolTopicPointer("layout-within-group")
+                        + " Computes positions server-side so the LLM doesn't need to calculate coordinates. By "
+                        + "default repositions only the direct children of the specified container (sub-containers "
+                        + "treated as fixed boxes). Set 'recursiveChildren' to arrange an entire multi-level nesting "
+                        + "hierarchy in one call (bottom-up), removing the need to hand-compute coordinates for "
+                        + "functions-in-components-in-domains or region/zone/node/artifact layouts. Use 'columns' to "
+                        + "control grid shape and 'recursive' with 'autoResize' to propagate sizing to parent groups "
+                        + "automatically — noting that the upward pass runs only from a native view group, so naming "
+                        + "an ArchiMate-element container here arranges its children but resizes nothing above it. "
+                        + "SPECULATIVE EXECUTION: To preview arrangement quality, apply layout → assess-layout → undo "
+                        + "if unsatisfied (e.g., try different spacing or arrangement, then undo and retry). RESPONSE: "
+                        + "'elementsRepositioned' is how many direct children moved; 'arrangement' and 'columnsUsed' "
+                        + "echo the pattern actually applied (columnsUsed is null for row/column). 'groupResized' is "
+                        + "an OBSERVATION, not an echo of your autoResize request — it is false when the group's size "
+                        + "did not change, even if autoResize was true — and 'newGroupWidth'/'newGroupHeight' carry "
+                        + "the size it ended at when it did. 'overflow' is true when child positions exceed the "
+                        + "group's bounds (only possible with autoResize=false). 'autoWidth' reports whether element "
+                        + "widths were computed from label text. 'ancestorsResized' counts the enclosing groups the "
+                        + "upward pass actually re-fitted and 'resizedAncestors' says what each of them BECAME (id "
+                        + "plus the new rectangle), so you never have to re-query to learn where a container above the "
+                        + "one you named ended up; both describe the same set, and an ancestor recomputed to an "
+                        + "unchanged rectangle appears in neither ('resizedAncestors' is omitted entirely when empty). "
+                        + "A container it grew that now overlaps a sibling it did not overlap before is named in "
+                        + "structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the siblings in "
+                        + "remediationViolatorIds); nothing is moved to make room. In a batch or pending approval it "
+                        + "is measured against the view as it stands and says so. 'ancestorPropagation' is on EVERY "
+                        + "response and says how the upward pass ended, as a stable code, a colon and a short phrase. "
+                        + "Triage on the code: 'not-requested' (you did not set recursive), "
+                        + "'auto-resize-not-requested' (recursive without autoResize), 'container-not-a-native-group' "
+                        + "(you named an ArchiMate-element container, so the pass never started — call again naming an "
+                        + "enclosing view group), 'no-ancestor' (nothing above it; you are done), "
+                        + "'stopped-at-non-native-ancestor' (it met a Grouping or element parent and stopped — call "
+                        + "again on THAT parent, which is now too small), 'depth-cap-reached' (nesting deeper than the "
+                        + "pass will walk; call again higher up), 'all-ancestors-already-fitted' (it walked and found "
+                        + "nothing to change; you are done) and 'propagated' (it re-fitted everything up to the view). "
+                        + "Read this rather than inferring from 'ancestorsResized': the count does not identify the "
+                        + "reason in either direction. Only 'propagated' guarantees a count above 0; five of the codes "
+                        + "always report 0; and BOTH 'stopped-at-non-native-ancestor' and 'depth-cap-reached' can "
+                        + "arrive with 0 or with a count above 0 — those two are the ones that leave a container above "
+                        + "yours too small, so a positive count there is not success. With 'recursiveChildren', "
+                        + "'nestedContainersArranged' counts the descendant containers arranged, "
+                        + "'nestedContainersFitted' says what each of them BECAME (id plus the new rectangle) so you "
+                        + "never have to re-read the view to learn where a container BELOW the one you named ended up "
+                        + "— the mirror of 'resizedAncestors', which covers the ones above it — and 'maxDepthReached' "
+                        + "is the deepest level touched (0 = direct children only). THIS CALL ALSO RESIZES ELEMENTS, "
+                        + "on BOTH paths: every child is written a full rectangle, and in a grid that rectangle is its "
+                        + "CELL, so an element lands at its column's width however narrow it was. This is NOT "
+                        + "conditional on autoWidth and NOT conditional on recursiveChildren — leaving autoWidth unset "
+                        + "does not opt out of it. 'resizedElements' names every child whose SIZE actually changed, "
+                        + "with the rectangle it ended at, so you do not plan your next call against a width this one "
+                        + "already replaced; it is an observation (a child re-written to the size it already had does "
+                        + "not appear), it is disjoint from 'nestedContainersFitted' (a container the pass descended "
+                        + "into is named there, never here), and it is omitted entirely when empty. A child that only "
+                        + "MOVED and kept its size is not in it — this list is about size alone. On a SINGLE-LEVEL "
+                        + "grid, set elementWidth to choose the width yourself instead; with recursiveChildren "
+                        + "elementWidth does NOT prevent the stretch — see that property. In a batch or pending "
+                        + "approval nothing has executed, so no outcome is reported and the entity is nested under "
+                        + "'preview' — do not read that absence as 'nothing changed'. Related: add-group-to-view "
+                        + "(create groups), add-to-view with parentViewObjectId (nest elements), get-view-contents "
+                        + "(find groupViewObjectId in groups list), assess-layout (evaluate result), undo (roll back "
+                        + "if unsatisfied).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -6162,7 +5454,7 @@ public class ViewPlacementHandler {
             steps.add(0, nestedContainersStep(entity, arm));
         }
         if (entity.overflow()) {
-            steps.add(0, overflowStep(arm));
+            steps.add(0, CallWarnings.record(overflowStep(arm)));
         }
         // The three propagation outcomes that leave work undone. Each is reported otherwise only as
         // a reason string, and a caller that cannot see the canvas has no other way to learn that a
@@ -6174,15 +5466,15 @@ public class ViewPlacementHandler {
         // three remedies on a call that needs none.
         if (entity.ancestorPropagation()
                 .startsWith(codeOf(LayoutWithinGroupResultDto.PROPAGATION_CONTAINER_NOT_A_NATIVE_GROUP))) {
-            steps.add(0, containerNotNativeStep(arm));
+            steps.add(0, CallWarnings.record(containerNotNativeStep(arm)));
         }
         if (entity.ancestorPropagation()
                 .startsWith(codeOf(LayoutWithinGroupResultDto.PROPAGATION_STOPPED_AT_NON_NATIVE_ANCESTOR))) {
-            steps.add(0, stoppedAtNonNativeStep(arm));
+            steps.add(0, CallWarnings.record(stoppedAtNonNativeStep(arm)));
         }
         if (entity.ancestorPropagation()
                 .startsWith(codeOf(LayoutWithinGroupResultDto.PROPAGATION_DEPTH_CAP_REACHED))) {
-            steps.add(0, depthCapStep(arm));
+            steps.add(0, CallWarnings.record(depthCapStep(arm)));
         }
         return steps;
     }
@@ -6316,126 +5608,100 @@ public class ViewPlacementHandler {
 
         properties.put("targetRating", targetRatingProp);
         properties.put("labelPolicy", layoutLabelPolicyProp);
+        Map<String, Object> keepArrangementsProp = new LinkedHashMap<>();
+        keepArrangementsProp.put("type", "boolean");
+        keepArrangementsProp.put("description",
+                "GROUPED MODE ONLY; refused with any other mode, whichever value is sent. true: a "
+                + "container whose children stand in a row stays a row, and one whose children stand "
+                + "in a column stays a column, in the order they have on the canvas now. It applies at "
+                + "every nesting level and is judged on the positions before the call (tops, or left "
+                + "edges, within 2 px). Use it when left-to-right or top-to-bottom order carries "
+                + "meaning, such as a timeline. Children in a grid, or in no pattern, are arranged as "
+                + "without the option, and the containers themselves are still moved relative to each "
+                + "other. The response's keptArrangements lists each container kept, with its "
+                + "viewObjectId, name and arrangement, each container before the ones inside it, in the order the view holds them; an empty list means none stood "
+                + "in a row or a column, and the field is absent without the option. "
+                + "false (DEFAULT): every container is arranged by its child count, and may be "
+                + "reordered to reduce crossings.");
+        // No schema default: a client that fills defaults in would send false with mode auto, which refuses it.
+        properties.put("keepArrangements", keepArrangementsProp);
 
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
                 "object", properties, List.of("viewId"), null, null, null);
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("auto-layout-and-route")
-                .description("[Mutation] Compute element positions AND connection "
-                        + "routes in a single operation. Two modes available: "
-                        + "MODE 'auto' (default): ELK Layered algorithm — REPLACES "
-                        + "ALL element positions. Best for flat views or when no "
-                        + "specific structural intent is needed. Produces clean "
-                        + "orthogonal paths with distributed port alignment. "
-                        + "LIMITATION: ELK routes inter-group connections at group "
-                        + "boundary level, not element level. "
-                        + "MODE 'grouped': Orchestrated workflow for grouped views "
-                        + "— runs layout-within-group + arrange-groups + "
-                        + "optimize-group-order + auto-route-connections in a "
-                        + "single atomic operation. Produces obstacle-aware "
-                        + "orthogonal routing between groups. BEST CHOICE for "
-                        + "views built from containers (layered architecture, "
-                        + "producer-consumer, etc.). Requires the view to have at "
-                        + "least one top-level container. TWO KINDS COUNT as a "
-                        + "container here and both are laid out and arranged: a "
-                        + "native view group created by add-group-to-view, and an "
-                        + "ArchiMate Grouping element created by create-element and "
-                        + "placed by add-to-view. A view built entirely from "
-                        + "Grouping zones — the shape the technology and deployment "
-                        + "guidance prescribes — is therefore a valid grouped-mode "
-                        + "target. Call get-view-contents first: its topLevelGroups "
-                        + "stat counts both kinds. That parity is about container "
-                        + "KIND; on DEPTH this mode is narrower than arrange-groups. "
-                        + "It arranges the view's OWN containers, so a view whose "
-                        + "containers are all drawn inside a host is declined — with "
-                        + "a message naming that shape rather than calling the view "
-                        + "flat, and pointing at arrange-groups, which arranges such "
-                        + "a container inside its host. "
-                        + "Grouped mode lays out the WHOLE SUBTREE under each "
-                        + "top-level group, not just its direct children: an "
-                        + "ArchiMate element acting as a container, or a nested "
-                        + "group, is sized to fit its own contents and descended "
-                        + "into, down to a depth limit. The arrangement is derived "
-                        + "per level from that level's child count, so a crowded "
-                        + "container does not inherit its parent's shape. "
-                        + "RESPONSE (grouped): 'elementsRepositioned' counts EVERY "
-                        + "descendant moved, not only direct children; "
-                        + "'nestedContainersFitted' lists each nested container "
-                        + "that was re-fitted with the rectangle it landed at, so "
-                        + "you do not have to re-read the view to learn where they "
-                        + "went; 'depthCapHit' is true when nesting went deeper "
-                        + "than the pass descends, meaning the deepest containers "
-                        + "kept their existing layout. Both are omitted when "
-                        + "nothing nested was touched. "
-                        + "`resizedElements` names every LEAF the descent re-sized, "
-                        + "with the rectangle it landed at — the pass decides a "
-                        + "leaf's size itself rather than preserving the stored "
-                        + "one, so an element you never named comes back a "
-                        + "different width and you would otherwise plan your next "
-                        + "call against a width this one already replaced. It is "
-                        + "GROUPED MODE ONLY: flat mode never descends, so the list "
-                        + "is always absent there. It is disjoint from "
-                        + "'nestedContainersFitted' — a container the walk "
-                        + "descended into is reported there and never here — and "
-                        + "'elementsRepositioned' counts descendants MOVED, resized "
-                        + "or not, so it cannot tell you this happened. It is an "
-                        + "observation: an element re-written to the size it "
-                        + "already had does not appear, and it is omitted entirely "
-                        + "when empty. An element that only MOVED and kept its size "
-                        + "is not in it: this list is about size alone. "
-                        + "Grid cells inside a grouped layout are sized per column "
-                        + "rather than all to the widest element, so a group of 4+ "
-                        + "elements comes out narrower than a single-level "
-                        + "layout-within-group grid would make it. "
-                        + "IMPORTANT: Use auto-route-connections instead if you "
-                        + "want to preserve existing element positions and only "
-                        + "compute connection routes. "
-                        + "For flat views, consider layout-flat-view first — it "
-                        + "offers sortBy and categoryField for organized placement. "
-                        + "Automatically switches to manual (bendpoint) connection "
-                        + "router mode. Supports batch and approval modes. "
-                        + "Use targetRating to automate quality iteration — an "
-                        + "assess-and-adjust loop (at most 5 attempts) that stops "
-                        + "when the target is reached, when every metric passes, "
-                        + "when the limiting metric is one no further iteration "
-                        + "can move, when successive attempts stop moving that "
-                        + "metric, or when the attempt budget runs out. "
-                        + "'terminationReason' names the condition that stopped "
-                        + "it, and 'suggestedRemediation' names the "
-                        + "remedy for the limiting metric — act on that rather "
-                        + "than assuming more spacing is the answer. "
-                        + "THIS TOOL CAN LEAVE A VIEW WORSE THAN IT FOUND IT and "
-                        + "still applies the result: it keeps the best of the "
-                        + "attempts it produced, which is not necessarily better "
-                        + "than the view you handed it, and meeting a target is "
-                        + "'at least as good as', so an already-excellent view "
-                        + "can be downgraded to a 'good' target and reported as a "
-                        + "success. The response says so rather than leaving you "
-                        + "to find out: 'ratingBefore' is the rating the view had "
-                        + "before the call, beside 'achievedRating' for after, and "
-                        + "a AUTO_LAYOUT_RATING_REGRESSED entry in "
-                        + "'structuredWarnings' fires whenever the applied result "
-                        + "is worse — naming every metric that moved and by how "
-                        + "much. Once the run has been applied the remedy is undo "
-                        + "and one undo is enough — the whole run is committed as a "
-                        + "single compound operation; a queued or awaiting-approval "
-                        + "run has nothing to undo yet, and the warning names the "
-                        + "remedy that arm does have. "
-                        + "Whatever the target, notes are not laid out, and a "
-                        + "LAYOUT_OVERLAPS_NOTE entry names each note the layout "
-                        + "leaves under an element or group. "
-                        + "The assessmentSummary carries crossingsPerConnection "
-                        + "beside edgeCrossingCount, as assess-layout does. "
-                        + "PRECONDITION CHECKLIST: fetch "
-                        + "archimate://prompts/routing-preconditions-checklist "
-                        + "before invoking this tool on any non-trivial view "
-                        + "— the routing pipeline cannot recover from missing "
-                        + "preconditions (hub sizing, inter-element spacing, "
-                        + "inter-group spacing). "
-                        + "See archimate-view-patterns resource for guidance on "
-                        + "which mode to use."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                .description("[Mutation] Compute element positions AND connection routes in a single operation."
+                        + ResourceHandler.toolTopicPointer("auto-layout-and-route")
+                        + " Two modes available: MODE 'auto' (default): ELK Layered algorithm — REPLACES ALL element "
+                        + "positions. Best for flat views or when no specific structural intent is needed. Produces "
+                        + "clean orthogonal paths with distributed port alignment. LIMITATION: ELK routes inter-group "
+                        + "connections at group boundary level, not element level. MODE 'grouped': Orchestrated "
+                        + "workflow for grouped views — runs layout-within-group + arrange-groups + "
+                        + "optimize-group-order + auto-route-connections in a single atomic operation. Produces "
+                        + "obstacle-aware orthogonal routing between groups. BEST CHOICE for views built from "
+                        + "containers (layered architecture, producer-consumer, etc.). Requires the view to have at "
+                        + "least one top-level container. TWO KINDS COUNT as a container here and both are laid out "
+                        + "and arranged: a native view group created by add-group-to-view, and an ArchiMate Grouping "
+                        + "element created by create-element and placed by add-to-view. A view built entirely from "
+                        + "Grouping zones — the shape the technology and deployment guidance prescribes — is therefore "
+                        + "a valid grouped-mode target. Call get-view-contents first: its topLevelGroups stat counts "
+                        + "both kinds. That parity is about container KIND; on DEPTH this mode is narrower than "
+                        + "arrange-groups. It arranges the view's OWN containers, so a view whose containers are all "
+                        + "drawn inside a host is declined — with a message naming that shape rather than calling the "
+                        + "view flat, and pointing at arrange-groups, which arranges such a container inside its host. "
+                        + "Grouped mode lays out the WHOLE SUBTREE under each top-level group, not just its direct "
+                        + "children: an ArchiMate element acting as a container, or a nested group, is sized to fit "
+                        + "its own contents and descended into, down to a depth limit. The arrangement is derived per "
+                        + "level from that level's child count, so a crowded container does not inherit its parent's "
+                        + "shape. A loose element connected into two groups is placed in a lane between them where a "
+                        + "group would otherwise be laid over it, whatever its type. That turns a row of four or more "
+                        + "into a grid and may reorder it: pass keepArrangements: true to keep rows and columns as "
+                        + "they are, in their order. RESPONSE (grouped): 'elementsRepositioned' counts EVERY "
+                        + "descendant moved, not only direct children; 'nestedContainersFitted' lists each container "
+                        + "re-fitted (nested or top-level) with the rectangle it landed at, so you do not have to re-read "
+                        + "the view to learn where they went; 'depthCapHit' is true when nesting went deeper than the "
+                        + "pass descends, meaning the deepest containers kept their existing layout. Both are omitted "
+                        + "when nothing nested was touched. `resizedElements` names every LEAF the descent re-sized, "
+                        + "with the rectangle it landed at — the pass decides a leaf's size itself rather than "
+                        + "preserving the stored one, so an element you never named comes back a different width and "
+                        + "you would otherwise plan your next call against a width this one already replaced. It is "
+                        + "GROUPED MODE ONLY: flat mode never descends, so the list is always absent there. It is "
+                        + "disjoint from 'nestedContainersFitted' — a container the walk descended into is reported "
+                        + "there and never here — and 'elementsRepositioned' counts descendants MOVED, resized or not, "
+                        + "so it cannot tell you this happened. It is an observation: an element re-written to the "
+                        + "size it already had does not appear, and it is omitted entirely when empty. An element that "
+                        + "only MOVED and kept its size is not in it: this list is about size alone. Grid cells inside "
+                        + "a grouped layout are sized per column rather than all to the widest element, so a group of "
+                        + "4+ elements comes out narrower than a single-level layout-within-group grid would make it. "
+                        + "IMPORTANT: Use auto-route-connections instead if you want to preserve existing element "
+                        + "positions and only compute connection routes. For flat views, consider layout-flat-view "
+                        + "first — it offers sortBy and categoryField for organized placement. Automatically switches "
+                        + "to manual (bendpoint) connection router mode. Supports batch and approval modes. Use "
+                        + "targetRating to automate quality iteration — an assess-and-adjust loop (at most 5 attempts) "
+                        + "that stops when the target is reached, when every metric passes, when the limiting metric "
+                        + "is one no further iteration can move, when successive attempts stop moving that metric, or "
+                        + "when the attempt budget runs out. 'terminationReason' names the condition that stopped it, "
+                        + "and 'suggestedRemediation' names the remedy for the limiting metric — act on that rather "
+                        + "than assuming more spacing is the answer. THIS TOOL CAN LEAVE A VIEW WORSE THAN IT FOUND IT "
+                        + "and still applies the result: it keeps the best of the attempts it produced, which is not "
+                        + "necessarily better than the view you handed it, and meeting a target is 'at least as good "
+                        + "as', so an already-excellent view can be downgraded to a 'good' target and reported as a "
+                        + "success. The response says so rather than leaving you to find out: 'ratingBefore' is the "
+                        + "rating the view had before the call, beside 'achievedRating' for after, and a "
+                        + "AUTO_LAYOUT_RATING_REGRESSED entry in 'structuredWarnings' fires whenever the applied "
+                        + "result is worse — naming every metric that moved and by how much. Once the run has been "
+                        + "applied the remedy is undo and one undo is enough — the whole run is committed as a single "
+                        + "compound operation; a queued or awaiting-approval run has nothing to undo yet, and the "
+                        + "warning names the remedy that arm does have. Whatever the target, notes are not laid out, "
+                        + "and a LAYOUT_OVERLAPS_NOTE entry names each note the layout leaves under an element or "
+                        + "group. The assessmentSummary carries crossingsPerConnection beside edgeCrossingCount, as "
+                        + "assess-layout does. PRECONDITION CHECKLIST: fetch "
+                        + "archimate://prompts/routing-preconditions-checklist before invoking this tool on any "
+                        + "non-trivial view — the routing pipeline cannot recover from missing preconditions (hub "
+                        + "sizing, inter-element spacing, inter-group spacing). See archimate-view-patterns resource "
+                        + "for guidance on which mode to use. Any archimate:// URI named here can also be read by "
+                        + "calling get-guidance with that uri, for clients that do not expose MCP resources.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -6490,7 +5756,8 @@ public class ViewPlacementHandler {
 
             MutationResult<AutoLayoutAndRouteResultDto> result =
                     accessor.autoLayoutAndRoute(sessionId, viewId, mode, direction,
-                            spacing, targetRating, labelPolicy);
+                            spacing, targetRating, labelPolicy,
+                            HandlerUtils.optionalBoxedBooleanParam(args, "keepArrangements"));
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildAutoLayoutAndRouteNextSteps(result),
@@ -6520,7 +5787,7 @@ public class ViewPlacementHandler {
         if (!hasRatingRegressedWarning(result.entity())) {
             return List.of();
         }
-        return List.of(AUTO_LAYOUT_RATING_REGRESSED_PROPOSED_STEP);
+        return List.of(CallWarnings.record(AUTO_LAYOUT_RATING_REGRESSED_PROPOSED_STEP));
     }
 
     private List<String> buildAutoLayoutAndRouteNextSteps(
@@ -6530,7 +5797,7 @@ public class ViewPlacementHandler {
             // A batched call still ran the whole loop and still measured the regression before
             // anything was queued, so the disclosure is owed here exactly as on the immediate path.
             if (hasRatingRegressedWarning(result.entity())) {
-                batchSteps.add(AUTO_LAYOUT_RATING_REGRESSED_QUEUED_STEP);
+                batchSteps.add(CallWarnings.record(AUTO_LAYOUT_RATING_REGRESSED_QUEUED_STEP));
             }
             batchSteps.addAll(queueTail(result));
             return batchSteps;
@@ -6543,7 +5810,7 @@ public class ViewPlacementHandler {
         // target and still have made the view worse, and that case never reaches the target-miss
         // builder below.
         if (hasRatingRegressedWarning(dto)) {
-            steps.add(AUTO_LAYOUT_RATING_REGRESSED_STEP);
+            steps.add(CallWarnings.record(AUTO_LAYOUT_RATING_REGRESSED_STEP));
         }
 
         if (dto != null && dto.routerTypeSwitched()) {
@@ -6566,8 +5833,10 @@ public class ViewPlacementHandler {
             steps.add("Use auto-route-connections to re-route specific "
                     + "connections if needed.");
         } else {
-            steps.add("Use auto-route-connections to re-route specific connections "
-                    + "without changing element positions.");
+            steps.add("The routes were computed together with the positions. To repair the ends of "
+                    + "connections without changing the rest of any route, use auto-route-connections "
+                    + "with mode: \"terminals-only\"; to place labels again, mode: \"labels-only\". "
+                    + "mode: \"full\" plans routes afresh and can raise crossings.");
             steps.add("Use update-view-object to fine-tune individual element "
                     + "positions after ELK layout.");
         }
@@ -6636,11 +5905,10 @@ public class ViewPlacementHandler {
         arrangementProp.put("type", "string");
         arrangementProp.put("enum", List.of("grid", "row", "column", "topology"));
         arrangementProp.put("description",
-                "Layout pattern: 'grid' (rows × columns), 'row' (single horizontal row), "
-                + "'column' (single vertical column), 'topology' (analyzes inter-group connection "
-                + "density and orders groups to minimize long-range crossings — best for views with "
-                + "connections between groups, defaults to vertical/column layout; "
-                + "use 'direction' param to switch to horizontal/row layout)");
+                "Layout pattern: 'grid' (rows × columns), 'row' (single horizontal row), 'column' (single "
+                + "vertical column), 'topology' (analyzes inter-group connection density and orders groups to "
+                + "minimize long-range crossings — best for views with connections between groups, defaults to "
+                + "vertical/column layout; use 'direction' param to switch to horizontal/row layout)");
 
         Map<String, Object> columnsProp = new LinkedHashMap<>();
         columnsProp.put("type", "integer");
@@ -6651,31 +5919,18 @@ public class ViewPlacementHandler {
         Map<String, Object> spacingProp = new LinkedHashMap<>();
         spacingProp.put("type", "integer");
         spacingProp.put("description",
-                "Gap in pixels between groups (static default: 40, at most " + LayoutSpacing.MAX_LAYOUT_SPACING
-                + "). Groups are larger than "
-                + "elements, so 40px is recommended minimum. "
-                + "When `spacing` is OMITTED (parameter not provided) AND the view has "
-                + "inter-group connections, the tool derives a heuristic-driven default "
-                + "from the view's connection count instead of using 40. "
-                + "Heuristic targets per connection count (connected views): ≤15 → 80 px; "
-                + "16-30 → 100 px; >30 → 120 px "
-                + "(`archimate://reference/archimate-view-patterns` Pre-Layout Planning §2). "
-                + "Pass an explicit `spacing` value (including 0 or 40) to suppress "
-                + "default-resolution. "
-                + "The response DTO's `defaultResolutionReason` field reports whether "
-                + "default-resolution fired and which heuristic tier produced the value. "
-                + "(Applies to direct `arrange-groups` invocations only — internal compound "
-                + "flows that use the static 40 default are unaffected.)");
+                "Gap in pixels between groups (static default: 40, at most "
+                + LayoutSpacing.MAX_LAYOUT_SPACING
+                + "). When `spacing` is OMITTED (parameter not provided) AND the view has inter-group connections, the tool derives a heuristic-driven default from the view's connection count instead of using 40. Pass an explicit `spacing` value (including 0 or 40) to suppress default-resolution.");
         spacingProp.put("maximum", LayoutSpacing.MAX_LAYOUT_SPACING);
 
         Map<String, Object> directionProp = new LinkedHashMap<>();
         directionProp.put("type", "string");
         directionProp.put("enum", List.of("vertical", "horizontal"));
         directionProp.put("description",
-                "Direction for topology arrangement: 'vertical' (top-to-bottom, default) or "
-                + "'horizontal' (left-to-right). Use horizontal for producer→middleware→consumer "
-                + "flow patterns. Only applies to topology arrangement without columns; "
-                + "ignored for row/column/grid arrangements.");
+                "Direction for topology arrangement: 'vertical' (top-to-bottom, default) or 'horizontal' "
+                + "(left-to-right). Only applies to topology arrangement without columns; ignored for "
+                + "row/column/grid arrangements.");
 
         Map<String, Object> groupIdsProp = new LinkedHashMap<>();
         groupIdsProp.put("type", "array");
@@ -6683,28 +5938,21 @@ public class ViewPlacementHandler {
         groupIdItems.put("type", "string");
         groupIdsProp.put("items", groupIdItems);
         groupIdsProp.put("description",
-                "Optional list of container view-object IDs to arrange (an empty array is refused). Any DIRECT child of this "
-                + "view that CAN hold children is accepted: a native group, an ArchiMate Grouping "
-                + "element, and also a plain ArchiMate element acting as a container — a Node "
-                + "typing a cloud region, for example — which is NOT arranged by default. Naming "
-                + "such a container here is the way to have it positioned, and is exactly what the "
-                + "skippedContainers entries in the response are for. The test is the object's "
-                + "capacity to hold children, not whether it currently holds any, so a childless "
-                + "top-level element is accepted too and is positioned like an empty group. "
-                + "A container drawn inside a HOST is accepted too, and is arranged in that host's "
-                + "own coordinate space rather than on the canvas; naming one restricts the "
-                + "arrangement inside that host to the containers you named. A container that is a "
-                + "member of another arrangement target is still refused: it moves with the target "
-                + "holding it, and positioning it separately would fight that arrangement. "
-                + "A note, an image and a view reference cannot hold children and are refused; "
-                + "place those with apply-positions or update-view-object. So is an id naming an "
-                + "object on another view, a connection, this view itself, or a model concept "
-                + "rather than the view object drawn from it — each refusal says which and names "
-                + "its own remedy. "
-                + "IMPORTANT: groupIds REPLACES the default set rather than adding to it, so name "
-                + "every container you want arranged, not only the extra one. "
-                + "If omitted, the view's default top-level containers are arranged and nothing "
-                + "else. Non-listed containers remain in their current positions.");
+                "Optional list of container view-object IDs to arrange (an empty array is refused). Any "
+                + "DIRECT child of this view that CAN hold children is accepted: a native group, an ArchiMate "
+                + "Grouping element, and also a plain ArchiMate element acting as a container — a Node typing "
+                + "a cloud region, for example — which is NOT arranged by default. A container drawn inside a "
+                + "HOST is accepted too, and is arranged in that host's own coordinate space rather than on "
+                + "the canvas; naming one restricts the arrangement inside that host to the containers you "
+                + "named. A container that is a member of another arrangement target is still refused: it "
+                + "moves with the target holding it, and positioning it separately would fight that "
+                + "arrangement. So is an id naming an object on another view, a connection, this view itself, "
+                + "or a model concept rather than the view object drawn from it — each refusal says which and "
+                + "names its own remedy. IMPORTANT: groupIds REPLACES the default set rather than adding to "
+                + "it, so name every container you want arranged, not only the extra one.\n**Name such a "
+                + "container in `groupIds` and it IS arranged**, whatever its element type — positioned "
+                + "alongside the zones, counted in groupsPositioned, returned in positionedContainers, and "
+                + "absent from skippedContainers.");
 
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("viewId", viewIdProp);
@@ -6719,122 +5967,75 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("arrange-groups")
-                .description("[Mutation] Positions top-level containers and qualifying standalone elements relative to each other "
-                        + "in a grid, row, or column layout. "
-                        + "Use AFTER creating and populating containers with elements, BEFORE routing connections.\n\n"
-                        + "**Two kinds of container are arranged, and both count as a \"group\" here:**\n"
-                        + "- a native view group created by add-group-to-view — a diagram-only box with no model semantics\n"
-                        + "- an ArchiMate `Grouping` element created by create-element and placed by add-to-view — "
-                        + "a real concept that participates in relationships and is queryable in the model\n\n"
-                        + "Prefer the `Grouping` element when you want to ask questions later "
-                        + "(\"what runs in this VPC?\"); prefer a native group for a purely visual box. "
-                        + "A container nested inside another CONTAINER OF THE SAME KIND is a member of it, "
-                        + "not a target, and moves with it. But a container nested inside a HOST — a Node typing "
-                        + "a cloud region, say — is nobody's member: nothing above it is a zone, so it IS "
-                        + "arranged. It cannot join the canvas layout, because a nested object's x/y are stored "
-                        + "relative to its parent rather than to the canvas, so it is arranged INSIDE its host, "
-                        + "in that host's own coordinate space, and reported in `nestedContainersArranged` with "
-                        + "the `hostViewObjectId` its coordinates are measured from. A host too small to hold the "
-                        + "arrangement is declined whole rather than half-filled — this tool never grows an "
-                        + "ArchiMate element to make room.\n\n"
-                        + "**A third kind of container is NOT arranged BY DEFAULT, and this is deliberate:** a plain "
-                        + "ArchiMate element that happens to hold children — a `Node` typing a cloud region or "
+                .description("[Mutation] Positions top-level containers and qualifying standalone elements relative to "
+                        + "each other in a grid, row, or column layout."
+                        + ResourceHandler.toolTopicPointer("arrange-groups")
+                        + " Use AFTER creating and populating containers with elements, BEFORE routing "
+                        + "connections.\n**Recommended workflow for grouped views:**\n1. Create containers and add "
+                        + "elements to them\n2. Use layout-within-group for each group's internal layout\n3. Use "
+                        + "arrange-groups to position groups relative to each other\n4. Use auto-route-connections to "
+                        + "route inter-group connections\n**Two kinds of container are arranged, and both count as a "
+                        + "\"group\" here:**\n- a native view group created by add-group-to-view — a diagram-only box "
+                        + "with no model semantics\n- an ArchiMate `Grouping` element created by create-element and "
+                        + "placed by add-to-view — a real concept that participates in relationships and is queryable "
+                        + "in the model\nA container nested inside another CONTAINER OF THE SAME KIND is a member of "
+                        + "it, not a target, and moves with it. But a container nested inside a HOST — a Node typing a "
+                        + "cloud region, say — is nobody's member: nothing above it is a zone, so it IS arranged. It "
+                        + "cannot join the canvas layout, because a nested object's x/y are stored relative to its "
+                        + "parent rather than to the canvas, so it is arranged INSIDE its host, in that host's own "
+                        + "coordinate space, and reported in `nestedContainersArranged` with the `hostViewObjectId` "
+                        + "its coordinates are measured from. A host too small to hold the arrangement is declined "
+                        + "whole rather than half-filled — this tool never grows an ArchiMate element to make "
+                        + "room.\n**A third kind of container is NOT arranged BY DEFAULT, and this is deliberate:** a "
+                        + "plain ArchiMate element that happens to hold children — a `Node` typing a cloud region or "
                         + "account, for example. Such an element is a host, not a zone: on a call that does not name "
                         + "it, it is left exactly where it is and is not counted in groupsPositioned. That is easy to "
-                        + "miss on a large view, so the response carries `skippedContainers` naming every direct "
-                        + "child of the view that holds children and was not positioned.\n\n"
-                        + "**Name such a container in `groupIds` and it IS arranged**, whatever its element type — "
-                        + "positioned alongside the zones, counted in groupsPositioned, returned in "
-                        + "positionedContainers, and absent from skippedContainers. This is a per-call opt-in, not a "
-                        + "change of default: you can see the canvas and this tool cannot, so a `skippedContainers` "
-                        + "entry you disagree with is answered by passing its `viewObjectId` straight back in "
-                        + "`groupIds`. Omit `groupIds` and every view is arranged exactly as before.\n\n"
-                        + "**The response accounts for every direct child of the view, so you never have to count "
-                        + "them yourself.** `topLevelObjects` is the total this call measured against, and the four "
-                        + "buckets below always sum to it exactly:\n"
-                        + "```\n"
-                        + "groupsPositioned + standaloneElementsPlaced + skippedContainers + unhandled"
-                        + " = topLevelObjects\n"
-                        + "```\n"
-                        + "`nestedContainersArranged` is deliberately OUTSIDE that identity and counted by none "
-                        + "of the four. Those containers are not direct children of the view, so they are not in "
-                        + "`topLevelObjects` either; counting them in `groupsPositioned` would make the equality "
-                        + "above arithmetically false on exactly the views the field exists for. A host whose "
-                        + "zones were arranged still appears in `skippedContainers` — the host itself was not "
-                        + "moved — and its `reason` says the containers inside it were.\n"
-                        + "`unhandled` names every direct child none of the other three claimed — a loose element, "
-                        + "a note, an image, a view reference — each with `viewObjectId`, `name`, `elementType` and a "
-                        + "`reason` that leads with a stable code you can filter on without reading the prose:\n"
-                        + "- `not-requested` — a container you excluded yourself by passing groupIds; name it there "
-                        + "to have it arranged\n"
-                        + "- `not-an-archimate-element` — a note, image or view reference; never arranged by any "
-                        + "layout tool\n"
-                        + "- `lane-not-run` — a Node/Device/Path/CommunicationNetwork on a call that was not "
-                        + "`arrangement: \"topology\"` resolving to a row or column\n"
-                        + "- `no-inter-container-gap` — the lane ran, but this call arranged fewer than two "
-                        + "containers ON THE CANVAS, so there is no gap between containers to place anything "
-                        + "in; no connection you add would change that. Reads zero on a view whose containers "
-                        + "are all drawn inside a host, since those are arranged in the host's own space and "
-                        + "leave the canvas empty. Decided before the connection count for exactly that "
-                        + "reason\n"
-                        + "- `insufficient-connections` — the lane ran, and this element reaches fewer than 2 of "
-                        + "the arranged containers. **A connection reaches a container both when it terminates "
-                        + "on an element INSIDE it and when it terminates on the container's own box** — the "
-                        + "node-as-container shape `archimate://recipes/technology-deployment` prescribes is the "
-                        + "second kind. Two connections to the same container count once\n"
-                        + "- `type-not-lane-eligible` — the standalone lane never places this element's type\n\n"
-                        + "Anything in `skippedContainers` or `unhandled` is still sitting wherever it was — the "
-                        + "OBJECT itself, that is. A host whose nested containers this call arranged is still listed "
-                        + "here because the host did not move, and its `reason` says the containers inside it did; "
-                        + "read the entry as \"this box is where you left it\", not as \"nothing under it changed\". "
-                        + "On a freshly built view an unmoved object usually means stacked at the origin under "
-                        + "something else. If it "
-                        + "matters to your layout: a container (anything in `skippedContainers`, or an `unhandled` "
-                        + "entry reading `not-requested`) is arranged by naming its `viewObjectId` in `groupIds` on "
-                        + "the next call; anything else — a note, an image, a view reference, a childless element — "
-                        + "holds no children and must be placed with apply-positions or update-view-object. Both lists "
-                        + "and the total are computed from the view as read, so they are populated and correct on a "
-                        + "queued or proposed call too, where the effective geometry cannot be.\n\n"
-                        + "**Recommended workflow for grouped views:**\n"
-                        + "1. Create containers and add elements to them\n"
-                        + "2. Use layout-within-group for each group's internal layout\n"
-                        + "3. Use arrange-groups to position groups relative to each other\n"
-                        + "4. Use auto-route-connections to route inter-group connections\n\n"
-                        + "**When NOT to use:**\n"
-                        + "- For positioning elements inside groups → use layout-within-group\n"
-                        + "- For full automatic layout of flat (non-grouped) views → use auto-layout-and-route\n"
-                        + "- For one-step grouped layout without fine-grained control → use auto-layout-and-route (ELK handles groups natively)\n\n"
-                        + "Repositions groups (preserves each group's current width and height) and, "
-                        + "for `arrangement: \"topology\"` with a 1D layout (row or column — NOT a "
-                        + "topology+columns grid), also repositions qualifying standalone "
-                        + "top-level elements: a `Node`, `Device`, `Path`, or `CommunicationNetwork` "
-                        + "that reaches ≥ 2 of the arranged target groups is auto-placed "
-                        + "in a reserved inter-group lane between its connected groups (centred "
-                        + "vertically + horizontally). **A connection reaches a group whether it terminates "
-                        + "on an element INSIDE the group or on the group's own container box**, and two "
-                        + "connections to the same group count once. `auto-layout-and-route` with "
-                        + "`mode: \"grouped\"` decides that same question with the same predicate, but it "
-                        + "takes no `groupIds` and so arranges only the DEFAULT containers: a candidate "
-                        + "that reaches its second container only through a host you named in `groupIds` "
-                        + "is placed here and NOT there. It is narrower on DEPTH too — it positions the "
-                        + "view's own containers only, where this tool also arranges a container drawn "
-                        + "inside a host. That tool also carries no `unhandled` bucket in "
-                        + "which to report what it did or did not place. "
-                        + "This matches the recipe topology promise (`archimate://recipes/application-integration` "
-                        + "hub-and-spoke + `archimate://recipes/technology-deployment` zones-with-Path). "
-                        + "If no qualifier exists, output is unchanged from direct row/column/grid behaviour. "
-                        + "The qualifier predicate is automatic — there is no opt-in parameter. The "
-                        + "`groupIds` parameter still constrains the arranged set; qualifier qualification "
-                        + "is computed against the constrained set, and a container you named there is "
-                        + "arranged rather than lane-placed, so it never counts in "
-                        + "standaloneElementsPlaced.\n\n"
-                        + "**Related:**\n"
-                        + "- `apply-group-spacing-recommendations` is the explicit-opt-in convenience-tool "
-                        + "surface for the same heuristic; useful when you want a `dryRun` preview, "
-                        + "post-routing application, or the full before/after metrics envelope.\n"
-                        + "- `adjust-view-spacing` is for inflating spacing on an EXISTING layout without "
-                        + "re-positioning groups."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                        + "miss on a large view, so the response carries `skippedContainers` naming every direct child "
+                        + "of the view that holds children and was not positioned. A host whose zones were arranged "
+                        + "still appears in `skippedContainers` — the host itself was not moved — and its `reason` "
+                        + "says the containers inside it were.\nThe OBJECT itself in `skippedContainers` or `unhandled` is "
+                        + "where it was, unless `movedObjects` lists it. A host whose nested containers "
+                        + "this call arranged is still listed here because the host did not move, and its `reason` "
+                        + "says the containers inside it did; read the entry as \"this box is where you left it\", not "
+                        + "as \"nothing under it changed\". On a freshly built view an unmoved object usually means "
+                        + "stacked at the origin under something else. If it matters to your layout: a container "
+                        + "(anything in `skippedContainers`, or an `unhandled` entry reading `not-requested`) is "
+                        + "arranged by naming its `viewObjectId` in `groupIds` on the next call; anything else — a "
+                        + "note, an image, a view reference, a childless element — holds no children and must be "
+                        + "placed with apply-positions or update-view-object.\n**When NOT to use:**\n- For positioning "
+                        + "elements inside groups → use layout-within-group\n- For full automatic layout of flat "
+                        + "(non-grouped) views → use auto-layout-and-route\n- For one-step grouped layout without "
+                        + "fine-grained control → use auto-layout-and-route (ELK handles groups natively)\nRepositions "
+                        + "groups (preserves each group's current width and height) and, for `arrangement: "
+                        + "\"topology\"` with a 1D layout (row or column — NOT a topology+columns grid), also "
+                        + "repositions qualifying standalone top-level elements: a `Node`, `Device`, `Path`, or "
+                        + "`CommunicationNetwork` that reaches ≥ 2 of the arranged target groups is auto-placed in a "
+                        + "reserved inter-group lane between its connected groups (centred vertically + horizontally). "
+                        + "**A connection reaches a group whether it terminates on an element INSIDE the group or on "
+                        + "the group's own container box**, and two connections to the same group count once. "
+                        + "`auto-layout-and-route` with `mode: \"grouped\"` places those same elements, and ALSO a "
+                        + "loose element of any other type that reaches two arranged groups when a group would "
+                        + "otherwise be laid over it; this tool never moves one of those. The qualifier predicate is "
+                        + "automatic — there is no opt-in parameter.\n**The response accounts for every direct child "
+                        + "of the view, so you never have to count them yourself.** `topLevelObjects` is the total "
+                        + "this call measured against, and the four buckets below always sum to it "
+                        + "exactly:\n```\ngroupsPositioned + standaloneElementsPlaced + skippedContainers + unhandled "
+                        + "= topLevelObjects\n```\n`nestedContainersArranged` is deliberately OUTSIDE that identity "
+                        + "and counted by none of the four. Those containers are not direct children of the view, so "
+                        + "they are not in `topLevelObjects` either; counting them in `groupsPositioned` would make "
+                        + "the equality above arithmetically false on exactly the views the field exists "
+                        + "for.\n`unhandled` names every direct child none of the other three claimed — a loose "
+                        + "element, a note, an image, a view reference — each with `viewObjectId`, `name`, "
+                        + "`elementType` and a `reason` that leads with a stable code you can filter on without "
+                        + "reading the prose:\n- `not-requested` — a container you excluded yourself by passing "
+                        + "groupIds; name it there to have it arranged\n- `not-an-archimate-element` — a note, image "
+                        + "or view reference; never arranged by any layout tool\n- `lane-not-run` — a "
+                        + "Node/Device/Path/CommunicationNetwork on a call that was not `arrangement: \"topology\"` "
+                        + "resolving to a row or column\n- `no-inter-container-gap` — the lane ran, but this call "
+                        + "arranged fewer than two containers ON THE CANVAS, so there is no gap between containers to "
+                        + "place anything in; no connection you add would change that.\n- `insufficient-connections` — "
+                        + "the lane ran, and this element reaches fewer than 2 of the arranged containers.\n- "
+                        + "`type-not-lane-eligible` — the standalone lane never places this element's type")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -6973,65 +6174,49 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("optimize-group-order")
-                .description("[Mutation] Reorder elements within groups to minimize "
-                        + "inter-group edge crossings using barycentric heuristic. "
-                        + "Best used EARLY in the workflow (before initial routing) — "
-                        + "reordering elements after routing invalidates existing routes. "
-                        + "After optimization, MUST re-run layout-within-group with adequate "
-                        + "spacing before auto-route-connections. "
-                        + "Works on ALL top-level containers in the view simultaneously — native "
-                        + "view groups and ArchiMate Grouping elements alike. That parity is about "
-                        + "container KIND. On DEPTH this tool is narrower than arrange-groups: it "
-                        + "reorders the view's own containers only. A container drawn inside a host — a "
-                        + "Node typing a cloud region, say — is neither counted into the set this tool "
-                        + "reorders nor reordered itself; arrange-groups does position such a container, "
-                        + "inside its host. A view holding only those is refused with a message naming "
-                        + "how many containers it holds, rather than one calling it groupless. "
-                        + "AUTO-DETECTION: When arrangement is omitted, each group's "
-                        + "arrangement is auto-detected from current child positions — "
-                        + "preserving per-group layout choices from layout-within-group "
-                        + "(e.g., column for one group, grid for another). Use "
-                        + "groupArrangements for explicit per-group overrides. "
-                        + "Response includes arrangementUsed and arrangementSource per group. "
-                        + "Deterministic — same input always produces same output. "
-                        + "Reports before/after crossing counts. NOTE: Crossing counts "
-                        + "are topological estimates based on center-to-center straight "
-                        + "lines between connected elements — they do NOT reflect actual "
-                        + "routed connection paths. Actual routed crossings (reported by "
-                        + "assess-layout) may be higher because orthogonal routing, "
-                        + "bendpoints, and obstacle avoidance create additional crossings "
-                        + "not predicted by the straight-line heuristic. Use assess-layout "
-                        + "as the authoritative crossing count after routing. "
-                        + "Does NOT move elements "
-                        + "between groups — only reorders within each group. Groups are "
-                        + "auto-resized after reordering. IMPORTANT: Reordering may change "
-                        + "group sizes — always follow with arrange-groups to prevent "
-                        + "group-on-group overlaps. "
-                        + "REORDERING ALSO RE-SIZES CHILDREN, and `resizedElements` names every "
-                        + "one whose SIZE this call changed, with the rectangle it landed at, so "
-                        + "you do not plan your next call against a width this one already "
-                        + "replaced. Three mechanisms populate it: a grid arrangement gives every "
-                        + "cell the width of the widest element in that group, autoWidth derives a "
-                        + "width from the label, and an explicit elementWidth or elementHeight "
-                        + "imposes one. The third is reported like the other two even though you "
-                        + "asked for it — what is reported is what the model ENDED UP holding, and "
-                        + "a size you requested that did not land is exactly what you need told. "
-                        + "`elementsReordered` counts only the children whose POSITION IN THE "
-                        + "ORDER changed; a child that kept its index is re-placed and re-sized "
-                        + "like every other child of that group and is not in that count, so the "
-                        + "count can never tell you any of this happened. It is an "
-                        + "observation — a child re-written to the size it already had does not "
-                        + "appear, including when you requested that size — and it is omitted "
-                        + "entirely when empty. A child that only MOVED and kept its size is not "
-                        + "in it: this list is about size alone. It names CHILDREN; the group's "
-                        + "own re-fit is not in it. "
-                        + "Typical workflow: add elements → "
-                        + "layout-within-group → optimize-group-order → arrange-groups → "
-                        + "auto-route-connections → assess-layout → adjust-view-spacing "
-                        + "(if spacing too tight). Related: layout-within-group "
-                        + "(initial arrangement), arrange-groups (fix group positions after "
-                        + "reorder), auto-route-connections (route after optimization), "
-                        + "assess-layout (evaluate result), undo (roll back if unsatisfied).")
+                .description("[Mutation] Reorder elements within groups to minimize inter-group edge crossings using "
+                        + "barycentric heuristic."
+                        + ResourceHandler.toolTopicPointer("optimize-group-order")
+                        + " Best used EARLY in the workflow (before initial routing) — reordering elements after "
+                        + "routing invalidates existing routes. After optimization, MUST re-run layout-within-group "
+                        + "with adequate spacing before auto-route-connections. Works on ALL top-level containers in "
+                        + "the view simultaneously — native view groups and ArchiMate Grouping elements alike. That "
+                        + "parity is about container KIND. On DEPTH this tool is narrower than arrange-groups: it "
+                        + "reorders the view's own containers only. A container drawn inside a host — a Node typing a "
+                        + "cloud region, say — is neither counted into the set this tool reorders nor reordered "
+                        + "itself; arrange-groups does position such a container, inside its host. A view holding only "
+                        + "those is refused with a message naming how many containers it holds, rather than one "
+                        + "calling it groupless. AUTO-DETECTION: When arrangement is omitted, each group's arrangement "
+                        + "is auto-detected from current child positions — preserving per-group layout choices from "
+                        + "layout-within-group (e.g., column for one group, grid for another). Use groupArrangements "
+                        + "for explicit per-group overrides. Response includes arrangementUsed and arrangementSource "
+                        + "per group. Deterministic — same input always produces same output. Reports before/after "
+                        + "crossing counts. NOTE: Crossing counts are topological estimates based on center-to-center "
+                        + "straight lines between connected elements — they do NOT reflect actual routed connection "
+                        + "paths. Actual routed crossings (reported by assess-layout) may be higher because orthogonal "
+                        + "routing, bendpoints, and obstacle avoidance create additional crossings not predicted by "
+                        + "the straight-line heuristic. Use assess-layout as the authoritative crossing count after "
+                        + "routing. Does NOT move elements between groups — only reorders within each group. Groups "
+                        + "are auto-resized after reordering. IMPORTANT: Reordering may change group sizes — always "
+                        + "follow with arrange-groups to prevent group-on-group overlaps. REORDERING ALSO RE-SIZES "
+                        + "CHILDREN, and `resizedElements` names every one whose SIZE this call changed, with the "
+                        + "rectangle it landed at, so you do not plan your next call against a width this one already "
+                        + "replaced. Three mechanisms populate it: a grid arrangement gives every cell the width of "
+                        + "the widest element in that group, autoWidth derives a width from the label, and an explicit "
+                        + "elementWidth or elementHeight imposes one. The third is reported like the other two even "
+                        + "though you asked for it — what is reported is what the model ENDED UP holding, and a size "
+                        + "you requested that did not land is exactly what you need told. `elementsReordered` counts "
+                        + "only the children whose POSITION IN THE ORDER changed; a child that kept its index is "
+                        + "re-placed and re-sized like every other child of that group and is not in that count, so "
+                        + "the count can never tell you any of this happened. It is an observation — a child "
+                        + "re-written to the size it already had does not appear, including when you requested that "
+                        + "size — and it is omitted entirely when empty. A child that only MOVED and kept its size is "
+                        + "not in it: this list is about size alone. It names CHILDREN; the group's own re-fit is not "
+                        + "in it. Typical workflow: add elements → layout-within-group → optimize-group-order → "
+                        + "arrange-groups → auto-route-connections → assess-layout → adjust-view-spacing (if spacing "
+                        + "too tight). Related: layout-within-group (initial arrangement), arrange-groups (fix group "
+                        + "positions after reorder), auto-route-connections (route after optimization), assess-layout "
+                        + "(evaluate result), undo (roll back if unsatisfied).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -7697,45 +6882,37 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("layout-flat-view")
-                .description("[Mutation] PREFERRED LAYOUT TOOL for views WITHOUT groups — "
-                        + "positions all top-level elements using row, column, or grid "
-                        + "arrangement. Use THIS tool when the view has no groups or when you "
-                        + "want to arrange top-level items (elements and groups) on the canvas. "
-                        + "Computes positions server-side using each element's actual current "
-                        + "size — elements with embedded children get proportionally more space. "
-                        + "EMBEDDED CHILDREN: automatically repositions children inside parent "
-                        + "elements in a column layout and auto-resizes parents to fit "
-                        + "(set autoLayoutChildren=false to skip). "
-                        + "THAT AUTO-RESIZE IS THE ONE THING THIS CALL CHANGES THAT YOU DID NOT "
-                        + "ASK FOR, and `resizedElements` names it: every object whose SIZE this "
-                        + "call changed, with the rectangle it landed at, so you do not plan your "
-                        + "next call against a height this one already replaced. A parent grown to "
-                        + "contain the children laid out inside it is what populates it — nothing "
-                        + "else here resizes anything, because all three arrangements write each "
-                        + "element its own size and the grid is uniform in cell SPACING, not cell "
-                        + "SIZE. Inside an OPEN BATCH the sizes come from what the batch has "
-                        + "already queued rather than from the view as it stands, so a size an "
-                        + "earlier operation of the same batch asked for SURVIVES this call "
-                        + "instead of being overwritten by the older one, and it is what the "
-                        + "neighbouring elements are spaced around. `resizedElements` measures "
-                        + "against that same basis, so an element left at the size the batch "
-                        + "already gave it does not appear in it. "
-                        + "`elementsRepositioned` and `childrenRepositioned` count objects "
-                        + "PLACED, moved or not and resized or not, so neither can tell you this "
-                        + "happened. It is an observation — an element re-written to the size it "
-                        + "already had does not appear — and it is omitted entirely when empty. "
-                        + "An element that only MOVED and kept its size is not in it: this list is "
-                        + "about size alone. With autoLayoutChildren=false nothing can grow, so it "
-                        + "is always absent. "
-                        + "Does NOT route connections — run auto-route-connections after for "
-                        + "clean orthogonal paths. Use 'sortBy' to sort elements before layout "
-                        + "and 'categoryField' to create visual sections by type or layer "
-                        + "without needing explicit groups. SPECULATIVE EXECUTION: layout → "
-                        + "assess-layout → undo if unsatisfied (try different spacing or arrangement). "
-                        + "Related: auto-route-connections (route after layout), assess-layout "
-                        + "(evaluate result), auto-layout-and-route (ELK — for grouped views "
-                        + "or when you need combined layout+routing), "
-                        + "layout-within-group (layout elements INSIDE a specific group).")
+                .description("[Mutation] PREFERRED LAYOUT TOOL for views WITHOUT groups — positions all top-level "
+                        + "elements using row, column, or grid arrangement."
+                        + ResourceHandler.toolTopicPointer("layout-flat-view")
+                        + " Use THIS tool when the view has no groups or when you want to arrange top-level items "
+                        + "(elements and groups) on the canvas. Computes positions server-side using each element's "
+                        + "actual current size — elements with embedded children get proportionally more space. "
+                        + "EMBEDDED CHILDREN: automatically repositions children inside parent elements in a column "
+                        + "layout and auto-resizes parents to fit (set autoLayoutChildren=false to skip). THAT "
+                        + "AUTO-RESIZE IS THE ONE THING THIS CALL CHANGES THAT YOU DID NOT ASK FOR, and "
+                        + "`resizedElements` names it: every object whose SIZE this call changed, with the rectangle "
+                        + "it landed at, so you do not plan your next call against a height this one already replaced. "
+                        + "A parent grown to contain the children laid out inside it is what populates it — nothing "
+                        + "else here resizes anything, because all three arrangements write each element its own size "
+                        + "and the grid is uniform in cell SPACING, not cell SIZE. Inside an OPEN BATCH the sizes come "
+                        + "from what the batch has already queued rather than from the view as it stands, so a size an "
+                        + "earlier operation of the same batch asked for SURVIVES this call instead of being "
+                        + "overwritten by the older one, and it is what the neighbouring elements are spaced around. "
+                        + "`resizedElements` measures against that same basis, so an element left at the size the "
+                        + "batch already gave it does not appear in it. `elementsRepositioned` and "
+                        + "`childrenRepositioned` count objects PLACED, moved or not and resized or not, so neither "
+                        + "can tell you this happened. It is an observation — an element re-written to the size it "
+                        + "already had does not appear — and it is omitted entirely when empty. An element that only "
+                        + "MOVED and kept its size is not in it: this list is about size alone. With "
+                        + "autoLayoutChildren=false nothing can grow, so it is always absent. Does NOT route "
+                        + "connections — run auto-route-connections after for clean orthogonal paths. Use 'sortBy' to "
+                        + "sort elements before layout and 'categoryField' to create visual sections by type or layer "
+                        + "without needing explicit groups. SPECULATIVE EXECUTION: layout → assess-layout → undo if "
+                        + "unsatisfied (try different spacing or arrangement). Related: auto-route-connections (route "
+                        + "after layout), assess-layout (evaluate result), auto-layout-and-route (ELK — for grouped "
+                        + "views or when you need combined layout+routing), layout-within-group (layout elements "
+                        + "INSIDE a specific group).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -7822,8 +6999,8 @@ public class ViewPlacementHandler {
         wrapFitProp.put("type", "boolean");
         wrapFitProp.put("description",
                 "Optional (default false). When true, uses compact WRAP-FIT sizing: each targeted "
-                + "element KEEPS its current width and only grows its height so the label wraps to a "
-                + "second line and fits, instead of widening to a single line. Ancestor containers "
+                + "element KEEPS its current width and only grows its height so every line of the label "
+                + "shows, instead of widening. A word wider than the box stays broken. Ancestor containers "
                 + "grow height-only to contain the taller children. Use this for embedded elements in "
                 + "a dense grid (e.g. nested ApplicationFunctions in 150x26 boxes) where single-line "
                 + "widening would shift neighbours — wrap-fit preserves the grid's horizontal pitch. "
@@ -7839,59 +7016,50 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("resize-elements-to-fit")
-                .description("[Mutation] **Sizes for label legibility only — not for connection fan-out.** "
-                        + "For hub elements (≥ 5 connections, the canonical "
-                        + "HUB_DETECTION_THRESHOLD) where the issue is connection-port congestion "
-                        + "rather than label clipping, use detect-hub-elements plus update-view-object "
-                        + "instead. This tool optimizes for a 1.5:1 label-aware aspect ratio and "
-                        + "ignores connection count.\n\n"
-                        + "Resize elements on a view to fit their label text. "
-                        + "Uses SWT font metrics and aspect-ratio-aware sizing "
-                        + "(target 1.5:1 width:height, range [1.2:1, 2.5:1]). "
-                        + "Short names (<=15 chars) keep Archi defaults (120x55). "
-                        + "A Junction draws no label and keeps its size. "
-                        + "For nested elements, uses two-pass algorithm: children sized first, "
-                        + "then parents sized to contain children + own label + padding. "
-                        + "Recommended after placing elements on flat views to prevent label truncation. "
-                        + "CONTAINERS: an ArchiMate Grouping is a zone, not a label-bearing element. "
-                        + "This tool GROWS one to contain its children -- which is what makes it the "
-                        + "remedy for a child outside its parent -- and never shrinks one or sizes one "
-                        + "to its own name. A Grouping with no children is not sized at all: if you "
-                        + "named it in elementIds the response discloses it in 'skippedContainers' with "
-                        + "the reason, and if the walk merely found it the response says nothing about "
-                        + "it, exactly as it says nothing about a native view group. A native view "
-                        + "group is never a resize TARGET -- the walk descends through it to reach the "
-                        + "elements inside -- but it is still GROWN by the parent-fit cascade when a "
-                        + "child this pass widened overflows it, and that growth is reported in "
-                        + "'resizedGroups'. So this tool is safe to aim at a whole view built from zones. "
-                        + "When assess-layout reports a child outside its parent, name THAT PARENT in "
-                        + "elementIds: a zone is grown around every element it holds, including ones you "
-                        + "did not name, and an element you did not name is measured but never re-sized. "
-                        + "Set wrapFit=true for compact WRAP-FIT sizing (keep width, grow height so the "
-                        + "label wraps to a 2nd line) — use for embedded elements in a dense grid where "
-                        + "single-line widening would shift neighbours; preserves the grid's horizontal pitch. "
-                        + "RESPONSE: 'resizedElements' lists each element the pass resized with the size it "
-                        + "ended at. Two further lists report what the pass changed that you did not name: "
-                        + "'resizedGroups' carries the groups the parent-fit cascade GREW to contain the "
-                        + "elements it widened, with their effective bounds, and 'movedObjects' carries any "
-                        + "object ANCHORED to something this pass grew, with where it landed — an anchored "
-                        + "note travels with its target rather than being left behind. Both are omitted when "
-                        + "empty. The cascade is accumulated across the WHOLE pass, so a group holding "
-                        + "several resized children is reported once at its final size, not once per child. "
-                        + "In a batch or pending approval nothing has executed, so neither list is "
-                        + "reported and the entity is nested under 'preview' — do not read that absence "
-                        + "as 'nothing grew or moved'. "
-                        + "A container it grew that now overlaps a sibling it did not overlap "
-                        + "before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the "
-                        + "siblings in remediationViolatorIds); nothing is moved to make room. In a batch "
-                        + "or pending approval it is measured against the view as it stands and says so. "
-                        + "ORDERING: run this before auto-route-connections. Every route is computed against the "
-                        + "bounds that existed when the router ran, so an element resized afterwards leaves its "
-                        + "stored routes anchored to a box that is no longer there — re-route after any later "
-                        + "resize. For a hub this is the wrong lever in either order: it sizes for the label, not "
-                        + "for connection fan-out. "
-                        + "Related: add-to-view with autoSize (size at placement time), "
-                        + "layout-flat-view (reposition elements), "
+                .description("[Mutation] **Sizes for label legibility only — not for connection fan-out.** For hub "
+                        + "elements (≥ 5 connections, the canonical HUB_DETECTION_THRESHOLD) where the issue is "
+                        + "connection-port congestion rather than label clipping, use detect-hub-elements plus "
+                        + "update-view-object instead."
+                        + ResourceHandler.toolTopicPointer("resize-elements-to-fit")
+                        + " This tool optimizes for a 1.5:1 label-aware aspect ratio and ignores connection "
+                        + "count.\n\nResize elements on a view to fit their label text. Uses SWT font metrics and "
+                        + "aspect-ratio-aware sizing (target 1.5:1 width:height, range [1.2:1, 2.5:1]). Short names "
+                        + "(<=15 chars) keep Archi defaults (120x55) unless a word does not fit. A Junction draws no label and keeps its size. "
+                        + "For nested elements, uses two-pass algorithm: children sized first, then parents sized to "
+                        + "contain children + own label + padding. Recommended after placing elements on flat views to "
+                        + "prevent label truncation. CONTAINERS: an ArchiMate Grouping is a zone, not a label-bearing "
+                        + "element. This tool GROWS one to contain its children -- which is what makes it the remedy "
+                        + "for a child outside its parent -- and never shrinks one or sizes one to its own name. A "
+                        + "Grouping with no children is not sized at all: if you named it in elementIds the response "
+                        + "discloses it in 'skippedContainers' with the reason, and if the walk merely found it the "
+                        + "response says nothing about it, exactly as it says nothing about a native view group. A "
+                        + "native view group is never a resize TARGET -- the walk descends through it to reach the "
+                        + "elements inside -- but it is still GROWN by the parent-fit cascade when a child this pass "
+                        + "widened overflows it, and that growth is reported in 'resizedGroups'. So this tool is safe "
+                        + "to aim at a whole view built from zones. When assess-layout reports a child outside its "
+                        + "parent, name THAT PARENT in elementIds: a zone is grown around every element it holds, "
+                        + "including ones you did not name, and an element you did not name is measured but never "
+                        + "re-sized. Set wrapFit=true for WRAP-FIT sizing (keep width, grow height to show "
+                        + "every line) — use for embedded elements in a dense grid where single-line "
+                        + "widening would shift neighbours. RESPONSE: "
+                        + "'resizedElements' lists each element the pass resized with the size it ended at. Two "
+                        + "further lists report what the pass changed that you did not name: 'resizedGroups' carries "
+                        + "the groups the parent-fit cascade GREW to contain the elements it widened, with their "
+                        + "effective bounds, and 'movedObjects' carries any object ANCHORED to something this pass "
+                        + "grew, with where it landed — an anchored note travels with its target rather than being "
+                        + "left behind. Both are omitted when empty. The cascade is accumulated across the WHOLE pass, "
+                        + "so a group holding several resized children is reported once at its final size, not once "
+                        + "per child. In a batch or pending approval nothing has executed, so neither list is reported "
+                        + "and the entity is nested under 'preview' — do not read that absence as 'nothing grew or "
+                        + "moved'. A container it grew that now overlaps a sibling it did not overlap before is named "
+                        + "in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the siblings in "
+                        + "remediationViolatorIds); nothing is moved to make room. In a batch or pending approval it "
+                        + "is measured against the view as it stands and says so. ORDERING: run this before "
+                        + "auto-route-connections. Every route is computed against the bounds that existed when the "
+                        + "router ran, so an element resized afterwards leaves its stored routes anchored to a box "
+                        + "that is no longer there — re-route after any later resize. For a hub this is the wrong "
+                        + "lever in either order: it sizes for the label, not for connection fan-out. Related: "
+                        + "add-to-view with autoSize (size at placement time), layout-flat-view (reposition elements), "
                         + "detect-hub-elements + update-view-object (size hubs for connection fan-out), "
                         + "auto-route-connections (route after resizing).")
                 .inputSchema(inputSchema)
@@ -7999,87 +7167,69 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("adjust-view-spacing")
-                .description("[Mutation] Increase spacing between elements within groups, "
-                        + "group padding, and inter-group gaps while preserving layout "
-                        + "topology. Automatically re-routes connections after inflation "
-                        + "(if any exist — works on views with or without connections). "
-                        + "Use when assess-layout reports coincident segments or tight "
-                        + "spacing on a grouped view, or when elements are too tightly "
-                        + "packed for visual clarity. All three deltas are additive — "
-                        + "specify only the dimensions you want to inflate. Set "
-                        + "recursive=false to inflate only top-level containers (default "
-                        + "true inflates nested ones too). A container is either a native "
-                        + "view group or an ArchiMate Grouping element; both are inflated. "
-                        + "An ArchiMate element holding children (a role drawn as a swimlane, "
-                        + "a Node holding its components) is not one: on a view whose only "
-                        + "containers are such elements the call refuses with "
-                        + "INVALID_PARAMETER naming them, and layout-within-group spaces the "
-                        + "elements inside one. "
-                        + "The entire operation "
-                        + "(inflate + re-route) is a single undo step. "
-                        + "When `interElementDelta` is OMITTED (parameter not provided) "
-                        + "AND the view has a problematic spacing-related metric "
-                        + "(`coincidentSegmentCount > 2` OR `connectionEdgeCoincidenceCount > 4`), "
-                        + "the tool derives a heuristic-driven default from the view's "
-                        + "connection count instead of using 0. "
-                        + "Heuristic targets per connection count: ≤15 → 60 px element "
-                        + "spacing; 16-30 → 80 px; >30 → 100 px "
-                        + "(`archimate://reference/archimate-view-patterns` Pre-Layout "
-                        + "Planning §2). "
-                        + "Pass `interElementDelta: 0` explicitly to suppress "
-                        + "default-resolution. "
-                        + "The response DTO's `defaultResolutionReason` field reports "
-                        + "whether default-resolution fired and which trigger metric "
-                        + "and heuristic tier produced the value. "
-                        + "A container it grew that now overlaps a sibling it did not overlap "
-                        + "before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the "
-                        + "siblings in remediationViolatorIds); nothing is moved to make room. In a batch "
-                        + "or pending approval it is measured against the view as it stands and says so. "
-                        + "`resizedAncestors` names any enclosing group the OVERFLOW CASCADE grew "
-                        + "underneath this inflation — spacing a group's contents can push one past "
-                        + "an enclosing group's edge, and that group is then widened to keep "
-                        + "containing it, up several levels — each entry carrying the id and the "
-                        + "rectangle it ended at, so a container you never named does not change "
-                        + "size silently. It is built from that cascade ALONE: a group this tool "
-                        + "re-fits to its own contents without anything overflowing is NOT in it "
-                        + "— that re-fit is reported in `resizedElements` instead. "
-                        + "Omitted when nothing grew, and it "
-                        + "reports observations: a group recomputed to an unchanged rectangle is "
-                        + "not listed. That cascade walks NATIVE view groups only: an ArchiMate "
-                        + "Grouping or element acting as a container does not grow to fit contents "
-                        + "that grew inside it, so it can be left too small — check it with "
-                        + "assess-layout and close it with resize-elements-to-fit. "
-                        + "`resizedElements` names every object whose SIZE this call changed, "
-                        + "each with the rectangle it landed at. It does not matter which "
-                        + "mechanism changed it: a grid arrangement handing every cell the width "
-                        + "of the widest element in it, a nested container this same call "
-                        + "re-fitted, an enclosing group the overflow cascade grew, and a "
-                        + "container re-fitted to its own inflated contents are all in the one "
-                        + "list. That last one includes a TOP-LEVEL container, which is usually "
-                        + "the largest single resize of the call: the fit is bidirectional, so a "
-                        + "group left far roomier than its contents SHRINKS to them even though "
-                        + "you asked only to increase spacing. Only the grid mechanism is "
-                        + "arrangement-specific: the re-fits fire on row and column arrangements "
-                        + "too, where the arrangement itself preserves sizes exactly. "
-                        + "`elementsRepositioned` "
-                        + "counts children PLACED, moved or not and resized or not, so it can "
-                        + "never tell you either happened. It is an observation — an object "
-                        + "re-written to the size it already had does not appear — and it is "
-                        + "omitted entirely when empty. An object that only MOVED and kept its "
-                        + "size is not in it: this list is about size alone. "
-                        + "The two lists are NOT disjoint: a nested group this call re-fits and the "
-                        + "cascade then grows again is named in both, and both carry the same "
-                        + "final rectangle. "
-                        + "In a batch or pending approval nothing has executed, so both lists are "
-                        + "projections of what WOULD land rather than state the model holds, and "
-                        + "the entity is nested under 'preview' — do not read them as applied. "
-                        + "Related: assess-layout (diagnose spacing issues), "
-                        + "optimize-group-order (reorder elements to reduce crossings), "
-                        + "auto-route-connections (route-only without spacing change), "
-                        + "apply-element-spacing-recommendations (the explicit-opt-in "
-                        + "convenience-tool surface for the same heuristic; useful when "
-                        + "you want a `dryRun` preview or the full before/after envelope)."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                .description("[Mutation] Increase spacing between elements within groups, group padding, and inter-group "
+                        + "gaps while preserving layout topology."
+                        + ResourceHandler.toolTopicPointer("adjust-view-spacing")
+                        + " Automatically re-routes connections after inflation (if any exist — works on views with or "
+                        + "without connections). Use when assess-layout reports coincident segments or tight spacing "
+                        + "on a grouped view, or when elements are too tightly packed for visual clarity. All three "
+                        + "deltas are additive — specify only the dimensions you want to inflate. Set recursive=false "
+                        + "to inflate only top-level containers (default true inflates nested ones too). A container "
+                        + "is either a native view group or an ArchiMate Grouping element; both are inflated. An "
+                        + "ArchiMate element holding children (a role drawn as a swimlane, a Node holding its "
+                        + "components) is not one: on a view whose only containers are such elements the call refuses "
+                        + "with INVALID_PARAMETER naming them, and layout-within-group spaces the elements inside one. "
+                        + "ORDERED VIEWS (viewpoint implementation_migration or migration), deltas of 0 or more: "
+                        + "nothing is arranged again. Elements whose left edges or centres are within 2 px share a "
+                        + "column, across containers and nesting levels, and stay in it; each container keeps its "
+                        + "left-to-right order and the gaps it leaves; stacked containers move apart vertically. There "
+                        + "`elementsRepositioned` counts only what moved. A negative delta is handled as on other "
+                        + "views. The entire operation (inflate + re-route) is a single undo step. "
+                        + "Under approval mode nothing is applied; the measured change waits for the human. When "
+                        + "`interElementDelta` is OMITTED (parameter not provided) AND the view has a problematic "
+                        + "spacing-related metric (`coincidentSegmentCount > 2` OR `connectionEdgeCoincidenceCount > "
+                        + "4`), the tool derives a heuristic-driven default from the view's connection count instead "
+                        + "of using 0. Heuristic targets per connection count: ≤15 → 60 px element spacing; 16-30 → 80 "
+                        + "px; >30 → 100 px (`archimate://reference/archimate-view-patterns` Pre-Layout Planning §2). "
+                        + "Pass `interElementDelta: 0` explicitly to suppress default-resolution. The response DTO's "
+                        + "`defaultResolutionReason` field reports whether default-resolution fired and which trigger "
+                        + "metric and heuristic tier produced the value. A container it grew that now overlaps a "
+                        + "sibling it did not overlap before is named in structuredWarnings (code "
+                        + "CASCADE_GROWN_INTO_SIBLING, the siblings in remediationViolatorIds); nothing is moved to "
+                        + "make room. In a batch or pending approval it is measured against the view as it stands and "
+                        + "says so. `resizedAncestors` names any enclosing group the OVERFLOW CASCADE grew underneath "
+                        + "this inflation — spacing a group's contents can push one past an enclosing group's edge, "
+                        + "and that group is then widened to keep containing it, up several levels — each entry "
+                        + "carrying the id and the rectangle it ended at, so a container you never named does not "
+                        + "change size silently. It is built from that cascade ALONE: a group this tool re-fits to its "
+                        + "own contents without anything overflowing is NOT in it — that re-fit is reported in "
+                        + "`resizedElements` instead. Omitted when nothing grew, and it reports observations: a group "
+                        + "recomputed to an unchanged rectangle is not listed. That cascade walks NATIVE view groups "
+                        + "only: an ArchiMate Grouping or element acting as a container does not grow to fit contents "
+                        + "that grew inside it, so it can be left too small — check it with assess-layout and close it "
+                        + "with resize-elements-to-fit. `resizedElements` names every object whose SIZE this call "
+                        + "changed, each with the rectangle it landed at. It does not matter which mechanism changed "
+                        + "it: a grid arrangement handing every cell the width of the widest element in it, a nested "
+                        + "container this same call re-fitted, an enclosing group the overflow cascade grew, and a "
+                        + "container re-fitted to its own inflated contents are all in the one list. That last one "
+                        + "includes a TOP-LEVEL container, which is usually the largest single resize of the call: the "
+                        + "fit is bidirectional, so a group left far roomier than its contents SHRINKS to them even "
+                        + "though you asked only to increase spacing. Only the grid mechanism is arrangement-specific: "
+                        + "the re-fits fire on row and column arrangements too, where the arrangement itself preserves "
+                        + "sizes exactly. `elementsRepositioned` counts children PLACED, moved or not and resized or "
+                        + "not, so it can never tell you either happened. It is an observation — an object re-written "
+                        + "to the size it already had does not appear — and it is omitted entirely when empty. An "
+                        + "object that only MOVED and kept its size is not in it: this list is about size alone. The "
+                        + "two lists are NOT disjoint: a nested group this call re-fits and the cascade then grows "
+                        + "again is named in both, and both carry the same final rectangle. In a batch or pending "
+                        + "approval nothing has executed, so both lists are projections of what WOULD land rather than "
+                        + "state the model holds, and the entity is nested under 'preview' — do not read them as "
+                        + "applied. Related: assess-layout (diagnose spacing issues), optimize-group-order (reorder "
+                        + "elements to reduce crossings), auto-route-connections (route-only without spacing change), "
+                        + "apply-element-spacing-recommendations (the explicit-opt-in convenience-tool surface for the "
+                        + "same heuristic; useful when you want a `dryRun` preview or the full before/after envelope). "
+                        + "Any archimate:// URI named here can also be read by calling get-guidance with that uri, for "
+                        + "clients that do not expose MCP resources.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -8114,7 +7264,9 @@ public class ViewPlacementHandler {
                             interGroupDelta, recursive);
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
-                    buildAdjustViewSpacingNextSteps(result), accessor, formatter);
+                    buildAdjustViewSpacingNextSteps(result),
+                    adjustViewSpacingDisclosures(result.entity(), DispatchArm.AWAITING_APPROVAL),
+                    accessor, formatter);
 
         } catch (NoModelLoadedException e) {
             return HandlerUtils.buildModelNotLoadedError(formatter, e);
@@ -8129,34 +7281,33 @@ public class ViewPlacementHandler {
     }
 
     /**
-     * What this tool discloses, on the one deferred arm it has.
-     *
-     * <p>There is no awaiting-approval wording here because there is no awaiting-approval arm.
-     * The accessor consults no approval gate and stores no proposal — both of its returns use the
-     * two-argument result constructor, which cannot carry a proposal context — so an
-     * approval-tense sentence would describe a state this tool cannot produce. That is asserted on
-     * the mechanism rather than assumed.</p>
+     * What this tool discloses, on each arm.
      *
      * <p>The coincident-segment count is a real reading, not a projection: the control loop
      * dispatches the candidate geometry, routes it, assesses the result, and undoes the dispatch
-     * before returning, so the figure describes a state the view genuinely held. It is taken above
-     * the queue decision, which is why a queued caller can be given it.</p>
+     * before returning, so the figure describes a state the view genuinely held. It does not depend
+     * on the call being applied, which is why a caller whose call was queued or awaits approval can be
+     * given it.</p>
      *
      * <p>The recovery cannot travel with it. On a queued call nothing has been applied, so
      * {@code undo} would revert whichever command happens to be on top of the stack — somebody
-     * else's — and what discards this change is the batch.</p>
+     * else's — and what discards this change is the batch. Awaiting approval, the human decides, so no
+     * tool is named.</p>
      */
     private List<String> adjustViewSpacingDisclosures(
             AdjustViewSpacingResultDto dto, DispatchArm arm) {
-        if (arm == DispatchArm.AWAITING_APPROVAL) {
-            // Refused once, here, rather than answered three times below with wording nothing can
-            // reach: this tool never stores a proposal, so a caller cannot be on that arm.
-            throw new IllegalArgumentException(
-                    "adjust-view-spacing has no awaiting-approval arm to disclose on");
-        }
         boolean queued = arm == DispatchArm.QUEUED;
         List<String> steps = new ArrayList<>();
         if (dto == null) {
+            return steps;
+        }
+        if (arm == DispatchArm.AWAITING_APPROVAL) {
+            if (dto.coincidentSegmentCount() > 0) {
+                steps.add("Coincident segments will remain if this change is approved ("
+                        + dto.coincidentSegmentCount() + " on the trial run). A larger interElementDelta "
+                        + "needs a new call.");
+            }
+            steps.add(SPACING_AWAITING_APPROVAL_STEP);
             return steps;
         }
         steps.add(queued
@@ -8234,46 +7385,24 @@ public class ViewPlacementHandler {
         Map<String, Object> dryRunProp = new LinkedHashMap<>();
         dryRunProp.put("type", "boolean");
         dryRunProp.put("description",
-                "When true, computes the recommendation (current spacing, "
-                + "current connection count, target spacing, recommended "
-                + "interElementDelta) and returns the before-snapshot only "
-                + "WITHOUT mutating. Use to preview before committing. "
-                + "Default false (apply the inflation).");
+                "When true, computes the recommendation (current spacing, current connection count, target "
+                + "spacing, recommended interElementDelta) and returns the before-snapshot only WITHOUT "
+                + "mutating.");
         dryRunProp.put("default", false);
 
         Map<String, Object> targetSpacingProp = new LinkedHashMap<>();
         targetSpacingProp.put("type", "integer");
         targetSpacingProp.put("description",
-                "Optional explicit target element spacing in pixels. When "
-                + "omitted, the heuristic from "
-                + "archimate://reference/archimate-view-patterns Pre-Layout "
-                + "Planning §2 is used (≤15 connections → 60px, 16-30 → 80px, "
-                + ">30 → 100px). When provided, this overrides the heuristic; "
-                + "the response still reports heuristicRecommendation for "
-                + "transparency.");
+                "Optional explicit target element spacing in pixels.");
 
         Map<String, Object> iterationBudgetProp = new LinkedHashMap<>();
         iterationBudgetProp.put("type", "integer");
         iterationBudgetProp.put("description",
-                "Optional cap on the embedded observe→decide→back-off control "
-                + "loop's iteration count. Range [1, 20]; default 5. Each "
-                + "iteration applies a small spacing step (+10/step monotone "
-                + "ladder from currentSpacing toward targetSpacing) then "
-                + "re-runs assess-layout; the loop ACCEPTS the step if "
-                + "aggregate thresholds_met holds or grows, REVERTS the step "
-                + "and HALTS if aggregate thresholds_met regresses (per-metric "
-                + "monotonicity is NOT used). Returned terminationReason in "
-                + "the response DTO names which in-loop branch fired "
-                + "(goal_reached, which this tool cannot actually reach, / "
-                + "budget_exhausted / aggregate_threshold_"
-                + "regressed / iteration_apply_failed / structural_no_change / "
-                + "heuristic_already_met). The THREE pre-loop guards "
-                + "(dry_run_recommendation_not_applied, "
-                + "reroute_degraded_input_baseline, "
-                + "density_precondition_infeasible_reflow_required) also "
-                + "surface via terminationReason; see the parent tool "
-                + "description for the full ten-branch enumeration. "
-                + "Out-of-range values raise invalid_argument.");
+                "Optional cap on the embedded observe→decide→back-off control loop's iteration count. Range "
+                + "[1, 20]; default 5. Returned terminationReason in the response DTO names which in-loop "
+                + "branch fired (goal_reached, which this tool cannot actually reach, / budget_exhausted / "
+                + "aggregate_threshold_regressed / iteration_apply_failed / structural_no_change / "
+                + "heuristic_already_met). Out-of-range values raise invalid_argument.");
         iterationBudgetProp.put("minimum", 1);
         iterationBudgetProp.put("maximum", 20);
         iterationBudgetProp.put("default", 5);
@@ -8289,236 +7418,106 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("apply-element-spacing-recommendations")
-                .description("[Mutation] Convenience tool that runs an "
-                        + "embedded observe → decide → density-aware "
-                        + "3-state-termination control loop to inflate "
-                        + "inter-element spacing on a grouped view until the "
-                        + "view reaches strict quality, is honestly flagged "
-                        + "as needing a structural reflow, or the iteration "
-                        + "budget is exhausted. Per iteration: read the "
-                        + "view's current connection count + per-group "
-                        + "element spacing → consult the inter-element "
-                        + "heuristics table → take a spacing step (a "
-                        + "+10/step monotone ladder while progressing; a "
-                        + "LARGE step when escalating) → re-run assess-layout "
-                        + "→ classify on a 2×2 of aggregate-trend × "
-                        + "spacing-regime-position: (1) aggregate still "
-                        + "climbing → CONTINUE; (2) aggregate stalled AND "
-                        + "the view is BELOW the prescribed ~100–124px "
-                        + "average-spacing / fan-out-sized-hub regime → "
-                        + "ESCALATE (inflate toward the ~112px mid-band in a "
-                        + "few large steps + a one-shot hub-resize toward "
-                        + "the fan-out-sized hub dimension); (3) "
-                        + "aggregate stalled AND the view is already "
-                        + "AT/ABOVE the prescribed regime → PASS-HONEST: "
-                        + "more spacing cannot help, so the loop STOPS, "
-                        + "preserves the best (never-degraded) state, and "
-                        + "surfaces an actionable reflow-required diagnosis "
-                        + "(see densityFloorDiagnosis below). "
-                        + "A degrading step is reverted, but only as the "
-                        + "loop's own step scalar measures it: six inputs "
-                        + "that read element overlaps as a single bit and "
-                        + "that do not read cousin overlaps, off-canvas "
-                        + "placement or the overall rating at all. This tool "
-                        + "CAN therefore return a view rated worse than the "
-                        + "one it was handed, and it now says so — the "
-                        + "before and after assess-layout snapshots are "
-                        + "compared on the overall rating, and a regression "
-                        + "is reported as a SPACING_RATING_REGRESSED "
-                        + "structured warning naming both ratings and every "
-                        + "metric that moved. The spacing stays applied; one "
-                        + "undo reverses the whole call. On a queued (batch) "
-                        + "call the comparison cannot be taken and nextSteps "
-                        + "says so rather than staying silent. "
-                        + "Single tool call = single undo-stack entry "
-                        + "regardless of iteration count (accepted iterations "
-                        + "wrap in one NonNotifyingCompoundCommand). "
-                        + "Heuristic: ≤15 connections → 60px, 16-30 → 80px, "
-                        + ">30 → 100px (source-of-truth: "
-                        + "archimate://reference/archimate-view-patterns "
-                        + "Pre-Layout Planning §2). "
-                        + "For views with one or more large hubs (any "
-                        + "element with > 6 connections, the canonical "
-                        + "hub-candidate threshold), the heuristic returns "
-                        + "the hub-aware tier instead: ≤15 → 80px, 16-30 → "
-                        + "100px, >30 → 120px (+20px per tier). The "
-                        + "hub-aware tier accounts for the corridor space "
-                        + "that formula-resized hubs consume — without it, "
-                        + "the heuristic UNDERSHOOTS post-hub-resize and "
-                        + "coincSeg residuals persist. "
-                        + "Containers are native view groups and ArchiMate "
-                        + "Grouping elements only: an ArchiMate element "
-                        + "holding children (a role drawn as a swimlane, a "
-                        + "Node holding its components) is neither measured "
-                        + "nor spaced inside, and the response lists every "
-                        + "such element drawn directly on the view (one "
-                        + "holding only notes or images does not count) in "
-                        + "skippedContainers (view object "
-                        + "id, name, type and reason) on every call, "
-                        + "dry run and queued call included; absent when "
-                        + "the view has none. To space the elements inside "
-                        + "one, call layout-within-group on it. "
-                        + "Termination contract — the loop terminates on "
-                        + "exactly ONE of ten branches (seven in-loop "
-                        + "branches + THREE pre-loop guards: dryRun + "
-                        + "reroute-degraded + density-precondition-"
-                        + "infeasible), surfaced in "
-                        + "response DTO via terminationReason + "
-                        + "iterationCount + appliedDeltas: "
-                        + "(a) goal_reached_at_iteration_N (target envelope "
-                        + "met, but "
-                        + "NOT REACHABLE through this tool — the loop's "
-                        + "goal predicate defaults to false and this tool "
-                        + "never overrides it, so no call terminates here; "
-                        + "listed because the constant exists); "
-                        + "(b) budget_exhausted_after_N_iterations "
-                        + "(iterationBudget cap hit, last accepted step "
-                        + "commits); (c) aggregate_threshold_regressed_at_"
-                        + "iteration_N_reverted_to_iteration_M (back-off "
-                        + "fired, last accepted step commits); "
-                        + "(d) structural_no_change_<reason> (no groups / "
-                        + "no groups with 2+ children / no connections / "
-                        + "every container drawn inside a host, so this tool "
-                        + "positions none of them — call arrange-groups "
-                        + "/ the only containers on the view are ArchiMate "
-                        + "elements holding children, which no spacing tool "
-                        + "measures — code structural_no_change_containers_"
-                        + "not_spaced_by_this_tool, the containers listed in "
-                        + "skippedContainers; call layout-within-group on one); "
-                        + "(e) heuristic_already_met_no_change "
-                        + "(currentSpacing ≥ targetSpacing at iteration 0); "
-                        + "(f) dry_run_recommendation_not_applied (dryRun="
-                        + "true entry-guard short-circuit; no mutation; "
-                        + "iterationCount=0; appliedDeltas=[]); "
-                        + "(g) iteration_apply_failed_at_iteration_N_"
-                        + "reverted_after_M_accepted_iterations (a contained "
-                        + "mutation — typically a route command — threw "
-                        + "mid-application; best-effort rollback applied + "
-                        + "prior M accepted iterations preserved for the "
-                        + "outer compound dispatch); "
-                        + "(h) density_floor_reflow_required (IN-LOOP "
-                        + "PASS-HONEST: the loop ran, reached an in-regime "
-                        + "density floor — more spacing cannot help. The "
-                        + "loop STOPS without degrading the view; the "
-                        + "response carries a densityFloorDiagnosis string "
-                        + "naming the violated precondition: measured "
-                        + "average spacing vs the 100–124px band, and the "
-                        + "hub WxH vs its connection count. The loop NEVER "
-                        + "auto-reflows — a structural reflow moves "
-                        + "user-placed elements, so it instead OFFERS the "
-                        + "reflow as an explicit user-consentable next step: "
-                        + "surface + offer + wait for consent, never "
-                        + "surface + act); "
-                        + "(i) reroute_degraded_input_baseline (PRE-LOOP "
-                        + "accessor-layer safety net, sibling to "
-                        + "dry_run_recommendation_not_applied: the tool's "
-                        + "internal pre-loop reroute pass scored a strictly "
-                        + "lower aggregate thresholdsMet than the bare input "
-                        + "baseline, indicating the reroute would have "
-                        + "degraded the input. The bare input is returned "
-                        + "UNTOUCHED — iterationCount=0, appliedDeltas=[], "
-                        + "no mutation, no view damage. See "
-                        + "archimate://prompts/routing-preconditions-"
-                        + "checklist § \"When a spacing tool says it would "
-                        + "have degraded the input\" for the correct "
-                        + "response); "
-                        + "(j) density_precondition_infeasible_reflow_required "
-                        + "(PRE-LOOP SOUND infeasibility certificate, "
-                        + "honestly DISTINCT from (h): the SOUND one-sided "
-                        + "closed-form test idealUniformAvg = "
-                        + "sqrt(unionArea/N) − avgBox < 100 proved the input "
-                        + "precondition is infeasible on the current canvas; "
-                        + "the loop was NEVER entered. Zero false-positives "
-                        + "by construction. The view is returned UNTOUCHED "
-                        + "— iterationCount=0, appliedDeltas=[], no "
-                        + "mutation, no view damage. The DTO carries a "
-                        + "densityFloorDiagnosis + a consent-gated reflow "
-                        + "OFFER; act on it the SAME way as (h) — see "
-                        + "archimate://prompts/routing-preconditions-"
-                        + "checklist § \"When a spacing tool says the view "
-                        + "needs a structural reflow\"). "
-                        + "NOTE — in budget_exhausted_after_N_iterations, "
-                        + "aggregate_threshold_regressed_at_iteration_N_"
-                        + "reverted_to_iteration_M and iteration_apply_"
-                        + "failed_at_iteration_N_reverted_after_M_accepted_"
-                        + "iterations, N counts accepted COMMANDS, not "
-                        + "iterations, despite the tokens' own nouns: an "
-                        + "escalate iteration pushes TWO commands (a "
-                        + "one-shot hub-resize plus that iteration's spacing "
-                        + "command), so N exceeds the reported iteration "
-                        + "count by the number of hub resizes. A "
-                        + "termination reason of "
-                        + "budget_exhausted_after_3_iterations beside an "
-                        + "iteration count of 2 is consistent, not "
-                        + "contradictory. Read the iteration-count field "
-                        + "named above when you want iterations. "
-                        + "The loop objective is the aggregate thresholds_met "
-                        + "scalar ONLY (per-metric monotonicity rules are NOT "
-                        + "used; they spuriously stop on net-positive "
-                        + "mutations); escalate changes the step + target, "
-                        + "not the objective. "
-                        + "The iterationBudget parameter defaults to 5 (caller-tunable, "
-                        + "[1, 20]); appliedDeltas[] reports each accepted "
-                        + "iteration's spacing step in pixels. "
-                        + "Set dryRun=true to preview the recommendation "
-                        + "without mutation; default false runs the loop. "
-                        + "Returns before/after assess-layout snapshots in "
-                        + "one envelope so the visual-quality impact is "
-                        + "visible immediately. Use after assess-layout "
-                        + "reports connectionEdgeCoincidenceCount (M4) > 4 "
-                        + "OR coincidentSegments > 2 on a "
-                        + "grouped view, when you want one-call inflation-"
-                        + "and-re-route with internal back-off. For surgical "
-                        + "spacing edits between specific element pairs, use "
-                        + "update-view-object directly. "
-                        + "Best results occur when invoked AFTER hub resizing "
-                        + "(use detect-hub-elements + update-view-object first "
-                        + "when assess-layout reports hubPortQualityScore < "
-                        + "0.5) AND PAIRED WITH inter-group spacing widening "
-                        + "(use the sibling tool "
-                        + "apply-group-spacing-recommendations on grouped "
-                        + "views with inter-group connections, or "
-                        + "arrange-groups / adjust-view-spacing with "
-                        + "interGroupDelta as manual alternatives). This "
-                        + "tool inflates within-group element spacing only — "
-                        + "it does NOT widen group-vs-group corridors, so "
-                        + "residual edge-coincidence between groups will "
-                        + "persist until inter-group spacing is also "
-                        + "addressed. "
-                        + "If you want the inflation-knee guard "
-                        + "enforced (per-call clamp of NO MORE than "
-                        + "+80px element / +100px inter-group from "
-                        + "current spacing, preventing cumulative "
-                        + "inflation past the knee where additional "
-                        + "spacing introduces NEW defects rather "
-                        + "than reducing residual ones), use the "
-                        + "composed tool "
-                        + "`apply-spacing-recommendations(scope=both)` "
-                        + "instead — it bundles BOTH heuristics in a "
-                        + "single transactional call with the knee "
-                        + "guard built in. "
-                        + RESIZED_ELEMENTS_RESPONSE_DOC
-                        + "ORDERING: call this after auto-route-connections. The loop scores its own internal "
-                        + "reroute pass against the input it was handed before it starts; on connections carrying "
-                        + "no stored routing the two sides are separated by a whole routing pass rather than a "
-                        + "refinement of one, the pre-loop check returns reroute_degraded_input_baseline, and the "
-                        + "loop is never entered — no spacing is applied at all and the view comes back untouched. "
-                        + "Routing first gives that check two routed states to compare. This is the default order, "
-                        + "not a recovery step. "
-                        + "Related: adjust-view-spacing (the underlying "
-                        + "primitive — call directly when you want explicit "
-                        + "deltas including paddingDelta + interGroupDelta), "
-                        + "apply-group-spacing-recommendations (sibling — "
-                        + "inter-group corridor widening), "
-                        + "detect-hub-elements + update-view-object (hub "
-                        + "resize precondition), arrange-groups (inter-group "
-                        + "corridor widening), assess-layout (diagnose "
-                        + "spacing issues first), auto-route-connections "
-                        + "(route-only without spacing change). "
-                        + "See archimate://prompts/"
-                        + "routing-preconditions-checklist for the canonical "
-                        + "LLM-facing precondition playbook."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                .description("[Mutation] Convenience tool that runs an embedded observe → decide → density-aware "
+                        + "3-state-termination control loop to inflate inter-element spacing on a grouped view."
+                        + ResourceHandler.toolTopicPointer("apply-element-spacing-recommendations")
+                        + " A degrading step is reverted, but only as the loop's own step scalar measures it: six "
+                        + "inputs that read element overlaps as a single bit and that do not read cousin overlaps, "
+                        + "off-canvas placement or the overall rating at all. This tool CAN therefore return a view "
+                        + "rated worse than the one it was handed, and it now says so — the before and after "
+                        + "assess-layout snapshots are compared on the overall rating, and a regression is reported as "
+                        + "a SPACING_RATING_REGRESSED structured warning naming both ratings and every metric that "
+                        + "moved. The spacing stays applied; one undo reverses the whole call. "
+                        + "Under approval mode nothing is applied; the measured change waits for the human. ORDERING: call this "
+                        + "after auto-route-connections. The loop scores its own internal reroute pass against the "
+                        + "input it was handed before it starts; on connections carrying no stored routing the two "
+                        + "sides are separated by a whole routing pass rather than a refinement of one, the pre-loop "
+                        + "check returns reroute_degraded_input_baseline, and the loop is never entered — no spacing "
+                        + "is applied at all and the view comes back untouched. Routing first gives that check two "
+                        + "routed states to compare. This is the default order, not a recovery step. Termination "
+                        + "contract — the loop terminates on exactly ONE of twelve branches (eight in-loop branches + "
+                        + "FOUR pre-loop guards: dryRun + reroute-degraded + density-precondition-infeasible + "
+                        + "density-view-already-good), surfaced in response DTO via terminationReason + iterationCount "
+                        + "+ appliedDeltas: (a) goal_reached_at_iteration_N (target envelope met, but NOT REACHABLE "
+                        + "through this tool — the loop's goal predicate defaults to false and this tool never "
+                        + "overrides it, so no call terminates here; listed because the constant exists); (b) "
+                        + "budget_exhausted_after_N_iterations (iterationBudget cap hit, last accepted step commits); "
+                        + "(c) aggregate_threshold_regressed_at_iteration_N_reverted_to_iteration_M (back-off fired, "
+                        + "last accepted step commits); (d) structural_no_change_<reason> (no groups / no groups with "
+                        + "2+ children / no connections / every container drawn inside a host, so this tool positions "
+                        + "none of them — call arrange-groups / the only containers on the view are ArchiMate elements "
+                        + "holding children, which no spacing tool measures — code "
+                        + "structural_no_change_containers_not_spaced_by_this_tool, the containers listed in "
+                        + "skippedContainers; call layout-within-group on one); (e) heuristic_already_met_no_change "
+                        + "(currentSpacing ≥ targetSpacing at iteration 0); (f) dry_run_recommendation_not_applied "
+                        + "(dryRun=true entry-guard short-circuit; no mutation; iterationCount=0; appliedDeltas=[]); "
+                        + "(g) iteration_apply_failed_at_iteration_N_reverted_after_M_accepted_iterations (a contained "
+                        + "mutation — typically a route command — threw mid-application; best-effort rollback applied "
+                        + "+ prior M accepted iterations preserved for the outer compound dispatch); (h) "
+                        + "density_floor_reflow_required (IN-LOOP PASS-HONEST: the loop ran, reached an in-regime "
+                        + "density floor — more spacing cannot help. The loop STOPS without degrading the view; the "
+                        + "response carries a densityFloorDiagnosis string naming the violated precondition: measured "
+                        + "average spacing vs the 100–124px band, and the hub WxH vs its connection count. The loop "
+                        + "NEVER auto-reflows — a structural reflow moves user-placed elements, so it instead OFFERS "
+                        + "the reflow as an explicit user-consentable next step: surface + offer + wait for consent, "
+                        + "never surface + act); (i) reroute_degraded_input_baseline (PRE-LOOP accessor-layer safety "
+                        + "net, sibling to dry_run_recommendation_not_applied: the tool's internal pre-loop reroute "
+                        + "pass scored a strictly lower aggregate thresholdsMet than the bare input baseline, "
+                        + "indicating the reroute would have degraded the input. The bare input is returned UNTOUCHED "
+                        + "— iterationCount=0, appliedDeltas=[], no mutation, no view damage. See "
+                        + "archimate://prompts/routing-preconditions-checklist § \"When a spacing tool says it would "
+                        + "have degraded the input\" for the correct response); (j) "
+                        + "density_precondition_infeasible_reflow_required (PRE-LOOP SOUND infeasibility certificate, "
+                        + "honestly DISTINCT from (h): the SOUND one-sided closed-form test idealUniformAvg = "
+                        + "sqrt(unionArea/N) − avgBox < 100 proved the input precondition is infeasible on the current "
+                        + "canvas; the loop was NEVER entered. The view is returned UNTOUCHED — iterationCount=0, "
+                        + "appliedDeltas=[], no mutation, no view damage. The DTO carries a densityFloorDiagnosis + a "
+                        + "consent-gated reflow OFFER; act on it the SAME way as (h) — see "
+                        + "archimate://prompts/routing-preconditions-checklist § \"When a spacing tool says the view "
+                        + "needs a structural reflow\"). (k) density_precondition_view_already_good (PRE-LOOP: the "
+                        + "view fails the same density test as (j), but rates good or excellent with its connections "
+                        + "routed, so there is nothing to fix. The view is returned UNTOUCHED and NO reflow is "
+                        + "offered: leave its layout alone). "
+                        + "(l) no_step_kept_view_unchanged (steps were tried and every one was undone because it "
+                        + "made the view worse; the view is UNCHANGED). Best results occur when invoked AFTER hub resizing (use "
+                        + "detect-hub-elements + update-view-object first when assess-layout reports "
+                        + "hubPortQualityScore < 0.5) AND PAIRED WITH inter-group spacing widening (use the sibling "
+                        + "tool apply-group-spacing-recommendations on grouped views with inter-group connections, or "
+                        + "arrange-groups / adjust-view-spacing with interGroupDelta as manual alternatives). If you "
+                        + "want the inflation-knee guard enforced (per-call clamp of NO MORE than +80px element / "
+                        + "+100px inter-group from current spacing, preventing cumulative inflation past the knee "
+                        + "where additional spacing introduces NEW defects rather than reducing residual ones), use "
+                        + "the composed tool `apply-spacing-recommendations(scope=both)` instead — it bundles BOTH "
+                        + "heuristics in a single transactional call with the knee guard built in. For surgical "
+                        + "spacing edits between specific element pairs, use update-view-object directly. Containers "
+                        + "are native view groups and ArchiMate Grouping elements only: an ArchiMate element holding "
+                        + "children (a role drawn as a swimlane, a Node holding its components) is neither measured "
+                        + "nor spaced inside, and the response lists every such element drawn directly on the view "
+                        + "(one holding only notes or images does not count) in skippedContainers (view object id, "
+                        + "name, type and reason) on every call, dry run and queued call included; absent when the "
+                        + "view has none. To space the elements inside one, call layout-within-group on it. "
+                        + "`resizedElements`, inside `adjustResult`, names every object whose SIZE this call changed, "
+                        + "each with the rectangle it landed at. It covers ONLY the iterations this call committed: a "
+                        + "step the internal loop tried and reverted left the model as it found it, so its rectangle "
+                        + "is not here, and its absence is not evidence nothing was tried — read `appliedDeltas` and "
+                        + "`terminationReason` for that. An object that only MOVED is not in it: this list is about "
+                        + "size alone, and an object re-written to the size it already had does not appear. "
+                        + "`resizedAncestors` is NOT populated on this path — across several iterations a rectangle "
+                        + "cannot be attributed to one mechanism, so the whole report is in `resizedElements` and the "
+                        + "other list is omitted. In a batch nothing has executed yet, so the list is a projection of "
+                        + "what WOULD land rather than state the model holds, and the entity is nested under `preview` "
+                        + "— do not read it as applied. This tool inflates within-group element spacing only — it does "
+                        + "NOT widen group-vs-group corridors, so residual edge-coincidence between groups will "
+                        + "persist until inter-group spacing is also addressed. NOTE — in "
+                        + "budget_exhausted_after_N_iterations, "
+                        + "aggregate_threshold_regressed_at_iteration_N_reverted_to_iteration_M and "
+                        + "iteration_apply_failed_at_iteration_N_reverted_after_M_accepted_iterations, N counts "
+                        + "accepted COMMANDS, not iterations, despite the tokens' own nouns: an escalate iteration "
+                        + "pushes TWO commands (a one-shot hub-resize plus that iteration's spacing command), so N "
+                        + "exceeds the reported iteration count by the number of hub resizes. Read the iteration-count "
+                        + "field named above when you want iterations. The iterationBudget parameter defaults to 5 "
+                        + "(caller-tunable, [1, 20]); appliedDeltas[] reports each accepted iteration's spacing step "
+                        + "in pixels.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -8550,6 +7549,8 @@ public class ViewPlacementHandler {
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildApplyElementSpacingRecommendationsNextSteps(result),
+                    result.isProposal() ? spacingApprovalDisclosures(result.entity().before(),
+                            result.entity().after(), result.entity().structuredWarnings()) : List.of(),
                     accessor, formatter);
 
         } catch (NoModelLoadedException e) {
@@ -8573,12 +7574,12 @@ public class ViewPlacementHandler {
                             + " in current batch",
                     "Use get-batch-status to check batch progress",
                     "Use end-batch to commit all queued mutations",
-                    SPACING_COMPARISON_UNAVAILABLE_QUEUED_STEP);
+                    CallWarnings.record(SPACING_COMPARISON_UNAVAILABLE_QUEUED_STEP));
         }
         ApplyElementSpacingRecommendationsResultDto dto = result.entity();
         List<String> steps = new ArrayList<>();
         if (dto.noChangeReason() != null) {
-            steps.add("No change applied: " + dto.noChangeReason());
+            steps.add(CallWarnings.record("No change applied: " + dto.noChangeReason()));
             if (dto.connectionCount() == 0) {
                 steps.add("Add connections to the view, then re-run this tool.");
             }
@@ -8593,11 +7594,14 @@ public class ViewPlacementHandler {
             steps.add("Re-run with dryRun=false to apply.");
             return steps;
         }
+        if (SpacingPreLoopStops.stopped(dto.terminationReason())) {
+            return SpacingPreLoopStops.nothingChanged(dto.terminationReason());
+        }
         steps.add("Inflated by " + dto.interElementDelta() + "px (current "
                 + dto.currentSpacingPx() + " → target "
                 + dto.targetSpacingPx() + ").");
         if (hasSpacingRatingRegressedWarning(dto.structuredWarnings())) {
-            steps.add(SPACING_RATING_REGRESSED_STEP);
+            steps.add(CallWarnings.record(SPACING_RATING_REGRESSED_STEP));
         }
         if (dto.after() != null && dto.before() != null) {
             int beforeM4 = dto.before().connectionEdgeCoincidenceCount();
@@ -8657,47 +7661,24 @@ public class ViewPlacementHandler {
         Map<String, Object> dryRunProp = new LinkedHashMap<>();
         dryRunProp.put("type", "boolean");
         dryRunProp.put("description",
-                "When true, computes the recommendation (current group "
-                + "spacing, total + inter-group connection counts, target "
-                + "group spacing, recommended interGroupDelta) and returns "
-                + "the before-snapshot only WITHOUT mutating. Use to preview "
-                + "before committing. Default false (apply the inflation).");
+                "When true, computes the recommendation (current group spacing, total + inter-group "
+                + "connection counts, target group spacing, recommended interGroupDelta) and returns the "
+                + "before-snapshot only WITHOUT mutating.");
         dryRunProp.put("default", false);
 
         Map<String, Object> targetSpacingProp = new LinkedHashMap<>();
         targetSpacingProp.put("type", "integer");
         targetSpacingProp.put("description",
-                "Optional explicit target inter-group spacing in pixels. "
-                + "When omitted, the heuristic from "
-                + "archimate://reference/archimate-view-patterns Pre-Layout "
-                + "Planning §2 is used (≤15 connections → 80px connected / "
-                + "40px unconnected, 16-30 → 100px/40px, >30 → 120px/60px). "
-                + "When provided, this overrides the heuristic; the response "
-                + "still reports heuristicRecommendation for transparency.");
+                "Optional explicit target inter-group spacing in pixels.");
 
         Map<String, Object> iterationBudgetProp = new LinkedHashMap<>();
         iterationBudgetProp.put("type", "integer");
         iterationBudgetProp.put("description",
-                "Optional cap on the embedded observe→decide→back-off control "
-                + "loop's iteration count. Range [1, 20]; default 5. Each "
-                + "iteration applies a small inter-group spacing step "
-                + "(+10/step monotone ladder from currentSpacing toward "
-                + "targetSpacing) then re-runs assess-layout; the loop "
-                + "ACCEPTS the step if aggregate thresholds_met holds or "
-                + "grows, REVERTS the step and HALTS if aggregate "
-                + "thresholds_met regresses (per-metric monotonicity is NOT "
-                + "used). Returned terminationReason in the response DTO "
-                + "names which in-loop branch fired "
-                + "(goal_reached, which this tool cannot actually reach, / "
-                + "budget_exhausted / "
-                + "aggregate_threshold_regressed / iteration_apply_failed / "
-                + "structural_no_change / heuristic_already_met). The THREE "
-                + "pre-loop guards (dry_run_recommendation_not_applied, "
-                + "reroute_degraded_input_baseline, "
-                + "density_precondition_infeasible_reflow_required) also "
-                + "surface via terminationReason; see the parent tool "
-                + "description for the full ten-branch enumeration. Out-of-"
-                + "range values raise invalid_argument.");
+                "Optional cap on the embedded observe→decide→back-off control loop's iteration count. Range "
+                + "[1, 20]; default 5. Returned terminationReason in the response DTO names which in-loop "
+                + "branch fired (goal_reached, which this tool cannot actually reach, / budget_exhausted / "
+                + "aggregate_threshold_regressed / iteration_apply_failed / structural_no_change / "
+                + "heuristic_already_met). Out-of-range values raise invalid_argument.");
         iterationBudgetProp.put("minimum", 1);
         iterationBudgetProp.put("maximum", 20);
         iterationBudgetProp.put("default", 5);
@@ -8713,238 +7694,104 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("apply-group-spacing-recommendations")
-                .description("[Mutation] Convenience tool that runs an "
-                        + "embedded observe → decide → density-aware "
-                        + "3-state-termination control loop to widen "
-                        + "inter-group corridors on a multi-group view until "
-                        + "the view reaches strict quality, is honestly "
-                        + "flagged as needing a structural reflow, or the "
-                        + "iteration budget is exhausted. Per iteration: "
-                        + "read the view's current connection count + "
-                        + "inter-group connection count + current MIN "
-                        + "inter-group spacing → consult the inter-group "
-                        + "heuristics table → take a spacing step (a "
-                        + "+10/step monotone ladder while progressing; a "
-                        + "LARGE step when escalating) → re-run assess-layout "
-                        + "→ classify on a 2×2 of aggregate-trend × "
-                        + "spacing-regime-position: aggregate still climbing "
-                        + "→ CONTINUE; aggregate stalled AND below the "
-                        + "prescribed ~100–124px / fan-out-sized-hub regime "
-                        + "→ ESCALATE (large spacing steps toward the "
-                        + "~112px mid-band + a one-shot hub-resize; the fix "
-                        + "for the old too-early back-off); aggregate "
-                        + "stalled AND already in-regime → PASS-HONEST "
-                        + "(more spacing cannot help — STOP, preserve the "
-                        + "best non-degraded state, surface an actionable "
-                        + "reflow-required diagnosis). "
-                        + "A degrading step is reverted, but only as the "
-                        + "loop's own step scalar measures it: six inputs "
-                        + "that read element overlaps as a single bit and "
-                        + "that do not read cousin overlaps, off-canvas "
-                        + "placement or the overall rating at all. This tool "
-                        + "CAN therefore return a view rated worse than the "
-                        + "one it was handed, and it now says so — the "
-                        + "before and after assess-layout snapshots are "
-                        + "compared on the overall rating, and a regression "
-                        + "is reported as a SPACING_RATING_REGRESSED "
-                        + "structured warning naming both ratings and every "
-                        + "metric that moved. The spacing stays applied; one "
-                        + "undo reverses the whole call. On a queued (batch) "
-                        + "call the comparison cannot be taken and nextSteps "
-                        + "says so rather than staying silent. "
-                        + "Single tool call = "
-                        + "single undo-stack entry regardless of iteration "
-                        + "count (accepted iterations wrap in one "
-                        + "NonNotifyingCompoundCommand). "
-                        + "Heuristic: ≤15 connections → 80px connected / "
-                        + "40px unconnected, 16-30 → 100px/40px, >30 → "
-                        + "120px/60px (source-of-truth: "
-                        + "archimate://reference/archimate-view-patterns "
-                        + "Pre-Layout Planning §2). "
-                        + "For views with one or more large hubs (any "
-                        + "element with > 6 connections, the canonical "
-                        + "hub-candidate threshold), the connected-column "
-                        + "heuristic returns the hub-aware tier instead: "
-                        + "≤15 → 100px, 16-30 → 140px, >30 → 160px "
-                        + "(+20-40px per tier). The hub-aware tier "
-                        + "accounts for the corridor space that "
-                        + "formula-resized hubs consume — without it, "
-                        + "inter-group corridors stay too narrow and "
-                        + "coincSeg residuals persist on inter-group "
-                        + "connections. The unconnected column "
-                        + "(40/40/60) is hub-agnostic and unchanged. "
-                        + "Containers are native view groups and ArchiMate "
-                        + "Grouping elements only: an ArchiMate element "
-                        + "holding children (a role drawn as a swimlane, a "
-                        + "Node holding its components) is neither measured "
-                        + "nor spaced inside, and the response lists every "
-                        + "such element drawn directly on the view (one "
-                        + "holding only notes or images does not count) in "
-                        + "skippedContainers (view object "
-                        + "id, name, type and reason) on every call, "
-                        + "dry run and queued call included; absent when "
-                        + "the view has none. To space the elements inside "
-                        + "one, call layout-within-group on it. "
-                        + "Termination contract — the loop terminates on "
-                        + "exactly ONE of ten branches (seven in-loop "
-                        + "branches + THREE pre-loop guards: dryRun + "
-                        + "reroute-degraded + density-precondition-"
-                        + "infeasible), surfaced in "
-                        + "response DTO via terminationReason + "
-                        + "iterationCount + appliedDeltas: "
-                        + "(a) goal_reached_at_iteration_N (target envelope "
-                        + "met, but "
-                        + "NOT REACHABLE through this tool — the loop's "
-                        + "goal predicate defaults to false and this tool "
-                        + "never overrides it, so no call terminates here; "
-                        + "listed because the constant exists); "
-                        + "(b) budget_exhausted_after_N_iterations "
-                        + "(iterationBudget cap hit, last accepted step "
-                        + "commits); (c) aggregate_threshold_regressed_at_"
-                        + "iteration_N_reverted_to_iteration_M (back-off "
-                        + "fired, last accepted step commits); "
-                        + "(d) structural_no_change_<reason> (no groups / "
-                        + "fewer than 2 top-level groups / no inter-group "
-                        + "connections / the corridor lies between containers "
-                        + "drawn inside a host, so this tool positions none "
-                        + "of them — call arrange-groups "
-                        + "/ the only containers on the view are ArchiMate "
-                        + "elements holding children, which no spacing tool "
-                        + "measures — code structural_no_change_containers_"
-                        + "not_spaced_by_this_tool, the containers listed in "
-                        + "skippedContainers; call layout-within-group on one); "
-                        + "(e) heuristic_already_met_no_change "
-                        + "(currentSpacing ≥ targetSpacing at iteration 0); "
-                        + "(f) dry_run_recommendation_not_applied (dryRun="
-                        + "true entry-guard short-circuit; no mutation; "
-                        + "iterationCount=0; appliedDeltas=[]); "
-                        + "(g) iteration_apply_failed_at_iteration_N_"
-                        + "reverted_after_M_accepted_iterations (a contained "
-                        + "mutation — typically a route command — threw "
-                        + "mid-application; best-effort rollback applied + "
-                        + "prior M accepted iterations preserved for the "
-                        + "outer compound dispatch); "
-                        + "(h) density_floor_reflow_required (IN-LOOP "
-                        + "PASS-HONEST: the loop ran, reached an in-regime "
-                        + "density floor — more spacing cannot help. The "
-                        + "loop STOPS without degrading the view; the "
-                        + "response carries a densityFloorDiagnosis string "
-                        + "naming the violated precondition: measured "
-                        + "average spacing vs the 100–124px band, and the "
-                        + "hub WxH vs its connection count. The loop NEVER "
-                        + "auto-reflows — a structural reflow moves "
-                        + "user-placed elements, so it instead OFFERS the "
-                        + "reflow as an explicit user-consentable next step: "
-                        + "surface + offer + wait for consent, never "
-                        + "surface + act); "
-                        + "(i) reroute_degraded_input_baseline (PRE-LOOP "
-                        + "accessor-layer safety net, sibling to "
-                        + "dry_run_recommendation_not_applied: the tool's "
-                        + "internal pre-loop reroute pass scored a strictly "
-                        + "lower aggregate thresholdsMet than the bare input "
-                        + "baseline, indicating the reroute would have "
-                        + "degraded the input. The bare input is returned "
-                        + "UNTOUCHED — iterationCount=0, appliedDeltas=[], "
-                        + "no mutation, no view damage. See "
-                        + "archimate://prompts/routing-preconditions-"
-                        + "checklist § \"When a spacing tool says it would "
-                        + "have degraded the input\" for the correct "
-                        + "response); "
-                        + "(j) density_precondition_infeasible_reflow_required "
-                        + "(PRE-LOOP SOUND infeasibility certificate, "
-                        + "honestly DISTINCT from (h): the SOUND one-sided "
-                        + "closed-form test idealUniformAvg = "
-                        + "sqrt(unionArea/N) − avgBox < 100 proved the input "
-                        + "precondition is infeasible on the current canvas; "
-                        + "the loop was NEVER entered. Zero false-positives "
-                        + "by construction. The view is returned UNTOUCHED "
-                        + "— iterationCount=0, appliedDeltas=[], no "
-                        + "mutation, no view damage. The DTO carries a "
-                        + "densityFloorDiagnosis + a consent-gated reflow "
-                        + "OFFER; act on it the SAME way as (h) — see "
-                        + "archimate://prompts/routing-preconditions-"
-                        + "checklist § \"When a spacing tool says the view "
-                        + "needs a structural reflow\"). "
-                        + "NOTE — in budget_exhausted_after_N_iterations, "
-                        + "aggregate_threshold_regressed_at_iteration_N_"
-                        + "reverted_to_iteration_M and iteration_apply_"
-                        + "failed_at_iteration_N_reverted_after_M_accepted_"
-                        + "iterations, N counts accepted COMMANDS, not "
-                        + "iterations, despite the tokens' own nouns: an "
-                        + "escalate iteration pushes TWO commands (a "
-                        + "one-shot hub-resize plus that iteration's spacing "
-                        + "command), so N exceeds the reported iteration "
-                        + "count by the number of hub resizes. A "
-                        + "termination reason of "
-                        + "budget_exhausted_after_3_iterations beside an "
-                        + "iteration count of 2 is consistent, not "
-                        + "contradictory. Read the iteration-count field "
-                        + "named above when you want iterations. "
-                        + "The loop objective is the aggregate thresholds_met "
-                        + "scalar ONLY (per-metric monotonicity rules are NOT "
-                        + "used; they spuriously stop on net-positive "
-                        + "mutations); escalate changes the step + target, "
-                        + "not the objective. "
-                        + "The iterationBudget parameter defaults to 5 (caller-tunable, "
-                        + "[1, 20]); appliedDeltas[] reports each accepted "
-                        + "iteration's spacing step in pixels. "
-                        + "Set dryRun=true to preview the recommendation "
-                        + "without mutation; default false runs the loop. "
-                        + "Preserves your current group ordering and "
-                        + "topology — only widens inter-group corridors "
-                        + "(strategy: inflate-only, single-undo, sibling-"
-                        + "symmetric with apply-element-spacing-"
-                        + "recommendations). Returns before/after "
-                        + "assess-layout snapshots in one envelope so the "
-                        + "visual-quality impact (especially "
-                        + "connectionEdgeCoincidenceCount on inter-group "
-                        + "connections) is visible immediately. "
-                        + "Use after assess-layout reports "
-                        + "connectionEdgeCoincidenceCount (M4) > 4 OR "
-                        + "coincidentSegmentCount > 2 on a grouped view "
-                        + "AND the view has inter-group connections that "
-                        + "need wider routing corridors. For surgical "
-                        + "group-position edits, use update-view-object "
-                        + "directly. For full topology-driven re-layout, "
-                        + "use auto-layout-and-route with mode='grouped'. "
-                        + "Completes the routing-preconditions triad "
-                        + "(hub sizing + inter-element spacing + "
-                        + "inter-group spacing). For best results, invoke "
-                        + "AFTER hub resizing AND PAIRED WITH "
-                        + "apply-element-spacing-recommendations on grouped "
-                        + "views with inter-group connections. "
-                        + "If you want the inflation-knee guard "
-                        + "enforced (per-call clamp of NO MORE than "
-                        + "+80px element / +100px inter-group from "
-                        + "current spacing, preventing cumulative "
-                        + "inflation past the knee where additional "
-                        + "spacing introduces NEW defects rather "
-                        + "than reducing residual ones), use the "
-                        + "composed tool "
-                        + "`apply-spacing-recommendations(scope=both)` "
-                        + "instead — it bundles BOTH heuristics in a "
-                        + "single transactional call with the knee "
-                        + "guard built in. "
-                        + RESIZED_ELEMENTS_RESPONSE_DOC
-                        + "ORDERING: call this after auto-route-connections. The loop scores its own internal "
-                        + "reroute pass against the input it was handed before it starts; on connections carrying "
-                        + "no stored routing the two sides are separated by a whole routing pass rather than a "
-                        + "refinement of one, the pre-loop check returns reroute_degraded_input_baseline, and the "
-                        + "loop is never entered — no spacing is applied at all and the view comes back untouched. "
-                        + "Routing first gives that check two routed states to compare. This is the default order, "
-                        + "not a recovery step. "
-                        + "Related: adjust-view-spacing (the underlying "
-                        + "primitive — call directly when you want explicit "
-                        + "deltas including interElementDelta + "
-                        + "paddingDelta), apply-element-spacing-"
-                        + "recommendations (sibling — within-group spacing), "
-                        + "detect-hub-elements + update-view-object (hub "
-                        + "resize precondition), assess-layout (diagnose "
-                        + "spacing issues first), auto-route-connections "
-                        + "(route-only without spacing change), "
-                        + "arrange-groups + optimize-group-order (full "
-                        + "topology re-layout primitives)."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                .description("[Mutation] Convenience tool that runs an embedded observe → decide → density-aware "
+                        + "3-state-termination control loop to widen inter-group corridors on a multi-group view."
+                        + ResourceHandler.toolTopicPointer("apply-group-spacing-recommendations")
+                        + " A degrading step is reverted, but only as the loop's own step scalar measures it: six "
+                        + "inputs that read element overlaps as a single bit and that do not read cousin overlaps, "
+                        + "off-canvas placement or the overall rating at all. This tool CAN therefore return a view "
+                        + "rated worse than the one it was handed, and it now says so — the before and after "
+                        + "assess-layout snapshots are compared on the overall rating, and a regression is reported as "
+                        + "a SPACING_RATING_REGRESSED structured warning naming both ratings and every metric that "
+                        + "moved. The spacing stays applied; one undo reverses the whole call. "
+                        + "Under approval mode nothing is applied; the measured change waits for the human. ORDERING: call this "
+                        + "after auto-route-connections. The loop scores its own internal reroute pass against the "
+                        + "input it was handed before it starts; on connections carrying no stored routing the two "
+                        + "sides are separated by a whole routing pass rather than a refinement of one, the pre-loop "
+                        + "check returns reroute_degraded_input_baseline, and the loop is never entered — no spacing "
+                        + "is applied at all and the view comes back untouched. Routing first gives that check two "
+                        + "routed states to compare. This is the default order, not a recovery step. Termination "
+                        + "contract — the loop terminates on exactly ONE of twelve branches (eight in-loop branches + "
+                        + "FOUR pre-loop guards: dryRun + reroute-degraded + density-precondition-infeasible + "
+                        + "density-view-already-good), surfaced in response DTO via terminationReason + iterationCount "
+                        + "+ appliedDeltas: (a) goal_reached_at_iteration_N (target envelope met, but NOT REACHABLE "
+                        + "through this tool — the loop's goal predicate defaults to false and this tool never "
+                        + "overrides it, so no call terminates here; listed because the constant exists); (b) "
+                        + "budget_exhausted_after_N_iterations (iterationBudget cap hit, last accepted step commits); "
+                        + "(c) aggregate_threshold_regressed_at_iteration_N_reverted_to_iteration_M (back-off fired, "
+                        + "last accepted step commits); (d) structural_no_change_<reason> (no groups / fewer than 2 "
+                        + "top-level groups / no inter-group connections / the corridor lies between containers drawn "
+                        + "inside a host, so this tool positions none of them — call arrange-groups / the only "
+                        + "containers on the view are ArchiMate elements holding children, which no spacing tool "
+                        + "measures — code structural_no_change_containers_not_spaced_by_this_tool, the containers "
+                        + "listed in skippedContainers; call layout-within-group on one); (e) "
+                        + "heuristic_already_met_no_change (currentSpacing ≥ targetSpacing at iteration 0); (f) "
+                        + "dry_run_recommendation_not_applied (dryRun=true entry-guard short-circuit; no mutation; "
+                        + "iterationCount=0; appliedDeltas=[]); (g) "
+                        + "iteration_apply_failed_at_iteration_N_reverted_after_M_accepted_iterations (a contained "
+                        + "mutation — typically a route command — threw mid-application; best-effort rollback applied "
+                        + "+ prior M accepted iterations preserved for the outer compound dispatch); (h) "
+                        + "density_floor_reflow_required (IN-LOOP PASS-HONEST: the loop ran, reached an in-regime "
+                        + "density floor — more spacing cannot help. The loop STOPS without degrading the view; the "
+                        + "response carries a densityFloorDiagnosis string naming the violated precondition: measured "
+                        + "average spacing vs the 100–124px band, and the hub WxH vs its connection count. The loop "
+                        + "NEVER auto-reflows — a structural reflow moves user-placed elements, so it instead OFFERS "
+                        + "the reflow as an explicit user-consentable next step: surface + offer + wait for consent, "
+                        + "never surface + act); (i) reroute_degraded_input_baseline (PRE-LOOP accessor-layer safety "
+                        + "net, sibling to dry_run_recommendation_not_applied: the tool's internal pre-loop reroute "
+                        + "pass scored a strictly lower aggregate thresholdsMet than the bare input baseline, "
+                        + "indicating the reroute would have degraded the input. The bare input is returned UNTOUCHED "
+                        + "— iterationCount=0, appliedDeltas=[], no mutation, no view damage. See "
+                        + "archimate://prompts/routing-preconditions-checklist § \"When a spacing tool says it would "
+                        + "have degraded the input\" for the correct response); (j) "
+                        + "density_precondition_infeasible_reflow_required (PRE-LOOP SOUND infeasibility certificate, "
+                        + "honestly DISTINCT from (h): the SOUND one-sided closed-form test idealUniformAvg = "
+                        + "sqrt(unionArea/N) − avgBox < 100 proved the input precondition is infeasible on the current "
+                        + "canvas; the loop was NEVER entered. The view is returned UNTOUCHED — iterationCount=0, "
+                        + "appliedDeltas=[], no mutation, no view damage. The DTO carries a densityFloorDiagnosis + a "
+                        + "consent-gated reflow OFFER; act on it the SAME way as (h) — see "
+                        + "archimate://prompts/routing-preconditions-checklist § \"When a spacing tool says the view "
+                        + "needs a structural reflow\"). (k) density_precondition_view_already_good (PRE-LOOP: the "
+                        + "view fails the same density test as (j), but rates good or excellent with its connections "
+                        + "routed, so there is nothing to fix. The view is returned UNTOUCHED and NO reflow is "
+                        + "offered: leave its layout alone). "
+                        + "(l) no_step_kept_view_unchanged (steps were tried and every one was undone because it "
+                        + "made the view worse; the view is UNCHANGED). For best results, invoke AFTER hub resizing AND PAIRED "
+                        + "WITH apply-element-spacing-recommendations on grouped views with inter-group connections. "
+                        + "If you want the inflation-knee guard enforced (per-call clamp of NO MORE than +80px element "
+                        + "/ +100px inter-group from current spacing, preventing cumulative inflation past the knee "
+                        + "where additional spacing introduces NEW defects rather than reducing residual ones), use "
+                        + "the composed tool `apply-spacing-recommendations(scope=both)` instead — it bundles BOTH "
+                        + "heuristics in a single transactional call with the knee guard built in. For surgical "
+                        + "group-position edits, use update-view-object directly. For full topology-driven re-layout, "
+                        + "use auto-layout-and-route with mode='grouped'. Containers are native view groups and "
+                        + "ArchiMate Grouping elements only: an ArchiMate element holding children (a role drawn as a "
+                        + "swimlane, a Node holding its components) is neither measured nor spaced inside, and the "
+                        + "response lists every such element drawn directly on the view (one holding only notes or "
+                        + "images does not count) in skippedContainers (view object id, name, type and reason) on "
+                        + "every call, dry run and queued call included; absent when the view has none. To space the "
+                        + "elements inside one, call layout-within-group on it. `resizedElements`, inside "
+                        + "`adjustResult`, names every object whose SIZE this call changed, each with the rectangle it "
+                        + "landed at. It covers ONLY the iterations this call committed: a step the internal loop "
+                        + "tried and reverted left the model as it found it, so its rectangle is not here, and its "
+                        + "absence is not evidence nothing was tried — read `appliedDeltas` and `terminationReason` "
+                        + "for that. An object that only MOVED is not in it: this list is about size alone, and an "
+                        + "object re-written to the size it already had does not appear. `resizedAncestors` is NOT "
+                        + "populated on this path — across several iterations a rectangle cannot be attributed to one "
+                        + "mechanism, so the whole report is in `resizedElements` and the other list is omitted. In a "
+                        + "batch nothing has executed yet, so the list is a projection of what WOULD land rather than "
+                        + "state the model holds, and the entity is nested under `preview` — do not read it as "
+                        + "applied. Preserves your current group ordering and topology — only widens inter-group "
+                        + "corridors (strategy: inflate-only, single-undo, sibling-symmetric with "
+                        + "apply-element-spacing-recommendations). NOTE — in budget_exhausted_after_N_iterations, "
+                        + "aggregate_threshold_regressed_at_iteration_N_reverted_to_iteration_M and "
+                        + "iteration_apply_failed_at_iteration_N_reverted_after_M_accepted_iterations, N counts "
+                        + "accepted COMMANDS, not iterations, despite the tokens' own nouns: an escalate iteration "
+                        + "pushes TWO commands (a one-shot hub-resize plus that iteration's spacing command), so N "
+                        + "exceeds the reported iteration count by the number of hub resizes. Read the iteration-count "
+                        + "field named above when you want iterations. The iterationBudget parameter defaults to 5 "
+                        + "(caller-tunable, [1, 20]); appliedDeltas[] reports each accepted iteration's spacing step "
+                        + "in pixels.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -8976,6 +7823,8 @@ public class ViewPlacementHandler {
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildApplyGroupSpacingRecommendationsNextSteps(result),
+                    result.isProposal() ? spacingApprovalDisclosures(result.entity().before(),
+                            result.entity().after(), result.entity().structuredWarnings()) : List.of(),
                     accessor, formatter);
 
         } catch (NoModelLoadedException e) {
@@ -8999,12 +7848,12 @@ public class ViewPlacementHandler {
                             + " in current batch",
                     "Use get-batch-status to check batch progress",
                     "Use end-batch to commit all queued mutations",
-                    SPACING_COMPARISON_UNAVAILABLE_QUEUED_STEP);
+                    CallWarnings.record(SPACING_COMPARISON_UNAVAILABLE_QUEUED_STEP));
         }
         ApplyGroupSpacingRecommendationsResultDto dto = result.entity();
         List<String> steps = new ArrayList<>();
         if (dto.noChangeReason() != null) {
-            steps.add("No change applied: " + dto.noChangeReason());
+            steps.add(CallWarnings.record("No change applied: " + dto.noChangeReason()));
             return steps;
         }
         if (dto.dryRun()) {
@@ -9020,6 +7869,9 @@ public class ViewPlacementHandler {
             steps.add("Re-run with dryRun=false to apply.");
             return steps;
         }
+        if (SpacingPreLoopStops.stopped(dto.terminationReason())) {
+            return SpacingPreLoopStops.nothingChanged(dto.terminationReason());
+        }
         steps.add("Widened inter-group corridors by "
                 + dto.interGroupDelta() + "px (current "
                 + dto.currentSpacingPx() + " → target "
@@ -9027,7 +7879,7 @@ public class ViewPlacementHandler {
                 + (dto.isConnected() ? "connected" : "unconnected")
                 + " column).");
         if (hasSpacingRatingRegressedWarning(dto.structuredWarnings())) {
-            steps.add(SPACING_RATING_REGRESSED_STEP);
+            steps.add(CallWarnings.record(SPACING_RATING_REGRESSED_STEP));
         }
         if (dto.after() != null && dto.before() != null) {
             int beforeM4 = dto.before().connectionEdgeCoincidenceCount();
@@ -9082,75 +7934,46 @@ public class ViewPlacementHandler {
         Map<String, Object> scopeProp = new LinkedHashMap<>();
         scopeProp.put("type", "string");
         scopeProp.put("description",
-                "Which spacing arm(s) to compute and apply. 'both' (default) "
-                + "computes element + inter-group deltas and passes both to a "
-                + "single adjust-view-spacing call. 'element' computes only "
-                + "the element delta (equivalent to "
-                + "apply-element-spacing-recommendations plus the knee-clamp "
-                + "guard). 'group' computes only the inter-group delta "
-                + "(equivalent to apply-group-spacing-recommendations plus "
-                + "the knee-clamp guard). Any other value returns an "
-                + "invalid_parameter error.");
+                "Which spacing arm(s) to compute and apply. Any other value returns an invalid_parameter "
+                + "error.");
         scopeProp.put("enum", List.of("both", "element", "group"));
         scopeProp.put("default", "both");
 
         Map<String, Object> dryRunProp = new LinkedHashMap<>();
         dryRunProp.put("type", "boolean");
         dryRunProp.put("description",
-                "When true, computes the recommendation (current spacings, "
-                + "connection counts, target spacings, proposed deltas, "
-                + "clamped deltas, knee-clamp flags) and returns the "
-                + "before-snapshot only WITHOUT mutating. Use to preview "
-                + "before committing. Default false (apply the inflation).");
+                "When true, computes the recommendation (current spacings, connection counts, target "
+                + "spacings, proposed deltas, clamped deltas, knee-clamp flags) and returns the "
+                + "before-snapshot only WITHOUT mutating.");
         dryRunProp.put("default", false);
 
         Map<String, Object> elementTargetProp = new LinkedHashMap<>();
         elementTargetProp.put("type", "integer");
         elementTargetProp.put("description",
-                "Optional explicit target element spacing in pixels. When "
-                + "omitted, the inter-element heuristic from "
-                + "archimate://reference/archimate-view-patterns Pre-Layout "
-                + "Planning §2 is used. When provided, overrides the "
-                + "heuristic for the element arm; the knee-clamp still "
-                + "applies on top of the override.");
+                "Optional explicit target element spacing in pixels. When provided, overrides the heuristic "
+                + "for the element arm; the knee-clamp still applies on top of the override.");
 
         Map<String, Object> groupTargetProp = new LinkedHashMap<>();
         groupTargetProp.put("type", "integer");
         groupTargetProp.put("description",
-                "Optional explicit target inter-group spacing in pixels. "
-                + "When omitted, the inter-group heuristic from "
-                + "archimate://reference/archimate-view-patterns Pre-Layout "
-                + "Planning §2 is used. When provided, overrides the "
-                + "heuristic for the group arm; the knee-clamp still "
-                + "applies on top of the override.");
+                "Optional explicit target inter-group spacing in pixels. When provided, overrides the "
+                + "heuristic for the group arm; the knee-clamp still applies on top of the override.");
 
         Map<String, Object> iterationBudgetProp = new LinkedHashMap<>();
         iterationBudgetProp.put("type", "integer");
         iterationBudgetProp.put("description",
-                "Optional cap on the embedded observe→decide→back-off control "
-                + "loop's TOTAL iteration count across both arms. Range "
-                + "[1, 20]; default 8 (split floor(N/2) for element arm + "
-                + "ceil(N/2) for group arm; 4+4 at default). Each arm runs "
-                + "an independent control loop with its own per-iteration "
-                + "step cap (element +80px max per step; inter-group +100px "
-                + "max per step; the ELEMENT_KNEE_LIMIT_PX / "
-                + "GROUP_KNEE_LIMIT_PX constants are reinterpreted as "
-                + "per-iteration step caps in the composer, NOT per-call "
-                + "total caps). Per-arm terminationReason fields surface "
-                + "in the response DTO (elementTerminationReason / "
-                + "groupTerminationReason) and name which in-loop "
-                + "branch fired on that arm (goal_reached, which this "
-                + "tool cannot actually reach, / "
-                + "budget_exhausted / aggregate_threshold_regressed / "
-                + "iteration_apply_failed / structural_no_change / "
-                + "heuristic_already_met). The THREE pre-loop guards "
-                + "(dry_run_recommendation_not_applied, "
-                + "reroute_degraded_input_baseline, "
-                + "density_precondition_infeasible_reflow_required) also "
-                + "surface via the per-arm terminationReason fields; see "
-                + "the parent tool description for the full ten-branch "
-                + "enumeration. "
-                + "Out-of-range values raise invalid_argument.");
+                "Optional cap on the embedded observe→decide→back-off control loop's TOTAL iteration count "
+                + "across both arms. Range [1, 20]; default 8 (split floor(N/2) for element arm + ceil(N/2) "
+                + "for group arm; 4+4 at default). Each arm runs an independent control loop with its own "
+                + "per-iteration step cap (element +80px max per step; inter-group +100px max per step; the "
+                + "ELEMENT_KNEE_LIMIT_PX / GROUP_KNEE_LIMIT_PX constants are reinterpreted as per-iteration "
+                + "step caps in the composer, NOT per-call total caps). Per-arm terminationReason fields "
+                + "surface in the response DTO (elementTerminationReason / groupTerminationReason) and name "
+                + "which in-loop branch fired on that arm (goal_reached, which this tool cannot actually "
+                + "reach, / budget_exhausted / aggregate_threshold_regressed / iteration_apply_failed / "
+                + "structural_no_change / heuristic_already_met). Out-of-range values raise invalid_argument. "
+                + "The iterationBudget parameter defaults to 8 (split 4+4 across arms by default; "
+                + "caller-tunable, [1, 20]).");
         iterationBudgetProp.put("minimum", 1);
         iterationBudgetProp.put("maximum", 20);
         iterationBudgetProp.put("default", 8);
@@ -9168,222 +7991,104 @@ public class ViewPlacementHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("apply-spacing-recommendations")
-                .description("[Mutation] Composed convenience tool that runs "
-                        + "TWO coordinated observe → decide → density-aware "
-                        + "3-state-termination control loops (element arm "
-                        + "first, inter-group arm second) to inflate BOTH "
-                        + "element and inter-group spacing on a multi-group "
-                        + "view, with the inflation-knee constants "
-                        + "reinterpreted as PER-ITERATION step caps inside "
-                        + "each loop. Each arm classifies on a 2×2 of "
-                        + "aggregate-trend × spacing-regime-position: "
-                        + "climbing → CONTINUE; stalled + below the "
-                        + "~100–124px / fan-out-sized-hub regime → ESCALATE "
-                        + "(large steps toward the ~112px mid-band + a "
-                        + "one-shot hub-resize — the fix for the old "
-                        + "too-early back-off); stalled + already in-regime "
-                        + "→ PASS-HONEST (more spacing cannot help — STOP, "
-                        + "preserve the best non-degraded state, surface an "
-                        + "actionable reflow-required diagnosis). "
-                        + "A degrading step is reverted, but only as the "
-                        + "loop's own step scalar measures it: six inputs "
-                        + "that read element overlaps as a single bit and "
-                        + "that do not read cousin overlaps, off-canvas "
-                        + "placement or the overall rating at all. This tool "
-                        + "CAN therefore return a view rated worse than the "
-                        + "one it was handed, and it now says so — the "
-                        + "before and after assess-layout snapshots are "
-                        + "compared on the overall rating, and a regression "
-                        + "is reported as a SPACING_RATING_REGRESSED "
-                        + "structured warning naming both ratings and every "
-                        + "metric that moved. The spacing stays applied; one "
-                        + "undo reverses the whole call. On a queued (batch) "
-                        + "call the comparison cannot be taken and nextSteps "
-                        + "says so rather than staying silent. "
-                        + "Single tool call = single "
-                        + "undo-stack entry across both arms (all accepted "
-                        + "iterations from both loops wrap in one outer "
-                        + "NonNotifyingCompoundCommand). "
-                        + "Heuristics (source-of-truth: "
-                        + "archimate://reference/archimate-view-patterns "
-                        + "Pre-Layout Planning §2): element column "
-                        + "60/80/100px (hub-aware 80/100/120px); inter-group "
-                        + "connected column 80/100/120px (hub-aware "
-                        + "100/140/160px); inter-group unconnected column "
-                        + "40/40/60px. "
-                        + "The `scope` parameter ('both' fires both arms; "
-                        + "'element' fires the element arm only; 'group' "
-                        + "fires the group arm only; default 'both') "
-                        + "selects which loops run. "
-                        + "Set dryRun=true to preview the recommendation "
-                        + "without mutation; default false runs the loops. "
-                        + "Each iteration applies a small spacing step "
-                        + "(+10/step monotone ladder), capped per step by "
-                        + "+80px (element arm) / +100px (inter-group arm) "
-                        + "— the same constants previously used as per-call "
-                        + "total clamps are now per-iteration caps, "
-                        + "preventing the cumulative-inflation-past-the-knee "
-                        + "failure mode (stacked spacing calls pushing past "
-                        + "the narrow-corridor structural floor; see "
-                        + "archimate://reference/archimate-view-patterns "
-                        + "§ Pre-Layout Planning Checklist). The legacy "
-                        + "elementKneeClampApplied / groupKneeClampApplied "
-                        + "DTO fields continue to surface when a clamp "
-                        + "fires inside an arm's loop. "
-                        + "Containers are native view groups and ArchiMate "
-                        + "Grouping elements only: an ArchiMate element "
-                        + "holding children (a role drawn as a swimlane, a "
-                        + "Node holding its components) is neither measured "
-                        + "nor spaced inside, and the response lists every "
-                        + "such element drawn directly on the view (one "
-                        + "holding only notes or images does not count) in "
-                        + "skippedContainers (view object "
-                        + "id, name, type and reason) on every call, "
-                        + "dry run and queued call included; absent when "
-                        + "the view has none. To space the elements inside "
-                        + "one, call layout-within-group on it. "
-                        + "Termination contract — each arm terminates on "
-                        + "exactly ONE of ten branches (seven in-loop "
-                        + "branches + THREE pre-loop guards: dryRun + "
-                        + "reroute-degraded + density-precondition-"
-                        + "infeasible), surfaced in "
-                        + "response DTO via per-arm "
-                        + "elementTerminationReason / groupTerminationReason "
-                        + "+ elementIterationCount / groupIterationCount + "
-                        + "elementAppliedDeltas[] / groupAppliedDeltas[]: "
-                        + "(a) goal_reached_at_iteration_N (NOT REACHABLE "
-                        + "through this tool — the loop's goal predicate "
-                        + "defaults to false and this tool never overrides "
-                        + "it, so no call terminates here; listed because "
-                        + "the constant exists); "
-                        + "(b) budget_exhausted_after_N_iterations; "
-                        + "(c) aggregate_threshold_regressed_at_iteration_N_"
-                        + "reverted_to_iteration_M; "
-                        + "(d) structural_no_change_<reason> (one is "
-                        + "containers drawn inside a host, which neither arm "
-                        + "positions — call arrange-groups; another is "
-                        + "a view whose only containers are ArchiMate "
-                        + "elements holding children, which neither arm "
-                        + "measures — code structural_no_change_containers_"
-                        + "not_spaced_by_this_tool, the containers listed in "
-                        + "skippedContainers; call layout-within-group on one); "
-                        + "(e) heuristic_already_met_no_change; "
-                        + "(f) dry_run_recommendation_not_applied (dryRun="
-                        + "true entry-guard short-circuit; no mutation); "
-                        + "(g) iteration_apply_failed_at_iteration_N_"
-                        + "reverted_after_M_accepted_iterations (a contained "
-                        + "mutation — typically a route command — threw "
-                        + "mid-application on that arm; best-effort rollback "
-                        + "applied + prior M accepted iterations preserved "
-                        + "for the outer compound dispatch); "
-                        + "(h) density_floor_reflow_required (IN-LOOP "
-                        + "PASS-HONEST, per-arm: the arm's loop ran and "
-                        + "reached an in-regime density floor — more "
-                        + "spacing cannot help. The arm STOPS without "
-                        + "degrading the view; the response carries a "
-                        + "per-arm elementDensityFloorDiagnosis / "
-                        + "groupDensityFloorDiagnosis string naming the "
-                        + "violated precondition: measured average spacing "
-                        + "vs the 100–124px band, and the hub WxH vs its "
-                        + "connection count. The loop NEVER auto-reflows — a "
-                        + "structural reflow moves user-placed elements, so "
-                        + "it instead OFFERS the reflow as an explicit "
-                        + "user-consentable next step: surface + offer + "
-                        + "wait for consent, never surface + act); "
-                        + "(i) reroute_degraded_input_baseline (PRE-LOOP "
-                        + "accessor-layer safety net, per-arm — each arm runs "
-                        + "its own routeNormalizedBaseline check before the "
-                        + "loop: the arm's internal pre-loop reroute pass "
-                        + "scored a strictly lower aggregate thresholdsMet "
-                        + "than the bare input baseline. The arm contributes "
-                        + "no commands — iterationCount=0, appliedDeltas=[], "
-                        + "no mutation, no view damage. When one arm "
-                        + "short-circuits and the other proceeds, the DTO "
-                        + "carries the per-arm reasons distinctly. See "
-                        + "archimate://prompts/routing-"
-                        + "preconditions-checklist § \"When a spacing tool "
-                        + "says it would have degraded the input\" for the "
-                        + "correct response); "
-                        + "(j) density_precondition_infeasible_reflow_required "
-                        + "(PRE-LOOP SOUND infeasibility certificate, "
-                        + "per-arm — honestly DISTINCT from (h): the SOUND "
-                        + "one-sided closed-form test idealUniformAvg = "
-                        + "sqrt(unionArea/N) − avgBox < 100 proved the "
-                        + "arm's input precondition is infeasible on the "
-                        + "current canvas; the arm's loop was NEVER entered. "
-                        + "Zero false-positives by construction. The view is "
-                        + "returned UNTOUCHED on that arm. Both composer "
-                        + "arms see the same per-view geometry ⇒ both arms "
-                        + "typically short-circuit identically with "
-                        + "totalAcceptedCount=0 / after==before. Act on it "
-                        + "the SAME way as (h) — see archimate://prompts/"
-                        + "routing-preconditions-checklist § \"When a "
-                        + "spacing tool says the view needs a structural "
-                        + "reflow\"). "
-                        + "NOTE — in budget_exhausted_after_N_iterations, "
-                        + "aggregate_threshold_regressed_at_iteration_N_"
-                        + "reverted_to_iteration_M and iteration_apply_"
-                        + "failed_at_iteration_N_reverted_after_M_accepted_"
-                        + "iterations, N counts accepted COMMANDS, not "
-                        + "iterations, despite the tokens' own nouns: an "
-                        + "escalate iteration pushes TWO commands (a "
-                        + "one-shot hub-resize plus that iteration's spacing "
-                        + "command), so N exceeds the reported iteration "
-                        + "count by the number of hub resizes. A "
-                        + "termination reason of "
-                        + "budget_exhausted_after_3_iterations beside an "
-                        + "iteration count of 2 is consistent, not "
-                        + "contradictory. Read the iteration-count field "
-                        + "named above when you want iterations. "
-                        + "The loop objective is the aggregate thresholds_met "
-                        + "scalar ONLY (per-metric monotonicity rules are NOT "
-                        + "used); escalate changes the step + target, not "
-                        + "the objective. "
-                        + "The iterationBudget parameter defaults to 8 (split 4+4 across "
-                        + "arms by default; caller-tunable, [1, 20]). "
-                        + "Use this composed tool when you want both element "
-                        + "and inter-group spacing inflated in a single "
-                        + "transactional call with knee-enforcement built "
-                        + "in. For single-axis inflation without the knee "
-                        + "guard (legacy behaviour), use the sibling tools "
-                        + "apply-element-spacing-recommendations or "
-                        + "apply-group-spacing-recommendations directly. For "
-                        + "surgical edits to a specific element/group pair, "
-                        + "use update-view-object directly. "
-                        + "If assess-layout reports the "
-                        + "vAxisParallelGapP10 metric (documented as "
-                        + "parallelConnectionGap_V_p10) below its "
-                        + "calibration-fair threshold (narrow-corridor "
-                        + "regime), THIS TOOL CANNOT MITIGATE — the "
-                        + "narrow-corridor floor is structural / algorithmic "
-                        + "and convenience spacing surfaces cannot break it. "
-                        + "In that case the only paths are (a) topology "
-                        + "redesign (reduce hub fan-out / split the view) "
-                        + "or (b) manual bendpoint surgery via "
-                        + "update-view-connection. "
-                        + "Returns before/after assess-layout snapshots in "
-                        + "one envelope plus both deltas + clamp flags + "
-                        + "connection counts + hub-detection. "
-                        + RESIZED_ELEMENTS_RESPONSE_DOC
-                        + "ORDERING: call this after auto-route-connections. Each arm scores its own internal "
-                        + "reroute pass against the input it was handed before its loop starts; on connections "
-                        + "carrying no stored routing the two sides are separated by a whole routing pass rather "
-                        + "than a refinement of one, the pre-loop check returns reroute_degraded_input_baseline, "
-                        + "and that arm's loop is never entered — no spacing is applied at all and the view comes "
-                        + "back untouched. Routing first gives that check two routed states to compare. This is the "
-                        + "default order, not a recovery step. "
-                        + "Related: adjust-view-spacing (the underlying "
-                        + "primitive — call directly when you want explicit "
-                        + "deltas without the knee guard, including "
-                        + "paddingDelta), apply-element-spacing-"
-                        + "recommendations (sibling — single-arm element "
-                        + "spacing without knee guard), "
-                        + "apply-group-spacing-recommendations (sibling — "
-                        + "single-arm inter-group spacing without knee "
-                        + "guard), detect-hub-elements + update-view-object "
-                        + "(hub-resize precondition), assess-layout "
-                        + "(diagnose spacing issues first)."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                .description("[Mutation] Composed convenience tool that runs TWO coordinated observe → decide → "
+                        + "density-aware 3-state-termination control loops (element arm first, inter-group arm second) "
+                        + "to inflate BOTH element and inter-group spacing on a multi-group view, with the "
+                        + "inflation-knee constants reinterpreted as PER-ITERATION step caps inside each loop."
+                        + ResourceHandler.toolTopicPointer("apply-spacing-recommendations")
+                        + " A degrading step is reverted, but only as the loop's own step scalar measures it: six "
+                        + "inputs that read element overlaps as a single bit and that do not read cousin overlaps, "
+                        + "off-canvas placement or the overall rating at all. This tool CAN therefore return a view "
+                        + "rated worse than the one it was handed, and it now says so — the before and after "
+                        + "assess-layout snapshots are compared on the overall rating, and a regression is reported as "
+                        + "a SPACING_RATING_REGRESSED structured warning naming both ratings and every metric that "
+                        + "moved. The spacing stays applied; one undo reverses the whole call. "
+                        + "Under approval mode nothing is applied; the measured change waits for the human. ORDERING: call this "
+                        + "after auto-route-connections. Each arm scores its own internal reroute pass against the "
+                        + "input it was handed before its loop starts; on connections carrying no stored routing the "
+                        + "two sides are separated by a whole routing pass rather than a refinement of one, the "
+                        + "pre-loop check returns reroute_degraded_input_baseline, and that arm's loop is never "
+                        + "entered — no spacing is applied at all and the view comes back untouched. Routing first "
+                        + "gives that check two routed states to compare. This is the default order, not a recovery "
+                        + "step. Termination contract — each arm terminates on exactly ONE of twelve branches (eight "
+                        + "in-loop branches + FOUR pre-loop guards: dryRun + reroute-degraded + "
+                        + "density-precondition-infeasible + density-view-already-good), surfaced in response DTO via "
+                        + "per-arm elementTerminationReason / groupTerminationReason + elementIterationCount / "
+                        + "groupIterationCount + elementAppliedDeltas[] / groupAppliedDeltas[]: (a) "
+                        + "goal_reached_at_iteration_N (NOT REACHABLE through this tool — the loop's goal predicate "
+                        + "defaults to false and this tool never overrides it, so no call terminates here; listed "
+                        + "because the constant exists); (b) budget_exhausted_after_N_iterations; (c) "
+                        + "aggregate_threshold_regressed_at_iteration_N_reverted_to_iteration_M; (d) "
+                        + "structural_no_change_<reason> (one is containers drawn inside a host, which neither arm "
+                        + "positions — call arrange-groups; another is a view whose only containers are ArchiMate "
+                        + "elements holding children, which neither arm measures — code "
+                        + "structural_no_change_containers_not_spaced_by_this_tool, the containers listed in "
+                        + "skippedContainers; call layout-within-group on one); (e) heuristic_already_met_no_change; "
+                        + "(f) dry_run_recommendation_not_applied (dryRun=true entry-guard short-circuit; no "
+                        + "mutation); (g) iteration_apply_failed_at_iteration_N_reverted_after_M_accepted_iterations "
+                        + "(a contained mutation — typically a route command — threw mid-application on that arm; "
+                        + "best-effort rollback applied + prior M accepted iterations preserved for the outer compound "
+                        + "dispatch); (h) density_floor_reflow_required (IN-LOOP PASS-HONEST, per-arm: the arm's loop "
+                        + "ran and reached an in-regime density floor — more spacing cannot help. The arm STOPS "
+                        + "without degrading the view; the response carries a per-arm elementDensityFloorDiagnosis / "
+                        + "groupDensityFloorDiagnosis string naming the violated precondition: measured average "
+                        + "spacing vs the 100–124px band, and the hub WxH vs its connection count. The loop NEVER "
+                        + "auto-reflows — a structural reflow moves user-placed elements, so it instead OFFERS the "
+                        + "reflow as an explicit user-consentable next step: surface + offer + wait for consent, never "
+                        + "surface + act); (i) reroute_degraded_input_baseline (PRE-LOOP accessor-layer safety net, "
+                        + "per-arm — each arm runs its own routeNormalizedBaseline check before the loop: the arm's "
+                        + "internal pre-loop reroute pass scored a strictly lower aggregate thresholdsMet than the "
+                        + "bare input baseline. The arm contributes no commands — iteration count 0, applied deltas [], "
+                        + "no mutation, no view damage. See archimate://prompts/routing-preconditions-checklist § "
+                        + "\"When a spacing tool says it would have degraded the input\" for the correct response); "
+                        + "(j) density_precondition_infeasible_reflow_required (PRE-LOOP SOUND infeasibility "
+                        + "certificate, per-arm — honestly DISTINCT from (h): the SOUND one-sided closed-form test "
+                        + "idealUniformAvg = sqrt(unionArea/N) − avgBox < 100 proved the arm's input precondition is "
+                        + "infeasible on the current canvas; the arm's loop was NEVER entered. The view is returned "
+                        + "UNTOUCHED on that arm. Act on it the SAME way as (h) — see "
+                        + "archimate://prompts/routing-preconditions-checklist § \"When a spacing tool says the view "
+                        + "needs a structural reflow\"). (k) density_precondition_view_already_good (PRE-LOOP, "
+                        + "per-arm: the view fails the same density test as (j), but rates good or excellent with its "
+                        + "connections routed, so there is nothing to fix. The view is returned UNTOUCHED and NO "
+                        + "reflow is offered: leave its layout alone). (l) no_step_kept_view_unchanged (per-arm: "
+                        + "steps were tried and every one was undone because it made the view worse; the arm changed "
+                        + "nothing). For single-axis inflation without the knee "
+                        + "guard (legacy behaviour), use the sibling tools apply-element-spacing-recommendations or "
+                        + "apply-group-spacing-recommendations directly. For surgical edits to a specific "
+                        + "element/group pair, use update-view-object directly. Containers are native view groups and "
+                        + "ArchiMate Grouping elements only: an ArchiMate element holding children (a role drawn as a "
+                        + "swimlane, a Node holding its components) is neither measured nor spaced inside, and the "
+                        + "response lists every such element drawn directly on the view (one holding only notes or "
+                        + "images does not count) in skippedContainers (view object id, name, type and reason) on "
+                        + "every call, dry run and queued call included; absent when the view has none. To space the "
+                        + "elements inside one, call layout-within-group on it. If assess-layout reports the "
+                        + "vAxisParallelGapP10 metric (documented as parallelConnectionGap_V_p10) below its "
+                        + "calibration-fair threshold (narrow-corridor regime), THIS TOOL CANNOT MITIGATE — the "
+                        + "narrow-corridor floor is structural / algorithmic and convenience spacing surfaces cannot "
+                        + "break it. In that case the only paths are (a) topology redesign (reduce hub fan-out / split "
+                        + "the view) or (b) manual bendpoint surgery via update-view-connection. `resizedElements`, "
+                        + "inside `adjustResult`, names every object whose SIZE this call changed, each with the "
+                        + "rectangle it landed at. It covers ONLY the iterations this call committed: a step the "
+                        + "internal loop tried and reverted left the model as it found it, so its rectangle is not "
+                        + "here, and its absence is not evidence nothing was tried — read `appliedDeltas` and "
+                        + "`terminationReason` for that. An object that only MOVED is not in it: this list is about "
+                        + "size alone, and an object re-written to the size it already had does not appear. "
+                        + "`resizedAncestors` is NOT populated on this path — across several iterations a rectangle "
+                        + "cannot be attributed to one mechanism, so the whole report is in `resizedElements` and the "
+                        + "other list is omitted. In a batch nothing has executed yet, so the list is a projection of "
+                        + "what WOULD land rather than state the model holds, and the entity is nested under `preview` "
+                        + "— do not read it as applied. Each iteration applies a small spacing step (+10/step monotone ladder), capped per "
+                        + "step by +80px (element arm) / +100px (inter-group arm) — the same constants previously used "
+                        + "as per-call total clamps are now per-iteration caps, preventing the "
+                        + "cumulative-inflation-past-the-knee failure mode (stacked spacing calls pushing past the "
+                        + "narrow-corridor structural floor; see archimate://reference/archimate-view-patterns § "
+                        + "Pre-Layout Planning Checklist). NOTE — in budget_exhausted_after_N_iterations, "
+                        + "aggregate_threshold_regressed_at_iteration_N_reverted_to_iteration_M and "
+                        + "iteration_apply_failed_at_iteration_N_reverted_after_M_accepted_iterations, N counts "
+                        + "accepted COMMANDS, not iterations, despite the tokens' own nouns: an escalate iteration "
+                        + "pushes TWO commands (a one-shot hub-resize plus that iteration's spacing command), so N "
+                        + "exceeds the reported iteration count by the number of hub resizes. Read the iteration-count "
+                        + "field named above when you want iterations.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -9420,6 +8125,8 @@ public class ViewPlacementHandler {
 
             return HandlerUtils.formatMutationResponse(result.entity(), result,
                     buildApplySpacingRecommendationsNextSteps(result),
+                    result.isProposal() ? spacingApprovalDisclosures(result.entity().before(),
+                            result.entity().after(), result.entity().structuredWarnings()) : List.of(),
                     accessor, formatter);
 
         } catch (NoModelLoadedException e) {
@@ -9443,12 +8150,12 @@ public class ViewPlacementHandler {
                             + " in current batch",
                     "Use get-batch-status to check batch progress",
                     "Use end-batch to commit all queued mutations",
-                    SPACING_COMPARISON_UNAVAILABLE_QUEUED_STEP);
+                    CallWarnings.record(SPACING_COMPARISON_UNAVAILABLE_QUEUED_STEP));
         }
         ApplySpacingRecommendationsResultDto dto = result.entity();
         List<String> steps = new ArrayList<>();
         if (dto.noChangeReason() != null) {
-            steps.add("No change applied: " + dto.noChangeReason());
+            steps.add(CallWarnings.record("No change applied: " + dto.noChangeReason()));
             return steps;
         }
         if (dto.dryRun()) {
@@ -9485,6 +8192,13 @@ public class ViewPlacementHandler {
             steps.add("Re-run with dryRun=false to apply.");
             return steps;
         }
+        boolean elementStopped = SpacingPreLoopStops.stopped(dto.elementTerminationReason());
+        boolean groupStopped = SpacingPreLoopStops.stopped(dto.groupTerminationReason());
+        if ((elementStopped || groupStopped) && dto.elementAppliedDeltas().isEmpty()
+                && dto.groupAppliedDeltas().isEmpty()) {
+            return SpacingPreLoopStops.nothingChanged(
+                    dto.elementTerminationReason(), dto.groupTerminationReason());
+        }
         StringBuilder applied = new StringBuilder("Applied (scope=");
         applied.append(dto.scope()).append("): ");
         if (dto.interElementDelta() > 0) {
@@ -9506,8 +8220,14 @@ public class ViewPlacementHandler {
             applied.append("; ");
         }
         steps.add(applied.toString());
+        if (elementStopped) {
+            steps.add(CallWarnings.record(SpacingPreLoopStops.armChangedNothing("element", dto.elementTerminationReason())));
+        }
+        if (groupStopped) {
+            steps.add(CallWarnings.record(SpacingPreLoopStops.armChangedNothing("inter-group", dto.groupTerminationReason())));
+        }
         if (hasSpacingRatingRegressedWarning(dto.structuredWarnings())) {
-            steps.add(SPACING_RATING_REGRESSED_STEP);
+            steps.add(CallWarnings.record(SPACING_RATING_REGRESSED_STEP));
         }
         if (dto.after() != null && dto.before() != null) {
             int beforeM4 = dto.before().connectionEdgeCoincidenceCount();
@@ -9518,14 +8238,14 @@ public class ViewPlacementHandler {
                     + ". Coincident segments: " + beforeCoinc + " → "
                     + afterCoinc + ".");
             if (dto.elementKneeClampApplied() || dto.groupKneeClampApplied()) {
-                steps.add("Inflation knee-clamp fired — at least one delta "
+                steps.add(CallWarnings.record("Inflation knee-clamp fired — at least one delta "
                         + "was capped to stay within the +80px element / "
                         + "+100px inter-group cumulative-from-current knee. "
                         + "Past-knee inflation regresses passThroughs / "
                         + "nonOrthogonalTerminals / xings-per-connection. If "
                         + "residual coincidence remains, prefer surgical "
                         + "update-view-object edits or algorithmic routing-"
-                        + "pipeline successors over further inflation.");
+                        + "pipeline successors over further inflation."));
             }
             if (dto.after().hubPortQualityScore() < HUB_PORT_QUALITY_REMEDY_THRESHOLD) {
                 steps.add("hubPortQualityScore is "

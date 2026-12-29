@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,11 +21,15 @@ import net.vheerden.archi.mcp.model.ParamNameDiagnostics;
 import net.vheerden.archi.mcp.model.ProposalContext;
 import net.vheerden.archi.mcp.model.ToolErrorLog;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
+import net.vheerden.archi.mcp.registry.CallWarnings;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.ErrorResponse;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
+import net.vheerden.archi.mcp.response.dto.ElementDto;
 import net.vheerden.archi.mcp.response.dto.FailureRow;
 import net.vheerden.archi.mcp.response.dto.MutationResultDto;
+import net.vheerden.archi.mcp.response.dto.RelationshipDto;
+import net.vheerden.archi.mcp.response.dto.ViewDto;
 import net.vheerden.archi.mcp.session.SessionManager;
 
 /**
@@ -645,6 +650,44 @@ public final class HandlerUtils {
     }
 
     /**
+     * The change reply for {@code entity} without the {@code documentation} and {@code properties} the call
+     * did not touch, so a rename does not echo a long documentation back. A field the call touched stays,
+     * with the value the model now holds, even when that equals what was sent; a touched field that is now
+     * empty is shown empty ({@code ""}, no properties) rather than left out, so the reply still shows the
+     * model was re-read. {@code properties} counts as touched by {@code source} too, which writes
+     * {@code mcp.source.*} properties. Anything other than an element, relationship or view is returned
+     * as it is.
+     *
+     * @param entity the re-read entity a change reply carries
+     * @param args   the arguments the call sent; its keys are what the call touched
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> T withoutUntouched(T entity, Map<String, ?> args) {
+        Map<String, ?> sent = args == null ? Map.of() : args;
+        boolean documentation = sent.containsKey("documentation");
+        boolean properties = sent.containsKey("properties") || sent.containsKey("source");
+        if (entity instanceof ElementDto e) {
+            return (T) new ElementDto(e.id(), e.name(), e.type(), e.specialization(), e.layer(),
+                    documentation ? Objects.requireNonNullElse(e.documentation(), "") : null,
+                    properties ? Objects.requireNonNullElse(e.properties(), List.of()) : null);
+        }
+        if (entity instanceof RelationshipDto r) {
+            return (T) new RelationshipDto(r.id(), r.name(), r.type(), r.specialization(), r.sourceId(),
+                    r.targetId(), r.alreadyExisted(),
+                    documentation ? Objects.requireNonNullElse(r.documentation(), "") : null,
+                    properties ? Objects.requireNonNullElse(r.properties(), List.of()) : null,
+                    r.sourceName(), r.targetName(), r.accessType(), r.associationDirected(),
+                    r.influenceStrength());
+        }
+        if (entity instanceof ViewDto v) {
+            return (T) new ViewDto(v.id(), v.name(), v.viewpointType(), v.connectionRouterType(), v.folderPath(),
+                    documentation ? Objects.requireNonNullElse(v.documentation(), "") : null,
+                    properties ? Objects.requireNonNullElse(v.properties(), Map.of()) : null);
+        }
+        return entity;
+    }
+
+    /**
      * Formats a proposal response when approval mode is active.
      * Returns the entity as a preview alongside proposal metadata.
      */
@@ -679,8 +722,9 @@ public final class HandlerUtils {
         // Override next steps to approval-specific ones. Approval mode is human-owned:
         // the agent observes the gate but cannot approve its own queued change.
         List<String> approvalNextSteps = new ArrayList<>(List.of(
-                "This change is pending the human's approval and was NOT applied",
-                "Tell the user to approve or reject it in Archi (the agent cannot approve its own changes)",
+                CallWarnings.record("This change is pending the human's approval and was NOT applied"),
+                CallWarnings.record(
+                        "Tell the user to approve or reject it in Archi (the agent cannot approve its own changes)"),
                 "Use list-pending-approvals to see all changes awaiting the human's decision"));
         if (disclosures != null) {
             approvalNextSteps.addAll(disclosures);

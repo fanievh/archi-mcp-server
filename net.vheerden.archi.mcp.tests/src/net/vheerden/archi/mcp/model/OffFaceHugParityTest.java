@@ -9,11 +9,13 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.junit.Test;
 
 import net.vheerden.archi.mcp.model.routing.OffFaceHug;
 import net.vheerden.archi.mcp.model.routing.RoutingPipeline;
+import net.vheerden.archi.mcp.model.routing.RoutingResult;
 import net.vheerden.archi.mcp.model.routing.TerminalEgressClearancePass;
 import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 
@@ -89,6 +91,49 @@ public class OffFaceHugParityTest {
         check("one bendpoint, trunk toward the target's centre", true, "TOP", 4, SRC, LEVEL,
                 List.of(new AbsoluteBendpointDto(150, 96)), true, mismatches);
         assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * Archi draws the segment after a single bendpoint toward the other element's whole-pixel centre,
+     * so on an odd-sized element the half pixel its exact centre adds must not decide the verdict.
+     * Each row sits where that half pixel would: at the 5 degree slant, and at the 1 px trunk length.
+     */
+    @Test
+    public void oneBendpointRoute_readsAnOddSizedElementsCentreInWholePixels() throws Exception {
+        // Centre drawn at (733, 147): 51 px over 583 is 4.9996 degrees. The exact centre is 147.5.
+        RoutingRect oddHeight = new RoutingRect(693, 127, 80, 41, "odd-height");
+        // Centre drawn at (151, 96): a 1 px jog. The exact centre is 151.5, a 1.5 px run.
+        RoutingRect oddWidth = new RoutingRect(150, 95, 3, 2, "odd-width");
+        List<AbsoluteBendpointDto> route = List.of(new AbsoluteBendpointDto(150, 96));
+        List<String> mismatches = new ArrayList<>();
+        for (boolean sourceEnd : new boolean[] {true, false}) {
+            String end = sourceEnd ? " (source end)" : " (target end)";
+            check("slant within 5 degrees as drawn" + end, true, "TOP", 4, SRC, oddHeight, route,
+                    sourceEnd, mismatches);
+            check("1 px jog as drawn" + end, false, null, 0, SRC, oddWidth, route, sourceEnd,
+                    mismatches);
+        }
+        assertTrue(String.join("\n", mismatches), mismatches.isEmpty());
+    }
+
+    /**
+     * The same verdict on a candidate route that is not written yet: its path is built from the
+     * routing input rather than read back from the model, and ends on the exact centre as well.
+     */
+    @Test
+    public void oneBendpointCandidateRoute_isJudgedAsItWillBeDrawn() throws Exception {
+        RoutingRect oddHeight = new RoutingRect(693, 127, 80, 41, "odd-height");
+        RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
+                "c", SRC, oddHeight, List.of(), "", 0);
+        List<AbsoluteBendpointDto> route = List.of(new AbsoluteBendpointDto(150, 96));
+        RoutingResult candidate = new RoutingResult(Map.of("c", route), List.of(), List.of());
+
+        List<AssessmentConnection> overlaid = RoutedAssessmentPaths.overlay(List.of(conn), candidate,
+                RoutedAssessmentPaths.LabelInputs.HELD_ANCHORS);
+
+        assertTrue("precondition: the router reads a hug", routerTerminalHugs(conn, route, true));
+        assertEquals(1, new LayoutQualityAssessor().countOffFaceParallelTerminals(overlaid,
+                List.of(node(SRC), node(oddHeight)), false).count());
     }
 
     /** The target end is judged by the same rule: the route arrives running along the face. */
@@ -187,8 +232,8 @@ public class OffFaceHugParityTest {
             AbsoluteBendpointDto term = sourceEnd ? route.get(0) : route.get(route.size() - 1);
             AbsoluteBendpointDto next = route.size() >= 2
                     ? (sourceEnd ? route.get(1) : route.get(route.size() - 2)) : null;
-            double nx = next != null ? next.x() : other.x() + other.width() / 2.0;
-            double ny = next != null ? next.y() : other.y() + other.height() / 2.0;
+            double nx = next != null ? next.x() : other.centerX();
+            double ny = next != null ? next.y() : other.centerY();
             OffFaceHug.Hug hug = OffFaceHug.evaluate(term.x(), term.y(), nx, ny,
                     elem.x(), elem.y(), elem.width(), elem.height());
             String desc = result.descriptions().isEmpty() ? "" : result.descriptions().get(0);

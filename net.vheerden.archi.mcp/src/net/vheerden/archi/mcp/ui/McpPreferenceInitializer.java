@@ -35,5 +35,8 @@ public class McpPreferenceInitializer extends AbstractPreferenceInitializer {
         defaults.putBoolean(McpPlugin.PREF_APPROVAL_MODE, McpPlugin.DEFAULT_APPROVAL_MODE);
         defaults.putBoolean(McpPlugin.PREF_READ_ONLY, McpPlugin.DEFAULT_READ_ONLY);
         defaults.putBoolean(McpPlugin.PREF_ALLOW_SERVER_IMAGE_SOURCES, McpPlugin.DEFAULT_ALLOW_SERVER_IMAGE_SOURCES);
+        defaults.putBoolean(McpPlugin.PREF_FULL_REPLIES, McpPlugin.DEFAULT_FULL_REPLIES);
+        defaults.putBoolean(McpPlugin.PREF_ASK_BEFORE_SAVING, McpPlugin.DEFAULT_ASK_BEFORE_SAVING);
+        defaults.put(McpPlugin.PREF_MODELS_FOLDER, McpPlugin.DEFAULT_MODELS_FOLDER);
     }
 }

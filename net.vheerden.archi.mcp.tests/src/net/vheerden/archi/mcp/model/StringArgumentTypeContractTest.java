@@ -209,9 +209,10 @@ public class StringArgumentTypeContractTest {
             String version = h.f.accessor.getModelVersion();
             for (String key : shape.strings()) {
                 String site = tool + " " + key;
-                // A bulk update-view-object refuses the anchor keys whatever their value: anchoring is the tool's.
+                // A bulk update-view-object refuses the anchor keys and parentViewObjectId whatever their value:
+                // anchoring and moving to another parent are the tool's.
                 if (ACCEPTS_NON_STRING.containsKey(site) || ("update-view-object".equals(tool)
-                        && key.startsWith("anchor"))) {
+                        && (key.startsWith("anchor") || key.equals("parentViewObjectId")))) {
                     continue;
                 }
                 for (Object[] v : NOT_STRINGS) {

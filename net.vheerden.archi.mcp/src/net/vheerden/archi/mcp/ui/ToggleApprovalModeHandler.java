@@ -40,8 +40,9 @@ public class ToggleApprovalModeHandler extends AbstractHandler implements IEleme
             boolean confirmed = MessageDialog.openConfirm(
                     HandlerUtil.getActiveShell(event),
                     "Disable approval mode?",
-                    "Allow the agent to apply changes directly, without approval? "
-                            + "You can re-enable anytime.");
+                    "Allow the agent to change open models directly, without approval? "
+                            + "Saving a model to disk still asks you, unless you turned that off in the "
+                            + "preferences. You can re-enable anytime.");
             if (!confirmed) {
                 return null; // Cancel leaves it ON.
             }
@@ -63,8 +64,9 @@ public class ToggleApprovalModeHandler extends AbstractHandler implements IEleme
             element.setTooltip("Approval mode is ON — the agent's changes wait for your approval.\n"
                     + "Click to allow direct changes (you'll be asked to confirm).");
         } else {
-            element.setText("Approval Mode: OFF (agent changes apply directly)");
-            element.setTooltip("Approval mode is OFF — the agent's changes apply immediately.\n"
+            element.setText("Approval Mode: OFF (agent changes to open models apply directly)");
+            element.setTooltip("Approval mode is OFF — the agent's changes to open models apply immediately.\n"
+                    + "Saving a model to disk still asks you, unless you turned that off in the preferences.\n"
                     + "Click to require your approval.");
         }
     }

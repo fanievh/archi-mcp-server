@@ -21,6 +21,7 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
 import com.archimatetool.model.IArchimateDiagramModel;
+import com.archimatetool.model.IArchimateElement;
 import com.archimatetool.model.IArchimatePackage;
 import com.archimatetool.model.IConnectable;
 import com.archimatetool.model.IDiagramModelArchimateComponent;
@@ -31,6 +32,9 @@ import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.util.ArchimateModelUtils;
 import com.archimatetool.model.viewpoints.IViewpoint;
 import com.archimatetool.model.viewpoints.ViewpointManager;
+
+import net.vheerden.archi.mcp.response.dto.StructuredWarningCodes;
+import net.vheerden.archi.mcp.response.dto.StructuredWarningDto;
 
 /**
  * Which objects on a view its viewpoint does not allow. Archi draws each of them ghosted, and
@@ -91,6 +95,48 @@ public final class ViewpointConformance {
             logger.warn("Viewpoint conformance not checked: {}", e.toString());
             return UNREADABLE;
         }
+    }
+
+    /**
+     * Whether {@code view}'s viewpoint allows a concept of type {@code type}: true when the view has no
+     * viewpoint, names one Archi does not define, or its definitions cannot be read, so a caller that
+     * acts on a false acts only on a verdict that was checked.
+     */
+    static boolean allows(IArchimateDiagramModel view, EClass type) {
+        try {
+            String id = view == null ? null : view.getViewpoint();
+            if (id == null || id.isEmpty()) {
+                return true;
+            }
+            Predicate<EClass> allowed;
+            try {
+                allowed = registryPredicate(id);
+            } catch (LinkageError notInitialisable) {
+                allowed = filePredicate(id);
+            }
+            return allowed == null || allowed == UNREADABLE_PREDICATE || allowed.test(type);
+        } catch (RuntimeException | LinkageError e) {
+            logger.warn("Viewpoint conformance not checked: {}", e.toString());
+            return true;
+        }
+    }
+
+    /**
+     * The warning a placement of {@code element} on {@code view} carries when the view's viewpoint does
+     * not allow its type, naming the type and the viewpoint; empty otherwise. The element is placed
+     * either way: Archi draws it ghosted, and the caller may mean to change the viewpoint.
+     */
+    static List<StructuredWarningDto> placementWarning(IArchimateDiagramModel view, IArchimateElement element,
+            String viewObjectId) {
+        if (element == null || allows(view, element.eClass())) {
+            return List.of();
+        }
+        String type = element.eClass().getName();
+        return List.of(new StructuredWarningDto(StructuredWarningCodes.VIEWPOINT_DISALLOWS_ELEMENT,
+                "The view's viewpoint '" + view.getViewpoint() + "' does not allow " + type + ", so Archi draws "
+                        + "this " + type + " ghosted. It was placed anyway; remove it, or change the view's "
+                        + "viewpoint with update-view if it belongs here.",
+                "update-view", List.of(viewObjectId)));
     }
 
     private static Verdict measure(IArchimateDiagramModel view) {

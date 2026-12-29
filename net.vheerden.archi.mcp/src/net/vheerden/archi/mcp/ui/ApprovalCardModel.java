@@ -13,8 +13,10 @@ import java.util.Set;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import net.vheerden.archi.mcp.model.CallerText;
 import net.vheerden.archi.mcp.response.dto.PendingProposalView;
 import net.vheerden.archi.mcp.response.dto.ProposalDto;
+import net.vheerden.archi.mcp.response.dto.SavedModelDto;
 
 /**
  * Headless presentation logic for one Pending Approvals card.
@@ -67,6 +69,9 @@ public record ApprovalCardModel(
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
+    /** The tool whose card writes a file instead of changing a model. */
+    private static final String SAVE_TOOL = "save-model";
+
     /** Oldest-first by creation instant; stable, so equal/unparseable timestamps keep encounter order. */
     private static final Comparator<ApprovalCardModel> BY_CREATED =
             Comparator.comparing(c -> parseInstant(c.createdAt()));
@@ -114,7 +119,10 @@ public record ApprovalCardModel(
         VIEW_EDIT("view edit", false),
         VIEW_CONNECTION("view connection", false),
         FOLDER("folder", false),
+        MODEL("new model", false),
         OTHER("change", false),
+        /** Not amber, since nothing in the model is deleted, but never "safe": no undo brings the file back. */
+        SAVE("save", false),
         MERGE("merge", true),
         REMOVAL("removal", true),
         CLEAR("clear", true),
@@ -150,6 +158,12 @@ public record ApprovalCardModel(
         }
         if (tool.equals("create-folder")) {
             return Category.FOLDER;
+        }
+        if (tool.equals("create-model")) {
+            return Category.MODEL;
+        }
+        if (tool.equals(SAVE_TOOL)) {
+            return Category.SAVE;
         }
         if (tool.startsWith("create-") || tool.equals("get-or-create-element")) {
             return Category.NEW;
@@ -204,6 +218,9 @@ public record ApprovalCardModel(
         if (tool.startsWith("create-") || tool.equals("get-or-create-element")) {
             return "Create";
         }
+        if (tool.equals(SAVE_TOOL)) {
+            return "Save";
+        }
         if (tool.equals("add-connection-to-view")) {
             return "Add connection";
         }
@@ -246,6 +263,7 @@ public record ApprovalCardModel(
             case CONNECTION -> "↔";      // model relationship
             case VIEW_CONNECTION -> "⇿"; // visual connection — a drawn line
             case UPDATE -> "✎";          // edit (action dominates kind)
+            case SAVE -> "💾";           // a file on disk, not the open model
             default -> "+";              // view/folder/other additive
         };
     }
@@ -272,6 +290,7 @@ public record ApprovalCardModel(
             case "↔" -> "Model relationship";
             case "⇿" -> "Visual connection (a drawn line)";
             case "✎" -> "Update";
+            case "💾" -> "Save to disk";
             case "🗑" -> "Deletion / removal";
             default -> "Change"; // "+" additive and any unknown/blank glyph
         };
@@ -281,6 +300,9 @@ public record ApprovalCardModel(
     private static String opNoun(String tool) {
         if (tool == null) {
             return "change";
+        }
+        if (tool.endsWith("-model")) {
+            return "model";
         }
         if (tool.contains("relationship")) {
             return "relationship";
@@ -384,7 +406,8 @@ public record ApprovalCardModel(
         String intentText = deriveIntent(dto.intent(), dto.tool());
         return new ApprovalCardModel(view.sessionId(), dto.proposalId(), dto.tool(),
                 dto.createdAt(), rollup, hasDestructive, intentText, rows, raw, copy,
-                targetModelText(dto.modelName(), dto.modelId()));
+                SAVE_TOOL.equals(dto.tool()) ? savedModelText(dto.modelName(), dto.modelId())
+                        : targetModelText(dto.modelName(), dto.modelId()));
     }
 
     /** The card's "where this lands" sentence, or null when the proposal names no model. */
@@ -392,8 +415,27 @@ public record ApprovalCardModel(
         if (modelId == null) {
             return null;
         }
+        return "Approving writes to model " + shownName(modelName, modelId) + ".";
+    }
+
+    /** As {@link #targetModelText} for a save, which writes the model's file and changes nothing in the model. */
+    private static String savedModelText(String modelName, String modelId) {
+        return modelId == null ? null : "Approving saves model " + shownName(modelName, modelId) + " to disk.";
+    }
+
+    /**
+     * The model's name in quotes, escaped and cut, or its id when it has none. A model's name is anyone's text:
+     * raw, its line breaks and spaces could add false lines to the card or push true ones out of sight.
+     */
+    private static String shownName(String modelName, String modelId) {
         String name = modelName != null && !modelName.isBlank() ? modelName : modelId;
-        return "Approving writes to model \u201C" + name + "\u201D.";
+        return "\u201C" + CallerText.echo(name, '\u201D') + "\u201D" + (name.length() <= CallerText.MAX_ECHOED ? ""
+                : " (the start of " + name.length() + " characters)");
+    }
+
+    /** Text as an SWT label must be given it to draw every {@code &}: a single one marks a mnemonic. */
+    static String labelText(String text) {
+        return text.replace("&", "&&");
     }
 
     /**
@@ -422,20 +464,95 @@ public record ApprovalCardModel(
     /**
      * The purely-additive cards (no destructive op) in oldest-first order — the set
      * {@code Approve all safe} applies without confirmation. The per-card destructive interlock is
-     * never bypassed: destructive cards are simply excluded.
+     * never bypassed: destructive cards are simply excluded. So are saves, which no undo takes back.
      */
     public static List<ApprovalCardModel> safeApproveOrder(List<ApprovalCardModel> cards) {
-        return cards.stream().filter(c -> !c.hasDestructive()).sorted(BY_CREATED).toList();
+        return cards.stream().filter(c -> !c.hasDestructive() && !c.savesToDisk()).sorted(BY_CREATED).toList();
     }
 
-    /** All cards in oldest-first order — the set {@code Approve all} applies after one confirm. */
+    /**
+     * All cards in the order {@code Approve all} applies them after one confirm: oldest first, but the saves
+     * last, so that a save includes the changes approved with it.
+     */
     public static List<ApprovalCardModel> allApproveOrder(List<ApprovalCardModel> cards) {
-        return cards.stream().sorted(BY_CREATED).toList();
+        return cards.stream().sorted(Comparator.comparing(ApprovalCardModel::savesToDisk)
+                .thenComparing(BY_CREATED)).toList();
     }
 
     /** How many cards contain a destructive op — names the {@code Approve all} confirm-dialog count. */
     public static int destructiveCount(List<ApprovalCardModel> cards) {
         return (int) cards.stream().filter(ApprovalCardModel::hasDestructive).count();
+    }
+
+    /** Whether approving this card writes a model to its file. */
+    boolean savesToDisk() {
+        return SAVE_TOOL.equals(tool);
+    }
+
+    // ---- Texts the dock shows ------------------------------------------------
+
+    static final String GATE_OFF_TEXT =
+            "The agent's changes to an open model apply directly, without review.\n"
+                    + "Saving a model to disk still waits for you here, unless you turned off\n"
+                    + "\u201CAlways ask before saving a model to disk\u201D in the MCP Server preferences.\n"
+                    + "Turn approval mode on from  MCP Server ▸ Approval Mode  to review changes here.";
+
+    static final String APPROVE_SAFE_TOOLTIP =
+            "Approve every purely-additive change, oldest first (no deletes, no saves to disk).";
+
+    static final String APPROVE_ALL_TOOLTIP =
+            "Approve every pending change, oldest first and saves to disk last (one confirmation).";
+
+    /** The question asked before {@code Approve all}, which counts what cannot simply be taken back. */
+    static String approveAllQuestion(List<ApprovalCardModel> cards) {
+        int saves = (int) cards.stream().filter(ApprovalCardModel::savesToDisk).count();
+        int deletions = destructiveCount(cards);
+        List<String> included = new ArrayList<>();
+        if (saves > 0) {
+            included.add(saves + (saves == 1 ? " save" : " saves") + " to disk, which cannot be undone");
+        }
+        if (deletions > 0) {
+            included.add(deletions + (deletions == 1 ? " deletion" : " deletions"));
+        }
+        return "Approve all " + cards.size() + " pending changes?"
+                + (included.isEmpty() ? "" : " Includes " + String.join(", and ", included) + ".");
+    }
+
+    /**
+     * What the status line says once a card is approved.
+     *
+     * @param entity what the approval produced; a save's names its file and the copies kept of what it replaced
+     */
+    static String approvedStatus(String proposalId, Object entity) {
+        return "Approved " + proposalId + "." + savedText(entity);
+    }
+
+    /** What a save wrote and kept, with a leading space, or an empty text for anything else. */
+    static String savedText(Object entity) {
+        if (!(entity instanceof SavedModelDto saved)) {
+            return "";
+        }
+        return " Saved to " + saved.file() + "."
+                + (saved.keptCopy() == null ? "" : " The version it replaced is kept at " + saved.keptCopy() + ".")
+                + (saved.keptImages() == null ? "" : " The images it deleted are kept in " + saved.keptImages() + ".");
+    }
+
+    /**
+     * What the status line says after several cards.
+     *
+     * @param saved     the {@link #savedText} of every card approved
+     * @param stoppedAt the card that was refused, or null when none was
+     */
+    static String bulkStatus(int approved, int remaining, boolean includesDestructive, String saved,
+            String stoppedAt, String reason) {
+        if (stoppedAt == null) {
+            return "Approved " + approved + (approved == 1 ? " change" : " changes")
+                    + (includesDestructive ? ", deletions included." : ".") + saved;
+        }
+        // The reason last: the status line is one row, and the reason is the part that can safely be cut,
+        // having already been read in full on the card that stayed on screen.
+        return "Approved " + approved + " — " + remaining + " remain." + saved + " Stopped at " + stoppedAt
+                + ": " + reason;
     }
 
     // ---- Derivation internals ---------------------------------------------

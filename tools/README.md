@@ -37,6 +37,14 @@ a bare class name (`CertificateGeneratorTest`), which is resolved against the te
 echoed as `-- resolved '<name>' -> <fqcn>`. A name that matches nothing, or that is ambiguous
 across packages, is rejected **before** the compile with a message naming the argument.
 
+## The code index
+
+`tools/gitnexus-analyze.sh` refreshes the local GitNexus index and fails when the index it leaves is
+incomplete: analyze can exit 0 over one that lost most of its content. `--index-only` is always passed, so it
+never rewrites `AGENTS.md`, `CLAUDE.md` or the installed skills; arguments such as `--force` are added to it.
+It is a developer tool; CI does not run it. The test suite does run its test, `GitNexusAnalyzeScriptTest`,
+with a stub in place of GitNexus, so the suite needs `node` on the `PATH`.
+
 ## Environment variables (macOS dev-box defaults)
 
 | Var            | Default                                          | Purpose                          |

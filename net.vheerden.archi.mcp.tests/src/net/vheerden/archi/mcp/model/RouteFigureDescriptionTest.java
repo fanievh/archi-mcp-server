@@ -22,7 +22,7 @@ public class RouteFigureDescriptionTest {
     @Test
     public void autoRouteDescription_saysWhatItsFiguresCount() {
         String text = served("auto-route-connections");
-        assertTrue(text, text.contains("crossingsAfter counts the routes as the view stores them, so the next call on"
+        assertTrue(text, text.contains("crossingsAfter counts the stored routes from box to box, so the next call on"
                 + " an untouched view reads the same figure as its crossingsBefore. labelsOptimized counts the labels"
                 + " the call writes (a text position or a Label Offset); a label moves only with a route the call"
                 + " writes, and never while the label policy hides it. "));
@@ -59,6 +59,6 @@ public class RouteFigureDescriptionTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Tool not registered: " + tool))
                 .tool();
-        return served.description();
+        return net.vheerden.archi.mcp.registry.PublishedText.of(served);
     }
 }

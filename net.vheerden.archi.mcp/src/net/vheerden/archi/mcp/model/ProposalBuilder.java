@@ -53,7 +53,7 @@ final class ProposalBuilder {
      *
      * <p><strong>Two kinds of gate, one dock.</strong> Of the propose sites in the accessor, most store a
      * handle that re-invokes their {@code prepareXxx} against the current model at approve — so what runs
-     * is recomputed from the model as it stands when the human clicks. Fourteen instead store the compound
+     * is recomputed from the model as it stands when the human clicks. Eighteen instead store the compound
      * that was <em>already built and already reviewed</em>:</p>
      * <ul>
      *   <li>{@code apply-positions}, {@code resize-elements-to-fit}, {@code layout-within-group},
@@ -61,7 +61,8 @@ final class ProposalBuilder {
      *   <li>{@code auto-route-connections} (both the full and terminals-only passes);</li>
      *   <li>{@code auto-layout-and-route} (flat, flat + quality target, grouped, grouped + quality target);</li>
      *   <li>{@code auto-connect-view};</li>
-     *   <li>{@code bulk-mutate}.</li>
+     *   <li>{@code bulk-mutate};</li>
+     *   <li>{@code adjust-view-spacing} and the three {@code apply-*spacing-recommendations} tools.</li>
      * </ul>
      *
      * <p><strong>Why they freeze, and why that is not a bug.</strong> Re-running a layout, routing or
@@ -72,7 +73,7 @@ final class ProposalBuilder {
      * rejecting-stale when a tracked object is removed, edited or dragged in the meantime.
      *
      * <p><strong>The residual, stated plainly.</strong> The guard forgives a change made by an intervening
-     * <em>agent</em> command, because a re-preparing handle would re-resolve against it. These fourteen
+     * <em>agent</em> command, because a re-preparing handle would re-resolve against it. These eighteen
      * re-resolve nothing, so such a change is silently overwritten by propose-time state on approve.
      * Closing that would need the frozen-ness carried per proposal into the guard's decision.</p>
      *

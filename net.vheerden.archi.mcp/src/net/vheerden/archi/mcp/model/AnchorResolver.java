@@ -1,11 +1,12 @@
 package net.vheerden.archi.mcp.model;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-import org.eclipse.emf.ecore.EObject;
 import org.eclipse.gef.commands.Command;
 import org.eclipse.gef.commands.CompoundCommand;
 
@@ -351,7 +352,7 @@ public final class AnchorResolver {
      * <p>A layout pass that re-fits a container emits an <em>absolute</em> rectangle. Computed from
      * a pre-batch read and queued after the operation that sized the container, that rectangle
      * silently discards the size the caller asked for — both calls reporting success, on a canvas
-     * the caller cannot see. Measuring against the effective rectangle makes a same-batch size a
+     * the caller cannot see. So a size the caller queued is a
      * floor the fit may exceed but never shrink below.</p>
      *
      * <p><strong>The two axes are deliberately not symmetric.</strong> Dimensions take {@code max}
@@ -363,8 +364,10 @@ public final class AnchorResolver {
      * the batch has already put it.</p>
      *
      * <p>The floor is against anything the batch queued, not only against a caller's explicit
-     * re-size: the source map is derived from the command queue, so a container re-sized by an
-     * earlier pass of the same batch floors a later one just as an explicit request does.</p>
+     * re-size: a container re-sized by an earlier pass of the same batch floors a later one just as an
+     * explicit request does. {@code optimize-group-order} and the spacing recommendation tools differ:
+     * they must end as they would with the batch applied first, so for them only a size the caller asked
+     * for is a floor ({@link QueuedRectangles#fitToContents}).</p>
      *
      * <p><strong>The floor exists only where the batch actually queued something.</strong> With no
      * queued entry the computed dimensions are written unchanged — including when they are
@@ -375,12 +378,9 @@ public final class AnchorResolver {
     static int[] refitRect(IDiagramModelObject container, int[] computedDims,
             Map<String, int[]> pending) {
         int[] effective = effectiveRect(container, pending);
-        int[] queued = pendingBounds(pending, container.getId());
-        if (queued == null) {
-            return new int[] { effective[0], effective[1], computedDims[0], computedDims[1] };
-        }
+        int[] least = QueuedRectangles.minimumSize(pending, container.getId());
         return new int[] { effective[0], effective[1],
-                Math.max(computedDims[0], queued[2]), Math.max(computedDims[1], queued[3]) };
+                Math.max(computedDims[0], least[0]), Math.max(computedDims[1], least[1]) };
     }
 
     /**
@@ -405,7 +405,9 @@ public final class AnchorResolver {
      * No-op when {@code pending} is null (non-bulk path), keeping single-tool behaviour unchanged.
      */
     static void recordPending(Map<String, int[]> pending, String viewObjectId, int x, int y, int w, int h) {
-        if (pending != null) pending.put(viewObjectId, new int[] { x, y, w, h });
+        if (pending != null) {
+            pending.put(viewObjectId, ParentFitCascade.keepingShift(pending.get(viewObjectId), x, y, w, h));
+        }
     }
 
     /**
@@ -493,8 +495,11 @@ public final class AnchorResolver {
      * null (non-bulk), which is exactly the unseeded behaviour of a single-tool call.
      */
     static Map<String, int[]> seedPending(Map<String, int[]> pending) {
-        Map<String, int[]> seeded = new LinkedHashMap<>();
-        if (pending != null) seeded.putAll(pending);
+        if (pending == null) return new LinkedHashMap<>();
+        QueuedRectangles batch = pending instanceof QueuedRectangles ? new QueuedRectangles() : null;
+        Map<String, int[]> seeded = batch != null ? batch : new LinkedHashMap<>();
+        if (batch != null) batch.askAsIn(pending);
+        pending.forEach((id, bounds) -> seeded.put(id, rectangleOf(bounds)));
         return seeded;
     }
 
@@ -510,11 +515,46 @@ public final class AnchorResolver {
      * prepare's result in the map, the later one's overflow test sees the grown container, finds no
      * overflow, and emits nothing — one command per container per batch rather than one per prepare.
      * Both maps null (the ordinary single-tool call) yields the same empty map as before.</p>
+     *
+     * <p>The bulk pass's entries keep the origin shift the pass has applied, since its operations are one
+     * call and shift a group once between them; the queued ones belong to earlier calls and drop it.</p>
      */
     static Map<String, int[]> seedPending(Map<String, int[]> queued, Map<String, int[]> bulkPending) {
         Map<String, int[]> seeded = seedPending(queued);
         if (bulkPending != null) seeded.putAll(bulkPending);
         return seeded;
+    }
+
+    /**
+     * The open batch's queued rectangles as a run of several steps finds them: {@code standing} are the
+     * steps already applied to the view, oldest first, and what they wrote over a queued rectangle replaces
+     * it. Each step was measured from the queue, so its result is the newer of the two; read from the queue
+     * alone, the next step would put the object back where the batch had it.
+     *
+     * <p>Only objects the batch describes are in the result: for any other the view itself is up to date.</p>
+     */
+    static Map<String, int[]> underSteps(Map<String, int[]> queued, List<Command> standing) {
+        if (queued == null || queued.isEmpty() || standing.isEmpty()) {
+            return queued;
+        }
+        Map<String, Command> placed = new LinkedHashMap<>();
+        for (Command step : standing) {
+            CompoundCommand one = new CompoundCommand();
+            one.add(step);
+            collectPlacements(one, placed);
+        }
+        Map<String, int[]> now = seedPending(queued);
+        placed.forEach((id, command) -> {
+            UpdateViewObjectCommand to = (UpdateViewObjectCommand) command;
+            now.computeIfPresent(id, (key, was) -> new int[] { to.getNewX(), to.getNewY(), to.getNewWidth(),
+                    to.getNewHeight() });
+        });
+        return now;
+    }
+
+    /** The [x, y, w, h] of a working-map entry, without the origin shift the pass that wrote it kept. */
+    private static int[] rectangleOf(int[] bounds) {
+        return bounds.length == 4 ? bounds : java.util.Arrays.copyOf(bounds, 4);
     }
 
     /**
@@ -540,6 +580,20 @@ public final class AnchorResolver {
             String viewObjectId, boolean boundsModified, int x, int y, int w, int h) {
         foldPending(pending, cascadeBounds);
         if (boundsModified) recordPending(pending, viewObjectId, x, y, w, h);
+    }
+
+    /**
+     * Records where an update leaves the objects anchored to its target, beside the target's own entry,
+     * so a later operation of the same bulk call that moves the target again compares each follower with
+     * this position. Compared with the model, a target sent away and back looks as if it never moved its
+     * followers, and they are left at the first position. No-op when {@code pending} is null.
+     */
+    static void recordMoves(Map<String, int[]> pending, Map<String, Command> moves) {
+        moves.forEach((id, command) -> {
+            if (command instanceof UpdateViewObjectCommand move) {
+                recordPending(pending, id, move.getNewX(), move.getNewY(), move.getNewWidth(), move.getNewHeight());
+            }
+        });
     }
 
     /**
@@ -635,8 +689,9 @@ public final class AnchorResolver {
      * reading the same-unit-of-work declarations an open batch has queued but not yet executed.
      *
      * <p>Two of them, for two distinct blind spots the walk has inside a batch. {@code queuedAnchors}
-     * supplies anchors declared by commands that have not run, which the feature entries this walk
-     * otherwise reads cannot show — without it, anchoring an object and then re-sizing its target in
+     * supplies the objects the batch adds, which no view holds yet, and anchors declared by commands
+     * that have not run, which the feature entries this walk otherwise reads cannot show — without it,
+     * anchoring an object and then re-sizing its target in
      * the same batch moves nothing, because the anchor is written by the first command and read by
      * the second's prepare. {@code sameBatchBounds} supplies each candidate's own queued rectangle,
      * so a move emitted for it carries the size the batch gave it rather than reinstating the
@@ -651,7 +706,7 @@ public final class AnchorResolver {
      */
     static Command wrapAnchoredChildren(Command base, IDiagramModelObject target,
             int targetX, int targetY, int targetW, int targetH, boolean boundsModified,
-            Map<String, String[]> queuedAnchors, Map<String, int[]> sameBatchBounds,
+            QueuedAnchors queuedAnchors, Map<String, int[]> sameBatchBounds,
             Map<String, Command> passMoves) {
         return wrapAnchoredChildren(base, target, targetX, targetY, targetW, targetH,
                 boundsModified, queuedAnchors, sameBatchBounds, passMoves, null);
@@ -673,18 +728,17 @@ public final class AnchorResolver {
      */
     static Command wrapAnchoredChildren(Command base, IDiagramModelObject target,
             int targetX, int targetY, int targetW, int targetH, boolean boundsModified,
-            Map<String, String[]> queuedAnchors, Map<String, int[]> sameBatchBounds,
+            QueuedAnchors queuedAnchors, Map<String, int[]> sameBatchBounds,
             Map<String, Command> passMoves, Map<String, Command> reportMoves) {
         if (!boundsModified) {
             return base;
         }
-        IDiagramModel dm = target.getDiagramModel();
-        if (dm == null) {
+        if (!(QueuedAnchors.containerOf(target, queuedAnchors) instanceof IDiagramModelContainer container)) {
             return base;
         }
         Map<String, Command> moves = (passMoves != null) ? passMoves : new LinkedHashMap<>();
         int before = moves.size();
-        collectAnchoredMoves(dm, target.getId(), target.eContainer(),
+        collectAnchoredMoves(container, target.getId(),
                 targetX, targetY, targetW, targetH, moves, queuedAnchors, sameBatchBounds);
         if (reportMoves != null) {
             reportMoves.putAll(moves);
@@ -701,40 +755,27 @@ public final class AnchorResolver {
         return compound;
     }
 
+    /**
+     * Records the move of each object in {@code container} anchored to the target. Only the target's own
+     * siblings are asked: bounds are relative to the parent, so an anchor holds between siblings only.
+     */
     private static void collectAnchoredMoves(IDiagramModelContainer container, String targetId,
-            EObject targetContainer, int targetX, int targetY, int targetW, int targetH,
-            Map<String, Command> out, Map<String, String[]> queuedAnchors,
-            Map<String, int[]> sameBatchBounds) {
-        for (IDiagramModelObject child : container.getChildren()) {
+            int targetX, int targetY, int targetW, int targetH, Map<String, Command> out,
+            QueuedAnchors queuedAnchors, Map<String, int[]> sameBatchBounds) {
+        for (IDiagramModelObject child : QueuedAnchors.childrenOf(container, queuedAnchors)) {
             // A queued anchor outranks the persisted features: it is a declaration this batch has
             // already accepted, and the features still hold whatever was true before the batch.
-            String[] queued = (queuedAnchors != null) ? queuedAnchors.get(child.getId()) : null;
-            String childTarget = (queued != null) ? queued[0] : getAnchorTarget(child);
-            // Reposition only children anchored to this target that live in the same coordinate
-            // space (same parent) and are not the target itself — guards against cross-space
-            // corruption and self-anchor double-moves.
-            if (targetId.equals(childTarget)
-                    && !targetId.equals(child.getId())
-                    && child.eContainer() == targetContainer) {
-                IBounds cb = child.getBounds();
-                int[] pending = pendingBounds(sameBatchBounds, child.getId());
-                int childX = (pending != null) ? pending[0] : cb.getX();
-                int childY = (pending != null) ? pending[1] : cb.getY();
-                int childW = (pending != null) ? pending[2] : cb.getWidth();
-                int childH = (pending != null) ? pending[3] : cb.getHeight();
-                int[] p = resolveByEdge(
-                        (queued != null) ? queued[1] : readEdge(child),
-                        targetX, targetY, targetW, targetH, childW, childH,
-                        (queued != null) ? parseOffset(queued[2]) : readAnchorInt(child, ANCHOR_DX_FEATURE),
-                        (queued != null) ? parseOffset(queued[3]) : readAnchorInt(child, ANCHOR_DY_FEATURE));
-                if (p[0] != childX || p[1] != childY) {
-                    out.put(child.getId(),
-                            new UpdateViewObjectCommand(child, p[0], p[1], childW, childH));
-                }
+            String[] anchor = anchorOf(child, queuedAnchors);
+            if (!targetId.equals(anchor[0]) || targetId.equals(child.getId())) {
+                continue;
             }
-            if (child instanceof IDiagramModelContainer nested) {
-                collectAnchoredMoves(nested, targetId, targetContainer,
-                        targetX, targetY, targetW, targetH, out, queuedAnchors, sameBatchBounds);
+            int[] now = effectiveRect(child, sameBatchBounds);
+            int[] p = resolveByEdge(anchor[1], targetX, targetY, targetW, targetH, now[2], now[3],
+                    parseOffset(anchor[2]), parseOffset(anchor[3]));
+            // An object the batch adds is settled by its anchor's own command when that runs, so the
+            // rectangle known here may not be where it stands: its move is never left out.
+            if (p[0] != now[0] || p[1] != now[1] || QueuedAnchors.adds(queuedAnchors, child)) {
+                out.put(child.getId(), new UpdateViewObjectCommand(child, p[0], p[1], now[2], now[3]));
             }
         }
     }
@@ -751,9 +792,9 @@ public final class AnchorResolver {
      * other on what a displaced object is called or which corner of it gets reported.</p>
      *
      * <p>Names are resolved from live containment rather than taken from the caller. An object the
-     * view cannot name falls back to its id — still an actionable handle, never a placeholder that
-     * would read as a real name. That fallback is the ordinary case inside a batch, where an object
-     * an earlier operation created is still detached when this runs.</p>
+     * view does not hold, as one an open batch adds, is named by the object its command moves. When
+     * that has no name either, the row carries the id — still an actionable handle, never a
+     * placeholder that would read as a real name.</p>
      *
      * @param moves per-object bounds commands, keyed by object id; may be null or empty
      * @param root  the view to resolve names from
@@ -781,6 +822,36 @@ public final class AnchorResolver {
             union.putAll(alsoObserved);
         }
         return projectMoves(union, lastPlacements(landed), root);
+    }
+
+    /**
+     * The containers a layout re-fitted, each at the rectangle {@code landed} leaves it at: the ones
+     * {@code recorded} names, then any other object the compound re-sizes that {@code leaves} does not
+     * already name — a top-level group fitted to what it now holds is re-sized by the pass but recorded
+     * by none of its steps. A later pass in the same compound can move or re-size a container again,
+     * so the rectangle is the compound's last for it, never the one recorded when it was fitted.
+     *
+     * @param pending the same-batch geometry a re-size is measured against, so an object the open
+     *                batch already sized is not reported for reaching that size again
+     */
+    static List<MovedViewObjectDto> containersAsLanded(List<MovedViewObjectDto> recorded,
+            List<MovedViewObjectDto> leaves, NonNotifyingCompoundCommand landed, IDiagramModelContainer root,
+            Map<String, int[]> pending) {
+        Map<String, Command> last = lastPlacements(landed);
+        Set<String> named = new HashSet<>();
+        leaves.forEach(leaf -> named.add(leaf.viewObjectId()));
+        List<MovedViewObjectDto> containers = new ArrayList<>();
+        for (MovedViewObjectDto container : recorded) {
+            if (named.add(container.viewObjectId())) {
+                containers.add(last.get(container.viewObjectId()) instanceof UpdateViewObjectCommand cmd
+                        ? new MovedViewObjectDto(container.viewObjectId(), container.name(), cmd.getNewX(),
+                                cmd.getNewY(), cmd.getNewWidth(), cmd.getNewHeight())
+                        : container);
+            }
+        }
+        projectResizedAcrossIterations(landed, pending, root).stream()
+                .filter(resized -> named.add(resized.viewObjectId())).forEach(containers::add);
+        return containers;
     }
 
     /**
@@ -843,6 +914,10 @@ public final class AnchorResolver {
      */
     private static void collectPlacements(CompoundCommand compound, Map<String, Command> landed) {
         for (Command cmd : NestedLayoutOperations.commandsOf(compound)) {
+            // A placement guarded against its container going away runs the placement it guards.
+            while (cmd instanceof RequireAttachedContainerCommand guard) {
+                cmd = guard.getGuarded();
+            }
             if (cmd instanceof CompoundCommand nested) {
                 collectPlacements(nested, landed);
             } else if (cmd instanceof UpdateViewObjectCommand placement) {
@@ -861,13 +936,12 @@ public final class AnchorResolver {
      * superseding argument fixes that for every later pass at once — including passes added
      * afterwards, which is the property a hand-listed superseding map does not have.</p>
      */
-    static Map<String, Command> lastPlacements(NonNotifyingCompoundCommand compound) {
+    static Map<String, Command> lastPlacements(CompoundCommand compound) {
+        // At any depth and through a guard: a pass that wraps each placement (with the objects anchored to
+        // it, or against its container going away) still runs that placement, and it is the last one
+        // that decides where the object lands.
         Map<String, Command> last = new LinkedHashMap<>();
-        for (Command cmd : NestedLayoutOperations.commandsOf(compound)) {
-            if (cmd instanceof UpdateViewObjectCommand move) {
-                last.put(move.getDiagramObject().getId(), move);
-            }
-        }
+        collectPlacements(compound, last);
         return last;
     }
 
@@ -907,7 +981,11 @@ public final class AnchorResolver {
                 continue;
             }
             IDiagramModelObject obj = findChild(root, entry.getKey());
-            String name = (obj != null && obj.getName() != null) ? obj.getName() : entry.getKey();
+            String name = obj != null ? obj.getName()
+                    : move.getDiagramObject() != null ? move.getDiagramObject().getName() : null;
+            if (name == null || obj == null && name.isEmpty()) {
+                name = entry.getKey();
+            }
             projected.add(new MovedViewObjectDto(entry.getKey(), name,
                     move.getNewX(), move.getNewY(), move.getNewWidth(), move.getNewHeight()));
         }
@@ -923,11 +1001,12 @@ public final class AnchorResolver {
         return findChild(dm, targetId);
     }
 
-    private static IDiagramModelObject findChild(IDiagramModelContainer container, String id) {
+    /** Depth-first search below {@code container}, which may be a detached copy of a view. */
+    static IDiagramModelObject findChild(IDiagramModelContainer container, String id) {
         if (container == null) {
             // Inside a batch the object a pass is preparing for may itself still be detached, so
-            // there is no view to resolve names from. The id fallback above is the answer, and it
-            // is the same answer this search gives for an object the view does not hold.
+            // there is no view to resolve names from. The object its command moves names it then, as
+            // it does any object the view does not hold.
             return null;
         }
         for (IDiagramModelObject child : container.getChildren()) {
@@ -942,6 +1021,17 @@ public final class AnchorResolver {
             }
         }
         return null;
+    }
+
+    /**
+     * The anchor {@code obj} has for this unit of work, as {@code {target, edge, dx, dy}}: the one the
+     * open batch queued, a cleared one included, else the persisted one. The target is null when it has none.
+     */
+    static String[] anchorOf(IDiagramModelObject obj, QueuedAnchors queuedAnchors) {
+        String[] queued = QueuedAnchors.declaredFor(queuedAnchors, obj);
+        return (queued != null) ? queued : new String[] { getAnchorTarget(obj), readEdge(obj),
+                obj.getFeatures().getString(ANCHOR_DX_FEATURE, null),
+                obj.getFeatures().getString(ANCHOR_DY_FEATURE, null) };
     }
 
     static String getAnchorTarget(IDiagramModelObject obj) {

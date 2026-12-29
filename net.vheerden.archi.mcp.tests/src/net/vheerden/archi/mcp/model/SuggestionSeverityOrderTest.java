@@ -4,12 +4,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +14,7 @@ import java.util.regex.Pattern;
 import org.junit.Test;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.HandlerRegistrar;
 import net.vheerden.archi.mcp.handlers.SearchHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
@@ -304,20 +299,7 @@ public class SuggestionSeverityOrderTest {
     }
 
     private static String readRepoFile(String relative) {
-        Path dir = Paths.get("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " from "
-                + Paths.get("").toAbsolutePath());
+        return RepoFiles.read(relative);
     }
 
     private static String servedDescriptionOf(String toolName) {
@@ -331,7 +313,7 @@ public class SuggestionSeverityOrderTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Tool not registered: " + toolName))
                 .tool();
-        return tool.description();
+        return net.vheerden.archi.mcp.registry.PublishedText.of(tool);
     }
 
     // ---- The measured defect -----------------------------------------------------------------
@@ -700,7 +682,7 @@ public class SuggestionSeverityOrderTest {
         // hand-typed roster against the code is green through the very edit it exists to catch.
         Set<String> ranked = rankMetricsInSource();
         // The measured count, not a slack floor. Every rating-bearing metric that has a sentence
-        // ranks, and there are 20 of them — the last two, passThroughs and hubNeighbourCrowding,
+        // ranks, and there are 21 of them — the last two, passThroughs and hubNeighbourCrowding,
         // were added when the metrics that moved a rating while putting no sentence anywhere were
         // given remedies. A floor with slack in it would let an addRated site revert to a bare
         // add — silently demoting a rated sentence into the unranked group — without failing
@@ -708,7 +690,7 @@ public class SuggestionSeverityOrderTest {
         assertEquals("the assessor no longer ranks the number of metrics it did. If a metric was"
                 + " legitimately added or removed, move this number in the same commit; if not,"
                 + " an addRated site has been demoted to an unranked add and its sentence has"
-                + " stopped sorting by its severity.", 20, ranked.size());
+                + " stopped sorting by its severity.", 21, ranked.size());
 
         LayoutQualityAssessor.RatingResult clean = assessor.computeRatingWithBreakdown(
                 0, 0, 100.0, 100, 0, 0, 0, 0, 10, false,

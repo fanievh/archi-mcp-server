@@ -9,6 +9,8 @@ import com.archimatetool.model.IDiagramModelConnection;
 import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelObject;
 
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
+
 /**
  * GEF Command that removes a diagram object that is not an ArchiMate element object (a group,
  * note, view reference, image, or any other view object) from its parent container.
@@ -26,7 +28,7 @@ import com.archimatetool.model.IDiagramModelObject;
  * {@code CommandStack.execute()} through {@link MutationDispatcher}.
  * Direct invocation of {@code execute()} bypasses undo tracking.</p>
  */
-public class RemoveViewObjectCommand extends Command implements RemovesViewObject {
+public class RemoveViewObjectCommand extends Command implements RemovesViewObject, RecordsWhatItTook {
 
     private final IDiagramModelObject diagramObject;
     private final IDiagramModelContainer parent;
@@ -38,6 +40,9 @@ public class RemoveViewObjectCommand extends Command implements RemovesViewObjec
 
     // Deferred-capture: populated on first execute(), reused on redo()
     private List<IDiagramModelConnection> capturedConnections;
+    /** Where each captured connection sat in its ends\' lists before the first execute. */
+    private java.util.Map<IDiagramModelConnection, int[]> slots;
+    private OperationFactsDto taken;
 
     /**
      * Creates a command to remove a generic view object from its parent container.
@@ -62,6 +67,8 @@ public class RemoveViewObjectCommand extends Command implements RemovesViewObjec
         // Capture connections only on first execution; reuse on redo
         if (capturedConnections == null) {
             capturedConnections = ViewRemoval.cascade(diagramObject);
+            slots = ViewRemoval.slots(capturedConnections);
+            taken = ViewRemoval.taken(diagramObject, diagramObject.eContainer(), capturedConnections, slots);
         }
 
         // Disconnect all connections first
@@ -103,10 +110,8 @@ public class RemoveViewObjectCommand extends Command implements RemovesViewObjec
             parent.getChildren().add(diagramObject);
         }
 
-        // Reconnect all connections
-        for (IDiagramModelConnection conn : capturedConnections) {
-            conn.reconnect();
-        }
+        // Reconnect all connections, each at the place it held in its ends' lists
+        ViewRemoval.reconnectInPlace(slots);
     }
 
     /** Package-visible for testing. */
@@ -121,5 +126,10 @@ public class RemoveViewObjectCommand extends Command implements RemovesViewObjec
     @Override
     public IDiagramModelComponent removedViewObject() {
         return diagramObject;
+    }
+
+    @Override
+    public OperationFactsDto taken() {
+        return taken;
     }
 }

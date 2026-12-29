@@ -168,7 +168,6 @@ public class ErrorConsistencyTest {
                 Map.entry("get-or-create-element", Map.of("type", "BusinessActor", "name", "Test")),
                 Map.entry("search-and-create", Map.of("query", "test", "createType", "BusinessActor", "createName", "Test")),
                 Map.entry("bulk-mutate", Map.of("operations", List.of(Map.of("tool", "create-element", "params", Map.of("type", "BusinessActor", "name", "Test"))))),
-                Map.entry("list-pending-approvals", Collections.emptyMap()),
                 Map.entry("add-to-view", Map.of("viewId", "v-1", "elementId", "e-1")),
                 Map.entry("add-connection-to-view", Map.of("viewId", "v-1", "relationshipId", "r-1", "sourceViewObjectId", "vo-1", "targetViewObjectId", "vo-2")),
                 Map.entry("update-view-object", Map.of("viewObjectId", "vo-1", "x", 100)),

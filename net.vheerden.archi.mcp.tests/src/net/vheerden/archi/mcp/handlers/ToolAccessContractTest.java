@@ -72,7 +72,13 @@ public class ToolAccessContractTest {
                 "get-specialization-usage", "get-view-contents", "get-views", "list-model-images",
                 "list-specializations", "search-elements", "search-relationships", "set-session-filter")),
                 read);
-        assertEquals(74, ToolAccess.table().size());
+        assertEquals(76, ToolAccess.table().size());
+    }
+
+    /** A save replaces a file for good, so a client must be told before it calls the tool. */
+    @Test
+    public void shouldMarkSaveModelDestructive() {
+        assertTrue(ToolAccess.table().get("save-model").destructive());
     }
 
     @Test

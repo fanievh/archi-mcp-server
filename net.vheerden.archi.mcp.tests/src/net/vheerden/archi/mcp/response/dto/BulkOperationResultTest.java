@@ -340,7 +340,8 @@ public class BulkOperationResultTest {
                 List.of(new AddToViewResultDto.SkippedConnection("vo-a", "vo-b", "CompositionRelationship", "rel-n",
                         "ancestor_descendant_on_view")),
                 List.of(new AddToViewResultDto.SkippedConnection("vo-a", "vo-c", "AssociationRelationship", "rel-c",
-                        "auto_connect_cap_reached")));
+                        "auto_connect_cap_reached")))
+                .withFacts(OperationFactsDto.cleared(4, 5, 6));
 
         int copiers = 0;
         for (java.lang.reflect.Method method : BulkOperationResult.class.getMethods()) {
@@ -357,7 +358,7 @@ public class BulkOperationResultTest {
         }
         assertEquals("every copier on the record must be exercised; if this number falls, a "
                 + "copier was renamed away from the withComponent convention this check relies on",
-                12, copiers);
+                13, copiers);
     }
 
     private static RecededParentDto receded(String id, String fill) {

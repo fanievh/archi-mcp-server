@@ -16,6 +16,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Source contract for the logging rule: <em>SLF4J only; never {@code System.out.println}</em>
  * (project-context.md, Code Quality Rules).
@@ -296,16 +298,6 @@ public class LoggingContractTest {
     }
 
     private static Path locateRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.path(relative);
     }
 }

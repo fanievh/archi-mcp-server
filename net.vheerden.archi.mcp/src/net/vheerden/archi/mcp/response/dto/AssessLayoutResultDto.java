@@ -343,7 +343,111 @@ public record AssessLayoutResultDto(
         // meaning (a note against objects that are not notes). The back-compat constructors and
         // {@link #degenerate} default it to 0 — a view of at most one object holds no pair.
         int noteOnNoteOverlapCount,
-        List<String> noteOnNoteOverlapDescriptions) {
+        List<String> noteOnNoteOverlapDescriptions,
+        // Room between each connection label and the nearest other connection's line (appended).
+        // labelLineClearanceMin is the smallest such distance on the view, in px, from the label's
+        // drawn box; null when no label is drawn or no other line exists. crampedLabelCount counts the
+        // labels nearer to another line than LabelLineClearance.LEGIBLE_PX that do not lie on one
+        // (those are labelOnForeignLineCount's), with capped descriptions. labelLineClearances holds
+        // each label's distance by connection id, only when violator ids are requested.
+        // Informational only: on no rating band and in no breakdown.
+        // The back-compat constructors and {@link #degenerate} default them to null / 0: not examined.
+        Double labelLineClearanceMin,
+        int crampedLabelCount,
+        List<String> crampedLabelDescriptions,
+        Map<String, Double> labelLineClearances,
+        // Connections drawn through the text of a container's title, one per (connection, container)
+        // pair, and their capped descriptions naming both ids (appended). Charged on the routing tier
+        // (Tier 3R, cap good) on presence.
+        int connectionThroughTitleCount,
+        List<String> connectionThroughTitleDescriptions) {
+
+    /**
+     * The shape before the room beside connection labels was reported: it delegates with no distance and
+     * a zero count, so every earlier construction site compiles unchanged.
+     */
+    public AssessLayoutResultDto(
+            String viewId, int elementCount, int connectionCount, int overlapCount,
+            int containmentOverlaps, int edgeCrossingCount, double crossingsPerConnection,
+            double averageSpacing, int alignmentScore, String overallRating,
+            Map<String, String> ratingBreakdown, List<String> overlaps,
+            List<String> boundaryViolations, List<String> connectionPassThroughs,
+            List<String> offCanvasWarnings, int labelOverlapCount, List<String> labelOverlaps,
+            int orphanedConnections, List<String> orphanedConnectionDescriptions,
+            int noteOverlapCount, List<String> noteOverlapDescriptions, int noteClipCount,
+            List<String> noteClipDescriptions, boolean hasGroups, int coincidentSegmentCount,
+            int nonOrthogonalTerminalCount, ContentBoundsDto contentBounds,
+            int labelTruncationCount, List<String> labelTruncations, int parentLabelObscuredCount,
+            List<String> parentLabelObscuredDescriptions, int imageSiblingOverlapCount,
+            List<String> imageSiblingOverlapDescriptions, int overlayIconCollisionCount,
+            List<String> overlayIconCollisionDescriptions, Map<String, List<String>> violatorIds,
+            List<String> suggestions, int interiorTerminationCount,
+            List<String> interiorTerminationDescriptions, int zigzagCount,
+            List<String> zigzagDescriptions, int connectionEdgeCoincidenceCount,
+            List<String> edgeCoincidenceDescriptions, double hubPortQualityScore,
+            List<HubFaceDetailDto> hubPortQualityFaces, String layoutRating, String routingRating,
+            double corridorUtilisationScore,
+            List<CorridorUtilisationDetailDto> corridorUtilisationChannels,
+            Double vAxisParallelGapP10, int vAxisParallelGapNarrow25Count,
+            int hAxisParallelGapNarrow25Count,
+            ParallelConnectionGapDetailDto parallelConnectionGapDetail,
+            double hubNeighbourClearanceMin, Map<String, String> coverage,
+            int connectionThroughNoteCount, List<String> connectionThroughNoteDescriptions,
+            int connectionRedundantBendpointCount,
+            List<String> connectionRedundantBendpointDescriptions,
+            int nonOrthogonalInteriorSegmentCount,
+            List<String> nonOrthogonalInteriorSegmentDescriptions,
+            int containerFillEqualsChildCount, List<String> containerFillEqualsChildDescriptions,
+            int connectionGrazesVisualCount, List<String> connectionGrazesVisualDescriptions,
+            int labelOnNoteCount, List<String> labelOnNoteDescriptions, int labelOnGroupCount,
+            List<String> labelOnGroupDescriptions, int edgeCoincidenceGrazedElementCount,
+            int offFaceParallelTerminalCount, List<String> offFaceParallelTerminalDescriptions,
+            int coincidentFacePortCount, List<String> coincidentFacePortDescriptions,
+            int ownIconOverLabelCount, List<String> ownIconOverLabelDescriptions,
+            int cousinOverlapCount, List<String> cousinOverlaps, int boundaryViolationCount,
+            int anchorDriftCount, List<String> anchorDriftDescriptions,
+            int lateralJogReversalCount, List<String> lateralJogReversalDescriptions,
+            int zeroBendpointNonOrthogonalTerminalCount, int routedNonOrthogonalTerminalCount,
+            List<HubPreconditionDto> unsizedHubs, List<String> contextualPartialDimensions,
+            int crossElementPassThroughCount, int labelOnForeignLineCount,
+            List<String> labelOnForeignLineDescriptions, int ownEndpointPassThroughCount,
+            Integer viewpointNonConformingCount, int noteOnNoteOverlapCount,
+            List<String> noteOnNoteOverlapDescriptions) {
+        this(viewId, elementCount, connectionCount, overlapCount, containmentOverlaps,
+                edgeCrossingCount, crossingsPerConnection, averageSpacing, alignmentScore,
+                overallRating, ratingBreakdown, overlaps, boundaryViolations,
+                connectionPassThroughs, offCanvasWarnings, labelOverlapCount, labelOverlaps,
+                orphanedConnections, orphanedConnectionDescriptions, noteOverlapCount,
+                noteOverlapDescriptions, noteClipCount, noteClipDescriptions, hasGroups,
+                coincidentSegmentCount, nonOrthogonalTerminalCount, contentBounds,
+                labelTruncationCount, labelTruncations, parentLabelObscuredCount,
+                parentLabelObscuredDescriptions, imageSiblingOverlapCount,
+                imageSiblingOverlapDescriptions, overlayIconCollisionCount,
+                overlayIconCollisionDescriptions, violatorIds, suggestions,
+                interiorTerminationCount, interiorTerminationDescriptions, zigzagCount,
+                zigzagDescriptions, connectionEdgeCoincidenceCount, edgeCoincidenceDescriptions,
+                hubPortQualityScore, hubPortQualityFaces, layoutRating, routingRating,
+                corridorUtilisationScore, corridorUtilisationChannels, vAxisParallelGapP10,
+                vAxisParallelGapNarrow25Count, hAxisParallelGapNarrow25Count,
+                parallelConnectionGapDetail, hubNeighbourClearanceMin, coverage,
+                connectionThroughNoteCount, connectionThroughNoteDescriptions,
+                connectionRedundantBendpointCount, connectionRedundantBendpointDescriptions,
+                nonOrthogonalInteriorSegmentCount, nonOrthogonalInteriorSegmentDescriptions,
+                containerFillEqualsChildCount, containerFillEqualsChildDescriptions,
+                connectionGrazesVisualCount, connectionGrazesVisualDescriptions, labelOnNoteCount,
+                labelOnNoteDescriptions, labelOnGroupCount, labelOnGroupDescriptions,
+                edgeCoincidenceGrazedElementCount, offFaceParallelTerminalCount,
+                offFaceParallelTerminalDescriptions, coincidentFacePortCount,
+                coincidentFacePortDescriptions, ownIconOverLabelCount,
+                ownIconOverLabelDescriptions, cousinOverlapCount, cousinOverlaps,
+                boundaryViolationCount, anchorDriftCount, anchorDriftDescriptions,
+                lateralJogReversalCount, lateralJogReversalDescriptions,
+                zeroBendpointNonOrthogonalTerminalCount, routedNonOrthogonalTerminalCount,
+                unsizedHubs, contextualPartialDimensions, crossElementPassThroughCount,
+                labelOnForeignLineCount, labelOnForeignLineDescriptions,
+                ownEndpointPassThroughCount, viewpointNonConformingCount,
+                noteOnNoteOverlapCount, noteOnNoteOverlapDescriptions, null, 0, null, null, 0, null);
+    }
 
     /**
      * The shape before note-on-note overlaps were reported: it delegates with a zero count and no

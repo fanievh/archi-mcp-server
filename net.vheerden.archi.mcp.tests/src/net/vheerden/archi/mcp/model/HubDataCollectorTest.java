@@ -229,6 +229,22 @@ public class HubDataCollectorTest {
         assertTrue(unmet.get(0).connectionCount() > unmet.get(1).connectionCount());
     }
 
+    /** Equal hubs come as they stand on the view, not by id: ids are random, so equal views would answer differently. */
+    @Test
+    public void unmetHubPreconditions_shouldKeepTheViewsOrder_forEqualFanOuts() {
+        Fixture f = hubWithSpokes(KAFKA_CONNECTIONS, 100, 100);
+        for (String id : List.of("z", "a", "m")) {
+            IDiagramModelArchimateObject hub = addElement(f.model, f.view, id, id, 100, 100);
+            for (int i = 0; i < KAFKA_CONNECTIONS; i++) {
+                addArchimateConnection(f.model, hub,
+                        addElement(f.model, f.view, id + i, "spoke-" + id + i, 120, 55), id + "-" + i);
+            }
+        }
+
+        assertEquals(List.of("obj-hub", "obj-z", "obj-a", "obj-m"), HubDataCollector.unmetHubPreconditions(f.view)
+                .stream().map(AssessLayoutResultDto.HubPreconditionDto::viewObjectId).toList());
+    }
+
     // ---- The published label width ----
 
     @Test
@@ -322,7 +338,8 @@ public class HubDataCollectorTest {
 
     private static Map<String, Integer> collectWidths(Fixture f, Map<String, Boolean> queuedVisibility) {
         Map<String, Integer> widths = new HashMap<>();
-        HubDataCollector.collect(f.view, new HashMap<>(), new HashMap<>(), widths, queuedVisibility);
+        HubDataCollector.collect(f.view, new HashMap<>(), new HashMap<>(), widths,
+                queuedVisibility == null ? null : new QueuedLabels(queuedVisibility, Map.of()));
         return widths;
     }
 

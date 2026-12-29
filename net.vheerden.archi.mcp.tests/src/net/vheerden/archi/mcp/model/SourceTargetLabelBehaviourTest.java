@@ -23,8 +23,8 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
  */
 public class SourceTargetLabelBehaviourTest {
 
-    private static final String SHORT_LABEL = "serves"; // renders 74.8 px wide
-    private static final String LONG_LABEL = "abcdefghijabcdefghij"; // renders 226 px wide
+    private static final String SHORT_LABEL = "serves"; // drawn 40 px wide
+    private static final String LONG_LABEL = "abcdefghijabcdefghij"; // drawn 124 px wide
     private static final int CENTRE = RelativePositionFeature.CENTER;
     private static final int SOURCE = 0;
 
@@ -32,8 +32,8 @@ public class SourceTargetLabelBehaviourTest {
 
     /**
      * Source (0,0 100x50) and target (300,0 100x50), no bendpoints. Archi draws the Source label at
-     * x 114..188.8, y 29..49, clear of both boxes. 15% along the centre path it was centred on x 95, two
-     * thirds of it on the source box (x 57.6..132.4): an own-endpoint bleed Archi never draws, which the
+     * x 114..154, y 29..44, clear of both boxes. 15% along the centre path it would be centred on x 95, over
+     * half of it on the source box (x 75..115): an own-endpoint bleed Archi never draws, which the
      * optimizer moved the label off (pre-edit: 1 counted, moved to Middle).
      */
     @Test
@@ -50,8 +50,8 @@ public class SourceTargetLabelBehaviourTest {
 
     /**
      * Source (0,0 100x50) and target (600,0 100x50), no bendpoints, a box (130,40 40x30) just below the line
-     * 30 px out of the source. Archi draws the Source label (x 114..188.8, y 29..49) on it; centred 15% along
-     * (x 102.6..177.4, y 15..35) the label was above it, so the optimizer kept Source and the assessor counted
+     * 30 px out of the source. Archi draws the Source label (x 114..154, y 29..44) on it; centred 15% along
+     * (x 120..160, y 17.5..32.5) the label was above it, so the optimizer kept Source and the assessor counted
      * 0 (pre-edit): a clear reported for a label drawn on a box. Now the optimizer moves to a clear slot.
      */
     @Test
@@ -73,14 +73,14 @@ public class SourceTargetLabelBehaviourTest {
 
     /**
      * Source (0,0 100x50) straight down to target (0,400 100x50): a SOUTH exit at (50, 50). Archi turns the
-     * label's width across the line, to its right: x 54..280, y 64..84. A box right of the line (200,70 40x20)
-     * is under it. Centred 15% along (x -63..163, y 75..95) the label was left of that box (pre-edit: 0).
+     * label's width across the line, to its right: x 54..178, y 64..79. A box right of the line (130,70 40x20)
+     * is under it. Centred 15% along (x -12..112, y 77.5..92.5) the label was left of that box (pre-edit: 0).
      */
     @Test
     public void southExit_theSourceLabelRunsToTheRightOfTheLine() {
         RoutingRect source = new RoutingRect(0, 0, 100, 50, "s");
         RoutingRect target = new RoutingRect(0, 400, 100, 50, "t");
-        RoutingRect right = new RoutingRect(200, 70, 40, 20, "right");
+        RoutingRect right = new RoutingRect(130, 70, 40, 20, "right");
         RoutingPipeline.ConnectionEndpoints conn = new RoutingPipeline.ConnectionEndpoints(
                 "c1", source, target, List.of(right), LONG_LABEL, SOURCE);
 

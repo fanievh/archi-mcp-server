@@ -17,6 +17,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.BaseTestAccessor;
 import net.vheerden.archi.mcp.model.ImageParams;
 import net.vheerden.archi.mcp.model.MutationResult;
@@ -363,7 +364,7 @@ public class ConditionalStepArmScopeTest {
 		accessor.removeFromView = applied(
 				new RemoveFromViewResultDto("vo-1", "viewObject", List.of("vc-1", "vc-2")));
 		assertEquals("a view object with a cascade", List.of(
-				"Element removed from view (2 connections also removed). "
+				"Element removed from view (2 attached connections also removed). "
 						+ "Underlying model element is unchanged.",
 				"Use get-view-contents to inspect the current view layout.",
 				"Use add-to-view to place the element back on the view."),
@@ -421,7 +422,7 @@ public class ConditionalStepArmScopeTest {
 				new RemoveFromViewResultDto("vo-1", "viewObject", List.of("vc-1", "vc-2")));
 		assertEquals("a view object with a cascade", afterFixedLines(
 				"Element will be removed from view if this change is approved "
-						+ "(2 connections will also be removed, re-counted on approval). "
+						+ "(2 attached connections will also be removed, re-counted on approval). "
 						+ "Underlying model element is unchanged.",
 				"Use get-view-contents once the human has approved the change to inspect the view "
 						+ "layout — it reads the committed view, which still holds this object "
@@ -532,9 +533,14 @@ public class ConditionalStepArmScopeTest {
 						+ "still the latest change."));
 		for (Map.Entry<String, List<String>> kind : expected.entrySet()) {
 			accessor.removeFromView = applied(
-					new RemoveFromViewResultDto("vo-1", kind.getKey(), List.of("vc-1")));
+					new RemoveFromViewResultDto("vo-1", kind.getKey(), null));
 			assertEquals(String.valueOf(kind.getKey()), kind.getValue(), nextSteps("remove-from-view", args));
 		}
+		// What went with the object is counted per kind for every kind, a group's included.
+		accessor.removeFromView = applied(new RemoveFromViewResultDto("vo-1", "group", List.of("vc-1"),
+				List.of("vo-2", "vo-3")));
+		assertEquals("Group removed from view (2 view objects and 1 attached connection also removed).",
+				nextSteps("remove-from-view", args).get(0));
 	}
 
 	@Test
@@ -777,13 +783,7 @@ public class ConditionalStepArmScopeTest {
 	}
 
 	/**
-	 * This tool has one deferred arm, not two, and its {@code undo} remedy does not survive it.
-	 *
-	 * <p>{@code adjustViewSpacing} consults no approval gate and stores no proposal — both of its
-	 * returns use the two-argument result constructor, which cannot carry a proposal context — so
-	 * no approval-tense wording is written for it. That absence is pinned on the mechanism in
-	 * {@code DeferredArmDisclosureTest}, which this story's census entry extends to a fourth
-	 * member of the family.</p>
+	 * On the queued arm the {@code undo} remedy does not survive.
 	 *
 	 * <p>Its queued arm is real, and letting the conditional step through newly exposes the
 	 * unconditional {@code undo} line that sat below the early return. Nothing has been applied on
@@ -806,6 +806,24 @@ public class ConditionalStepArmScopeTest {
 				steps);
 
 		assertNoneContains(steps, "Use undo");
+	}
+
+	@Test
+	public void adjustViewSpacing_approvalArm_carriesTheMeasurementAndPrescribesNoUndo() throws Exception {
+		String undone = "The figures here were measured on a trial run that was undone; operations queued in "
+				+ "an open batch are not included in the measurement. Nothing has been "
+				+ "applied, so undo would revert whichever command is on top of the stack. After the "
+				+ "approval, use assess-layout to verify the result.";
+
+		accessor.adjustViewSpacing = proposed(spacingDto(3));
+		assertEquals(afterFixedLines(
+				"Coincident segments will remain if this change is approved (3 on the trial run). A "
+						+ "larger interElementDelta needs a new call.", undone),
+				nextSteps("adjust-view-spacing", map("viewId", "v-1", "interElementDelta", 40)));
+
+		accessor.adjustViewSpacing = proposed(spacingDto(0));
+		assertEquals(afterFixedLines(undone),
+				nextSteps("adjust-view-spacing", map("viewId", "v-1", "interElementDelta", 40)));
 	}
 
 	@Test
@@ -1231,18 +1249,7 @@ public class ConditionalStepArmScopeTest {
 
 	/** Walks up from the working directory until the repo-relative path resolves. */
 	private static String readRepoFile(String relativePath) {
-		java.nio.file.Path here = java.nio.file.Path.of("").toAbsolutePath();
-		for (java.nio.file.Path dir = here; dir != null; dir = dir.getParent()) {
-			java.nio.file.Path candidate = dir.resolve(relativePath);
-			if (java.nio.file.Files.exists(candidate)) {
-				try {
-					return java.nio.file.Files.readString(candidate);
-				} catch (java.io.IOException e) {
-					throw new java.io.UncheckedIOException("Failed to read " + candidate, e);
-				}
-			}
-		}
-		throw new IllegalStateException("Could not locate " + relativePath + " from " + here);
+		return RepoFiles.read(relativePath);
 	}
 
 	// ---- driving the handlers ------------------------------------------------------------------

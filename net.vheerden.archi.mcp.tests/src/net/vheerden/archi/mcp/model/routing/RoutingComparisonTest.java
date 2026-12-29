@@ -1032,6 +1032,9 @@ public class RoutingComparisonTest {
      * past-extent companion this frame is not monotone in the offset, so the movement is
      * characterised rather than attributed to the offset directly.
      *
+     * <p>One source terminal of st-source-clone, 13 &rarr; 12, came onto its face line when ids stopped deciding the
+     * order in which equal connections are routed; the total is now 61.
+     *
      * <p>Red means the perimeter-frame off-face-line population moved. Explain it beside the new
      * numbers.
      */
@@ -1039,7 +1042,7 @@ public class RoutingComparisonTest {
     public void shouldReportMoreTerminalsOffEveryFaceline_whenTheCorpusIsRoutedInThePerimeterFrame()
             throws IOException {
         assertCensus("Off-face-line terminal census in the perimeter frame", "off every face line",
-                new int[][]{{1, 5}, {4, 10}, {4, 10}, {13, 12}, {1, 1}, {0, 1}},
+                new int[][]{{1, 5}, {4, 10}, {4, 10}, {12, 12}, {1, 1}, {0, 1}},
                 offFacelineCensusInPerimeterFrame());
     }
 

@@ -94,7 +94,7 @@ You must download the actual implementation JARs:
 |----------|-------------------|---------|
 | mcp-core | `io.modelcontextprotocol.sdk:mcp-core:0.17.2` | Core protocol implementation (includes Servlet transport) |
 | mcp-json | `io.modelcontextprotocol.sdk:mcp-json:0.17.2` | JSON abstraction layer |
-| mcp-jackson2 | `io.modelcontextprotocol.sdk:mcp-jackson2:0.17.2` | Jackson 2.x JSON binding |
+| mcp-json-jackson2 | `io.modelcontextprotocol.sdk:mcp-json-jackson2:0.17.2` | Jackson 2.x JSON binding |
 
 **Additionally required (transitive dependencies of mcp-core):**
 
@@ -102,13 +102,13 @@ You must download the actual implementation JARs:
 |----------|-------------------|---------|
 | reactor-core | `io.projectreactor:reactor-core:3.7.0` | Async support |
 | reactive-streams | `org.reactivestreams:reactive-streams:1.0.4` | Reactive Streams API |
+| json-schema-validator | `com.networknt:json-schema-validator:2.0.0` | JSON Schema validation |
+| itu | `com.ethlo.time:itu:1.14.0` | Date-time parsing for the schema validator |
 
 **Download links:**
 - https://central.sonatype.com/artifact/io.modelcontextprotocol.sdk/mcp-core
 - https://central.sonatype.com/artifact/io.modelcontextprotocol.sdk/mcp-json
-- https://central.sonatype.com/artifact/io.modelcontextprotocol.sdk/mcp-jackson2
-
-**Delete the incorrect file:** `mcp-0.17.2.jar` (this is just a BOM, not usable)
+- https://central.sonatype.com/artifact/io.modelcontextprotocol.sdk/mcp-json-jackson2
 
 ### Jetty (`lib/jetty/`)
 - **Version:** 12.0.18 (stay on 12.0.x - do NOT use 12.1.x due to binary incompatibility)
@@ -118,6 +118,7 @@ You must download the actual implementation JARs:
   - `org.eclipse.jetty:jetty-io:12.0.18`
   - `org.eclipse.jetty:jetty-util:12.0.18`
   - `org.eclipse.jetty:jetty-security:12.0.18`
+  - `org.eclipse.jetty:jetty-session:12.0.18`
   - `org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.18` (note different groupId for EE10)
   - `jakarta.servlet:jakarta.servlet-api:6.0.0` (required by MCP SDK servlet transports)
 - **Purpose:** Embedded HTTP server for MCP transport
@@ -131,7 +132,7 @@ You must download the actual implementation JARs:
 
 ### Jackson (`lib/jackson/`)
 - **Version:** 2.16.1 (or transitive from MCP SDK)
-- **Maven:** `com.fasterxml.jackson.core:jackson-core`, `jackson-databind`, `jackson-annotations`
+- **Maven:** `com.fasterxml.jackson.core:jackson-core`, `jackson-databind`, `jackson-annotations`; `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` with `org.yaml:snakeyaml:2.2`, which the schema validator needs
 - **Purpose:** JSON serialization
 - **Download:** https://central.sonatype.com/namespace/com.fasterxml.jackson.core
 
@@ -145,10 +146,13 @@ You must download the actual implementation JARs:
 | Artifact | Maven Coordinates | Purpose |
 |----------|-------------------|---------|
 | slf4j-api | `org.slf4j:slf4j-api:2.0.11` | Logging API |
-| slf4j-simple | `org.slf4j:slf4j-simple:2.0.11` | Simple binding for initial testing |
 
-**⚠️ NOTE:** `slf4j-api` alone is NOT sufficient! You need a binding JAR.
-For production, consider creating a custom Eclipse ILog adapter or use `slf4j-simple` for MVP.
+No binding JAR is needed: the plugin carries its own SLF4J provider, which writes to Eclipse's log and is found through `META-INF/services/org.slf4j.spi.SLF4JServiceProvider`.
+
+### Eclipse Layout Kernel (`lib/elk/`)
+- **Version:** 0.11.0
+- **Maven:** `org.eclipse.elk:org.eclipse.elk.core`, `org.eclipse.elk.graph`, `org.eclipse.elk.alg.common`, `org.eclipse.elk.alg.layered`, and `org.eclipse.xtext:org.eclipse.xtext.xbase.lib:2.37.0`
+- **Purpose:** Layered layout for `auto-layout-and-route`
 
 ## Installation Instructions
 

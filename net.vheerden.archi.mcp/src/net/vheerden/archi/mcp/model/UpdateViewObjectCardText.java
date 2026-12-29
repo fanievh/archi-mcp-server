@@ -113,6 +113,9 @@ final class UpdateViewObjectCardText {
         if (containsAny(proposedChanges, ANCHOR_KEYS)) {
             parts.add("anchoring");
         }
+        if (proposedChanges.containsKey("parentViewObjectId")) {
+            parts.add("parent (move into " + proposedChanges.get("parentViewObjectId") + ")");
+        }
         if (parts.isEmpty()) {
             return "view object";
         }

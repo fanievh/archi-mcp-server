@@ -148,8 +148,9 @@ public class AutoLayoutAndRouteSelfConnectionTest {
      * an edge between two children of a group in the group's frame.
      */
     @Test
-    public void flatWithTarget_shouldLeaveEverySelfConnectionALoopBesideItsObject_namingThemAtMostOnce() {
+    public void flatWithTarget_shouldLeaveEverySelfConnectionALoopBesideItsObject_namingNone_whenNothingRoutes() {
         AutoLayoutAndRouteResultDto dto = run("auto", "excellent");
+        assertEquals("precondition: the routing pass did not run", "not-checked", dto.egressCoverage());
         for (IDiagramModelArchimateConnection conn : List.of(bare, loop)) {
             List<BendpointDto> bps = stored(conn);
             assertTrue("flat, target: " + conn.getId() + " is a loop, not a stub: " + bps, bps.size() >= 2);
@@ -166,7 +167,23 @@ public class AutoLayoutAndRouteSelfConnectionTest {
                                 && y >= g.getY() && y <= g.getY() + g.getHeight());
             }
         }
-        assertTrue("flat, target: " + dto.structuredWarnings(), selfWarnings(dto).size() <= 1);
+        assertEquals("flat, target: " + dto.structuredWarnings(), 0, selfWarnings(dto).size());
+    }
+
+    /** The other half of the case above: a view the flat loop does route names its self-connection, once. */
+    @Test
+    public void flatWithTarget_shouldNameTheSelfConnectionOnce_whenTheLoopRoutes() throws java.io.IOException {
+        CapturedViewHarness.Ctx c = CapturedViewHarness.fromFixture("testdata/meridian-a-typed-fixture.json");
+        String box = c.objects.entrySet().stream()
+                .filter(e -> e.getValue() instanceof IDiagramModelArchimateObject o && o.getChildren().isEmpty())
+                .map(java.util.Map.Entry::getKey).sorted().findFirst().orElseThrow();
+        CapturedViewHarness.connect(c, "self", box, box);
+
+        AutoLayoutAndRouteResultDto dto = CapturedViewHarness.layout(c, "auto", "excellent");
+
+        assertEquals("precondition: the kept attempt was routed", "checked", dto.egressCoverage());
+        assertEquals("" + dto.structuredWarnings(), 1, selfWarnings(dto).size());
+        assertEquals(List.of("self"), selfWarnings(dto).get(0).remediationViolatorIds());
     }
 
     /** The spacing tool re-routes through the same pass, so it keeps every loop too. */
@@ -270,7 +287,7 @@ public class AutoLayoutAndRouteSelfConnectionTest {
     }
 
     private AutoLayoutAndRouteResultDto run(String mode, String targetRating) {
-        return accessor.autoLayoutAndRoute(SESSION, VIEW_ID, mode, "DOWN", 50, targetRating, null).entity();
+        return accessor.autoLayoutAndRoute(SESSION, VIEW_ID, mode, "DOWN", 50, targetRating, null, null).entity();
     }
 
     private static List<StructuredWarningDto> selfWarnings(AutoLayoutAndRouteResultDto dto) {

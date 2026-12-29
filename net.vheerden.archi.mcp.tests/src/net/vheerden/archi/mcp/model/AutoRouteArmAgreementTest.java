@@ -31,16 +31,12 @@ import net.vheerden.archi.mcp.response.dto.StructuredWarningDto;
  * the response quietly acquiring a prediction that was wrong — which is the prepare/execute
  * divergence this project has paid for repeatedly.</p>
  *
- * <p><strong>What this suite does NOT establish, stated so it is not mistaken for more than it
- * is.</strong> Every test here holds the session mode fixed for the whole call. The three facts
- * above are properties of the CODE, and the code is not the only writer: the approval bit is a
- * {@code volatile} flag the human toggles from the UI thread while the routing computation runs on
- * a Jetty thread. A toggle inside that window — seconds, on a large view — can still put an
- * early-composed disclosure on a response that took the other arm, and no fixture that drives one
- * unchanging mode can see it. That is a real remaining gap, deliberately left rather than papered
- * over: closing it means snapshotting the arm once per request and having the dispatch gate consult
- * the snapshot, which reaches every approval-gated tool in the accessor and is not this suite's to
- * assert.</p>
+ * <p><strong>What this suite does NOT establish.</strong> Every test here holds the session mode
+ * fixed for the whole call. The three facts above are properties of the CODE, and the code is not
+ * the only writer: the approval bit is a flag the human toggles from the UI thread while the routing
+ * computation runs on a server thread. That case is covered by {@link ApprovalSnapshotTest}, which
+ * toggles the mode mid-call through the real call scope, where the mode is read once when the call
+ * begins.</p>
  */
 public class AutoRouteArmAgreementTest {
 

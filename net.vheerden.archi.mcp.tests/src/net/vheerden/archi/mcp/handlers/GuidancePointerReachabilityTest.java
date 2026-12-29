@@ -8,7 +8,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,6 +18,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * The pointer-reachability pawl.
@@ -48,17 +49,11 @@ import org.junit.Test;
  */
 public class GuidancePointerReachabilityTest {
 
-    /** Source root of the production plugin, relative to either project directory. */
-    private static final String[] SOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/src",
-            "../net.vheerden.archi.mcp/src",
-    };
+    /** Source root of the production plugin. */
+    private static final String SOURCE = "net.vheerden.archi.mcp/src";
 
     /** The shipped guidance bodies, which cross-reference each other by the same URIs. */
-    private static final String[] RESOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/resources",
-            "../net.vheerden.archi.mcp/resources",
-    };
+    private static final String RESOURCES = "net.vheerden.archi.mcp/resources";
 
     private static final String SCHEME = "archimate://";
 
@@ -77,14 +72,18 @@ public class GuidancePointerReachabilityTest {
      * them, fails rather than passing quietly on an empty set. Update deliberately, in the commit
      * that adds or removes a pointer.</p>
      *
-     * <p>Current distribution: 23 in {@code ViewPlacementHandler}, 3 in {@code ResourceHandler}
+     * <p>Current distribution: 11 in {@code ViewPlacementHandler}, 3 in {@code ResourceHandler}
      * (the guidance tool's own worked example, its follow-up suggestion, and the example it offers
      * when a caller supplies a uri of the wrong type), 1 each in {@code DiscoveryHandler},
      * {@code ElementCreationHandler} and {@code LayoutQualityAssessor} (the sentence saying the
-     * crossings cap set a 'good' headline). Bare {@code archimate://} occurrences — the scheme constant
+     * crossings cap set a 'good' headline). A pointer only the
+     * {@code archimate://tools/} topics still carry is in the cross-reference count below. A
+     * description's pointer to its own topic is
+     * built by {@code ResourceHandler.toolTopicPointer}, not written as a literal, so it is not
+     * counted here; the topic-coverage test resolves every one of them. Bare {@code archimate://} occurrences — the scheme constant
      * and prose naming the scheme in general — are not pointers and are excluded by the scanner.</p>
      */
-    private static final int EXPECTED_POINTER_COUNT = 29;
+    private static final int EXPECTED_POINTER_COUNT = 17;
 
     /**
      * Number of {@code archimate://} cross-references inside the shipped guidance bodies.
@@ -98,11 +97,15 @@ public class GuidancePointerReachabilityTest {
      * twice. So adding a single cross-reference anywhere requires the bump. Current distribution:
      * 10 in the recipe index, 5 in {@code archimate-view-patterns}, 2 in
      * {@code application-integration}, 1 each in {@code archimate-layers} and the
-     * routing-preconditions checklist — which sums to the constant below. Derive a revised
+     * routing-preconditions checklist, and 24 in the {@code tools/} topics (6 in
+     * apply-spacing-recommendations, 5 in apply-element-spacing-recommendations, 4 each in
+     * apply-group-spacing-recommendations and arrange-groups, 1 each in adjust-view-spacing,
+     * auto-layout-and-route, auto-route-connections, create-element and search-and-create) — which
+     * sums to the constant below. Derive a revised
      * distribution the way the scanner does, by counting matches of the URI pattern; a
      * line-oriented count (one hit per matching line) under-reports the index by one.</p>
      */
-    private static final int EXPECTED_RESOURCE_POINTER_COUNT = 19;
+    private static final int EXPECTED_RESOURCE_POINTER_COUNT = 43;
 
     // ---- The pawl ---------------------------------------------------------------------------
 
@@ -266,7 +269,7 @@ public class GuidancePointerReachabilityTest {
     private List<Pointer> scanResourcePointers() {
         List<Pointer> pointers = new ArrayList<>();
 
-        for (Path file : filesUnder(RESOURCE_ROOTS, ".md")) {
+        for (Path file : filesUnder(RESOURCES, ".md")) {
             Matcher m = URI.matcher(read(file));
             while (m.find()) {
                 String uri = trimTrailingProse(m.group());
@@ -456,29 +459,17 @@ public class GuidancePointerReachabilityTest {
     }
 
     private static List<Path> productionSources() {
-        return filesUnder(SOURCE_ROOTS, ".java");
+        return filesUnder(SOURCE, ".java");
     }
 
     /**
-     * Every file under the first resolvable root with the given extension.
+     * Every file under a repo-relative directory with the given extension.
      *
-     * <p>Fails rather than returning empty when no root resolves — a scan that silently covers
+     * <p>Fails rather than returning empty when the directory is not there — a scan that silently covers
      * nothing is the one outcome a build gate must never report as clean.</p>
      */
-    private static List<Path> filesUnder(String[] roots, String extension) {
-        Path root = null;
-        for (String candidate : roots) {
-            Path path = Paths.get(candidate);
-            if (Files.isDirectory(path)) {
-                root = path;
-                break;
-            }
-        }
-        assertTrue("None of " + String.join(", ", roots) + " resolved from "
-                + Paths.get("").toAbsolutePath() + " — the scan cannot silently cover nothing",
-                root != null);
-
-        try (Stream<Path> walk = Files.walk(root)) {
+    private static List<Path> filesUnder(String directory, String extension) {
+        try (Stream<Path> walk = Files.walk(RepoFiles.path(directory))) {
             return walk.filter(Files::isRegularFile)
                     .filter(p -> p.getFileName().toString().endsWith(extension))
                     .sorted()

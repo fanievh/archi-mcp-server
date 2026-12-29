@@ -23,7 +23,7 @@ final class RelationshipTypes {
         if (classifier == null || !(classifier instanceof EClass eClass)) {
             throw new ModelAccessException(
                     "Invalid ArchiMate relationship type: " + CallerText.bare(type),
-                    ErrorCode.INVALID_RELATIONSHIP_TYPE);
+                    ErrorCode.INVALID_RELATIONSHIP_TYPE, null, TypeNameSuggestion.forRelationship(type), null);
         }
         if (!IArchimatePackage.eINSTANCE.getArchimateRelationship().isSuperTypeOf(eClass)) {
             throw new ModelAccessException(

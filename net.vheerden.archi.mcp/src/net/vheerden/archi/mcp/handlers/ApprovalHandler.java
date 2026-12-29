@@ -14,7 +14,6 @@ import io.modelcontextprotocol.spec.McpSchema;
 import net.vheerden.archi.mcp.model.ArchiModelAccessor;
 import net.vheerden.archi.mcp.model.ModelAccessException;
 import net.vheerden.archi.mcp.model.MutationDispatcher;
-import net.vheerden.archi.mcp.model.NoModelLoadedException;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
@@ -92,7 +91,9 @@ public class ApprovalHandler {
                         + "the id of a newly created object in that preview is provisional — the "
                         + "object is rebuilt when the human approves and gets a different id. "
                         + "bulk-mutate and the two discovery create tools shape this differently "
-                        + "— see their own descriptions.")
+                        + "— see their own descriptions. "
+                        + "A save-model card can wait here while approval mode is off, because "
+                        + "the user can have every save ask. Works with no model open.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -106,7 +107,7 @@ public class ApprovalHandler {
             McpSyncServerExchange exchange, McpSchema.CallToolRequest request) {
         logger.info("Handling list-pending-approvals request");
         try {
-            HandlerUtils.requireModelLoaded(accessor);
+            // No open model is needed: a card that creates one, or one whose model was closed, still waits here.
             MutationDispatcher dispatcher = requireDispatcher();
             String sessionId = HandlerUtils.extractSessionId(sessionManager, exchange);
 
@@ -135,8 +136,6 @@ public class ApprovalHandler {
 
             return HandlerUtils.buildResult(formatter.toJsonString(envelope), false);
 
-        } catch (NoModelLoadedException e) {
-            return HandlerUtils.buildModelNotLoadedError(formatter, e);
         } catch (ModelAccessException e) {
             return HandlerUtils.buildModelAccessError(formatter, e);
         } catch (MutationException e) {

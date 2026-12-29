@@ -98,7 +98,7 @@ public class LabelPositionOptimizerTest {
     public void shouldSelectSourcePosition_whenItClearsOverlap() {
         // Horizontal path from (0,25) to (600,25)
         // Obstacle at middle of path overlapping the middle label position
-        // "Accesses" = 8 chars → width=66px, height=20px, at middle (300px along 600px path)
+        // "Accesses" is 57 x 15 px, at Middle centred at (300, 25)
         // Obstacle rect centered at path midpoint (300, 25)
         RoutingRect obstacle = new RoutingRect(270, 5, 60, 40, "obs1");
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
@@ -213,18 +213,23 @@ public class LabelPositionOptimizerTest {
         // Create an obstacle just outside the label but within proximity threshold
         LabelPositionOptimizer opt = new LabelPositionOptimizer();
 
-        // Label rect at (100, 90, 66, 20) — a typical label
-        RoutingRect label = new RoutingRect(100, 90, 66, 20, null);
+        // Label rect at (100, 90, 66, 15) — a typical label
+        RoutingRect label = new RoutingRect(100, 90, 66, 15, null);
         // Obstacle just outside the label but within 5px proximity
         RoutingRect nearObstacle = new RoutingRect(170, 90, 50, 50, "near");
 
-        double score = opt.scorePosition(label, List.of(nearObstacle), Set.of(), List.of());
+        double score = opt.scorePosition(middle(label), List.of(nearObstacle), Set.of(), List.of());
 
         // Should be 0.5 (proximity near-miss) or 1.0 (full overlap depending on inset)
         assertTrue("Proximity should produce non-zero score", score > 0);
     }
 
-    // --- Test: insetRectOverlap correctness ---
+    /** A Middle label's box: no anchored edge. */
+    private static LabelPositionOptimizer.DrawnLabel middle(RoutingRect rect) {
+        return new LabelPositionOptimizer.DrawnLabel(rect, LabelInset.NONE);
+    }
+
+    // --- Test: labelsOverlap correctness ---
 
     @Test
     public void shouldDetectOverlap_whenLabelsIntersect() {
@@ -232,7 +237,7 @@ public class LabelPositionOptimizerTest {
         RoutingRect b = new RoutingRect(130, 105, 60, 20, null);
 
         assertTrue("Overlapping labels should be detected",
-                LabelPositionOptimizer.insetRectOverlap(a, b));
+                LabelPositionOptimizer.labelsOverlap(middle(a), middle(b)));
     }
 
     @Test
@@ -241,7 +246,7 @@ public class LabelPositionOptimizerTest {
         RoutingRect b = new RoutingRect(300, 100, 60, 20, null);
 
         assertFalse("Non-overlapping labels should not be detected",
-                LabelPositionOptimizer.insetRectOverlap(a, b));
+                LabelPositionOptimizer.labelsOverlap(middle(a), middle(b)));
     }
 
     // --- Test: isWithinProximity ---
@@ -449,12 +454,12 @@ public class LabelPositionOptimizerTest {
     @Test
     public void offset_middleLabelOnOwnEndpoint_leavesItsEndpoints_forTheClearSourceFirstInOrder() {
         // Short horizontal chain: source [0..100], 20px gap, target [120..220], both y [10..40]; "Accesses"
-        // (74 x 20) at Middle centres at (110,25) → x 73..147, y 15..35, overlapping BOTH endpoint boxes
-        // 27 x 20 / 1480 = 0.365 of its area (>= 0.30). Element scoring skips own endpoints, but the
+        // (57 x 15) at Middle centres at (110,25) → x 82..139, y 18..33, overlapping the source 18 x 15 / 855 =
+        // 0.32 and the target 19 x 15 / 855 = 0.33 of its area (>= 0.30). Element scoring skips own endpoints, but the
         // own-endpoint penalty counts that bleed, so Middle at Centre scores 2. Archi lifts a Middle
-        // label NORTH by 20/2 + 5 = 15 px: y 0..20, leaving 27 x 10 / 1480 = 0.18 on each box, under
+        // label NORTH by 15/2 + 5 = 12 px: y 6..21, leaving 11 of its rows on each box, 0.23 and 0.24, under
         // the bar — so NORTH clears. Source
-        // (x 114..210, y 43..63) is clear too and comes before the anchors in candidate order, so the label
+        // (x 114..171, y 43..58) is clear too and comes before the anchors in candidate order, so the label
         // goes to Source and no anchor is written. With the position fixed at Middle, NORTH is the anchor
         // (computeOffsets_middleLabelOnOwnEndpoint_getsPerpendicularOffset).
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
@@ -503,19 +508,20 @@ public class LabelPositionOptimizerTest {
 
     @Test
     public void offset_drawnLiftTooShortForTallEndpointBoxes_noOffsetAndLabelLeavesMiddle() {
-        // The same chain with 50 px tall boxes, y [0..50]. Archi moves the 74 x 20 label by 15 px on y and
-        // 42 px on x: NORTH y 0..20 and SOUTH y 30..50 still leave 27 x 20 / 1480 = 0.365 on each box; WEST
-        // x 31..105 and EAST x 115..189 sit on the source and target; the diagonals likewise. No direction
-        // clears, so the greedy pass writes no offset (a 40 px lift, y -25..-5, would have been accepted here, and the
-        // label drawn on both boxes regardless). With no rescue the Middle bleed is penalised on both boxes
-        // (2), so the label leaves Middle. Where Archi draws them (draw2d ConnectionEndpointLocator), Source
-        // starts 14 px beyond the source, x 114..210 y 43..63, on the target; the last bendpoint sits on the
-        // target's left edge line, inside its band, so the line ends at the target centre (170, 25) and the
-        // Target label hangs below it, x 188..284 y 39..59, with only 18% of it on the target, under the own-
-        // endpoint bar. So the label goes to Target and is placeable (on the 15%/85% boxes every position was
-        // on a box and it was reported unplaceable).
+        // The same chain with 50 px tall boxes, y [0..50], and a longer label, "Accesses data", 87 x 15, at Middle
+        // x 67..154, y 18..33. Archi moves it by 12 px on y and 48 px on x: NORTH y 6..21 and SOUTH y 30..45 stay
+        // inside the boxes' rows and leave 33/87 = 0.38 and 34/87 = 0.39 on them; WEST x 19..106 and EAST
+        // x 115..202 sit on the source and target; the diagonals likewise. No direction clears, so the greedy pass
+        // writes no offset (a 40 px lift, y -22..-7, would have been accepted here, and the label drawn on both
+        // boxes regardless). With no rescue the Middle bleed is penalised on both boxes (2), so the label leaves
+        // Middle. Where Archi draws them (draw2d ConnectionEndpointLocator), Source starts 14 px beyond the
+        // source, x 114..201 y 43..58, with 81 x 7 / 1305 = 0.43 of it on the target; the last bendpoint sits on
+        // the target's left edge line, inside its band, so the line ends at the target centre (170, 25) and the
+        // Target label hangs below it, x 188..275 y 39..54, with only 32 x 11 / 1305 = 0.27 of it on the target,
+        // under the own-endpoint bar. So the label goes to Target and is placeable. ("Accesses" alone, 57 px
+        // wide, would have 0.41 of its Target box on the target: the label has to reach well past the box.)
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
-                conn("c1", 0, 0, 100, 50, 120, 0, 100, 50, "Accesses", 1));
+                conn("c1", 0, 0, 100, 50, 120, 0, 100, 50, "Accesses data", 1));
         List<List<AbsoluteBendpointDto>> paths = List.of(
                 straightHorizontalPath(100, 25, 120));
 
@@ -527,7 +533,7 @@ public class LabelPositionOptimizerTest {
                 Integer.valueOf(2), result.allPositions().get("c1"));
         assertEquals("Target is clear → placeable", Set.of(), result.unresolvableLabels());
         // With the position fixed at Middle the best anchor is written even though none clears: WEST
-        // (x 9..105) still sits on the source but is off the target, one bleed (1) instead of Centre's two.
+        // (x 19..106) still sits on the source but is off the target, one bleed (1) instead of Centre's two.
         assertEquals("Position fixed at Middle: the anchor that bleeds one box rather than two",
                 Integer.valueOf(WEST), optimizer.computeOffsetsForPositions(connections,
                         pathMap("c1", straightHorizontalPath(100, 25, 120)),
@@ -537,9 +543,9 @@ public class LabelPositionOptimizerTest {
     @Test
     public void offset_firstCardinalBlocked_secondChosen() {
         // Own-endpoint bleed with a third-party box blocking the NORTH displacement only → SOUTH, the only
-        // anchor that clears both the box and the endpoints. Drawn NORTH is y 0..20 (inset y 6.67..13.33),
-        // which blockN's y -20..10 overlaps by 3.33 px; drawn SOUTH is y 30..50 (inset 36.67..43.33), clear of
-        // it and 0.18 on each 30 px endpoint box. The position is fixed at Middle: left free, the label takes
+        // anchor that clears both the box and the endpoints. Drawn NORTH is y 6..21 (inset y 7..20),
+        // which blockN's y -20..10 overlaps by 3 px; drawn SOUTH is y 30..45 (inset 31..44), clear of
+        // it and 0.21 and 0.22 on the 30 px endpoint boxes. The position is fixed at Middle: left free, the label takes
         // the clear Source, which comes before the anchors in candidate order. Scored, SOUTH is 0 and every
         // other anchor 1 or 2, so this pins the best anchor over the first, not a tie: the candidate-order
         // tie-break is pinned by computeOffsets_middleLabelOnOwnEndpoint_getsPerpendicularOffset (NORTH before
@@ -561,20 +567,22 @@ public class LabelPositionOptimizerTest {
 
     @Test
     public void offset_verticalHostingSegment_triesWestEastFirst() {
-        // Vertically-stacked boxes (source [0..50]×[0..50], target [0..50]×[56..106]), 6px gap; short label
-        // "Hi" (w=26) at Middle centres at (25,53) → pokes ~0.35 of its area into BOTH boxes. The hosting
+        // Vertically-stacked boxes (source [0..50]×[0..50], target [0..50]×[54..104]), 4px gap; short label
+        // "owns" (31 x 15) at Middle centres at (25,52), x 10..41, y 45..60 → pokes 0.33 and 0.40 of its area
+        // into the two boxes. WEST draws it 20 px left, x -10..21, with 21 of its 31 px over them: 0.23 and
+        // 0.27, under the bar. The hosting
         // segment is VERTICAL, so the perpendicular cardinals are WEST/EAST — the offset must move sideways
         // (WEST first), not NORTH/SOUTH (which run along the segment). Proves orientation comes from the
         // hosting segment, not the source→target vector. WEST and EAST both clear, so this is the tie-break.
-        // In the greedy pass the clear Source (x 43..75, y 64..84, 0.22 of it on the target) comes first.
+        // In the greedy pass the clear Source (x 43..74, y 64..79, 0.23 of it on the target) comes first.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
-                conn("c1", 0, 0, 50, 50, 0, 56, 50, 50, "Hi", 1));
+                conn("c1", 0, 0, 50, 50, 0, 54, 50, 50, "owns", 1));
 
         Map<String, Integer> offsets = optimizer.computeOffsetsForPositions(connections,
-                pathMap("c1", straightVerticalPath(25, 50, 56)), List.of(), ownEndpointExclude("c1"),
+                pathMap("c1", straightVerticalPath(25, 50, 54)), List.of(), ownEndpointExclude("c1"),
                 Map.of("c1", 1));
         LabelPositionOptimizer.MultiTrialResult result = optimizer.optimizeMultiTrial(
-                connections, List.of(straightVerticalPath(25, 50, 56)), List.of(), ownEndpointExclude("c1"), 1,
+                connections, List.of(straightVerticalPath(25, 50, 54)), List.of(), ownEndpointExclude("c1"), 1,
                 new Random(0));
 
         assertEquals("Vertical hosting segment → WEST before EAST",
@@ -584,12 +592,12 @@ public class LabelPositionOptimizerTest {
 
     @Test
     public void offset_middleLabelOnTinyJunction_getsPerpendicularOffset() {
-        // A 14x14 junction target fully enclosed by a Middle "Accesses" label (w=74). The label-area fraction
-        // over the junction is only ~0.13 (below 0.30), so without the box-coverage rule no anchor would see
+        // A 14x14 junction target fully enclosed by a Middle "Accesses" label (57 x 15). The label-area fraction
+        // over the junction is only ~0.23 (below 0.30), so without the box-coverage rule no anchor would see
         // an own-endpoint bleed to clear. The source box is clear of the label (fraction 0). The label
         // covers 100% of the junction box → the box-coverage rule fires and NORTH lifts the label clear.
         // Mirrors the assessor's tiny-junction detection so the FIX engages exactly where DETECTION flags.
-        // The position is fixed at Middle: left free, the label takes Source (x 54..150, y 29..49, 0.21 of
+        // The position is fixed at Middle: left free, the label takes Source (x 54..111, y 29..44, 0.12 of
         // the junction), which is clear and comes before the anchors.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
                 conn("c1", 0, 0, 40, 50, 103, 18, 14, 14, "Accesses", 1));
@@ -609,9 +617,9 @@ public class LabelPositionOptimizerTest {
     @Test
     public void offset_middleLabelLightlyOnNormalBox_isNotOffset() {
         // Mirror case: a normal 100x50 target box lightly overlapped (label-area fraction ~0.16, box-coverage
-        // ~0.05) trips neither rule → no offset. The box-coverage rule must not over-trigger ordinary boxes.
+        // ~0.03) trips neither rule → no offset. The box-coverage rule must not over-trigger ordinary boxes.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
-                conn("c1", 0, 0, 40, 50, 135, 0, 100, 50, "Accesses", 1));
+                conn("c1", 0, 0, 40, 50, 130, 0, 100, 50, "Accesses", 1));
         List<List<AbsoluteBendpointDto>> paths = List.of(
                 straightHorizontalPath(90, 25, 130));
 
@@ -684,10 +692,10 @@ public class LabelPositionOptimizerTest {
     @Test
     public void computeOffsets_verticalHostingSegment_triesWestEastFirst() {
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
-                conn("c1", 0, 0, 50, 50, 0, 56, 50, 50, "Hi", 1));
+                conn("c1", 0, 0, 50, 50, 0, 54, 50, 50, "owns", 1));
 
         Map<String, Integer> offsets = optimizer.computeOffsetsForPositions(
-                connections, pathMap("c1", straightVerticalPath(25, 50, 56)),
+                connections, pathMap("c1", straightVerticalPath(25, 50, 54)),
                 List.of(), ownEndpointExclude("c1"), Map.of("c1", 1));
 
         assertEquals("Vertical hosting segment → WEST first (position-preserving)",
@@ -755,13 +763,11 @@ public class LabelPositionOptimizerTest {
     }
 
     /**
-     * A long horizontal connection whose Middle label is clear (scored box x 252..348, y 15..35) and a box to
-     * its right at x 360..410. The label clears it by 12 px (no near-miss), so Middle stays the best
-     * position; a held EAST draws the label 53 px right, x 305..401 (inset 315..391), onto the box. (The
-     * box moved from x 350 when the optimizer began scoring the 96 px render-calibrated box rather than
-     * the 74 px raw one: at 350 the wider label was a 2 px near-miss.)
+     * A long horizontal connection whose Middle label is clear (scored box x 272..329, y 18..33) and a box to
+     * its right at x 345..395. The label clears it by 16 px (no near-miss), so Middle stays the best
+     * position; a held EAST draws the label 33 px right, x 305..362 (inset 306..361), onto the box.
      */
-    private static final RoutingRect EAST_BOX = new RoutingRect(360, 0, 50, 50, "eastBox");
+    private static final RoutingRect EAST_BOX = new RoutingRect(345, 0, 50, 50, "eastBox");
 
     private RoutingPipeline.ConnectionEndpoints longClear(int anchor, int textPosition) {
         return held(conn("c1", 0, 0, 100, 50, 500, 0, 100, 50, "Accesses", textPosition), anchor);
@@ -769,7 +775,7 @@ public class LabelPositionOptimizerTest {
 
     @Test
     public void heldOffset_thatDrawsClear_isKept_greedy() {
-        // The first clearing direction is NORTH, so a held SOUTH (also clear: 0.18 on each box) would be
+        // The first clearing direction is NORTH, so a held SOUTH (also clear: 0.21 and 0.22 on the boxes) would be
         // replaced by it under the search alone. The held one wins and nothing is written.
         LabelPositionOptimizer.MultiTrialResult result = optimizer.optimizeMultiTrial(
                 List.of(bleedingChain(SOUTH)), List.of(straightHorizontalPath(100, 25, 120)),
@@ -813,7 +819,7 @@ public class LabelPositionOptimizerTest {
 
     @Test
     public void staleHeldOffset_overABleedingLabel_searchesAsForCentre() {
-        // Held NORTH lands on blockN (drawn y 0..20 against y -20..10); the un-offset label bleeds both
+        // Held NORTH lands on blockN (drawn y 6..21 against y -20..10); the un-offset label bleeds both
         // endpoints, so it is not reset: the search runs and picks SOUTH, as it does for Centre. Left free,
         // the greedy pass takes the clear Source and leaves the held NORTH alone (Archi ignores it there).
         RoutingRect blockNorth = new RoutingRect(60, -20, 120, 30, "blockN");
@@ -892,7 +898,7 @@ public class LabelPositionOptimizerTest {
     /**
      * Source (0,0 100x50) and target (130,0 100x50) side by side, 30 px apart, joined by a detour below
      * ({@link #detourBelow}). Archi draws a Source label 14 px beyond the source's face and 4 px below the
-     * line (draw2d {@code ConnectionEndpointLocator}): "ConnLabel" (107 px) at x 114..221, y 29..49, over the
+     * line (draw2d {@code ConnectionEndpointLocator}): "ConnLabel" (62 px) at x 114..176, y 29..44, over the
      * target. It cannot land on its own source; across a short gap it lands on the other endpoint. The Middle
      * label is centred on the detour's corner (110, 200), clear of both, and the Target label hangs right of
      * the line below the target, also clear.
@@ -988,17 +994,18 @@ public class LabelPositionOptimizerTest {
     @Test
     public void ownEndpoint_repickToMiddle_withTheAnchorThatClearsIt() {
         // The Source position bleeds its own target box (see sourceLabelOnItsTarget) and an extra obstacle
-        // further taxes it; two obstacles sit on the Target slot (x 184..291, y 64..84), leaving Middle the
-        // best escape. The re-pick lands on Middle, and because the Middle label (x 56..164, y 190..210)
+        // further taxes it; two obstacles sit on the Target slot (x 184..246, y 64..79), leaving Middle the
+        // best escape. The re-pick lands on Middle, and because the Middle label (x 79..141, y 193..208)
         // still sits on a third-party obstacle there, the label takes an anchor at Middle: West and
-        // East (the perpendiculars of the vertical leg into the corner) stay on it, North clears it.
+        // East (the perpendiculars of the vertical leg into the corner) stay on it, North (y 181..196) clears it
+        // by 6 px, past the near-miss distance.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(sourceLabelOnItsTarget());
         List<List<AbsoluteBendpointDto>> paths = List.of(detourBelow());
         List<RoutingRect> obstacles = List.of(
                 new RoutingRect(110, 35, 18, 20, "obsA"),   // taxes the Source position
-                new RoutingRect(90, 200, 40, 40, "obsB"),   // on the Middle position
+                new RoutingRect(90, 202, 40, 40, "obsB"),   // on the Middle position
                 new RoutingRect(200, 60, 30, 30, "obsC"),   // on the Target position
-                new RoutingRect(250, 60, 30, 30, "obsD"));  // on the Target position
+                new RoutingRect(235, 60, 30, 30, "obsD"));  // on the Target position
         Map<String, Set<String>> excludeSets = Map.of("c1", Set.of("src-c1", "tgt-c1"));
 
         LabelPositionOptimizer.MultiTrialResult result = optimizer.optimizeMultiTrial(
@@ -1025,15 +1032,15 @@ public class LabelPositionOptimizerTest {
     /**
      * Blockers on the three slots of the 50..550 "Flows" line, where Archi draws them (draw2d
      * {@code ConnectionEndpointLocator} for Source and Target). The first bendpoint sits on the source's
-     * face, so the drawn end segment has no length and the Source box hangs 18 px below the line, x 64..128
-     * y 43..63. The last sits on the target's left edge line, inside its band, so the line ends at the target
-     * centre (575, 25) and the Target box is below it, x 593..657 y 39..59. The middle blocker is wide enough
+     * face, so the drawn end segment has no length and the Source box hangs 18 px below the line, x 64..100
+     * y 43..58. The last sits on the target's left edge line, inside its band, so the line ends at the target
+     * centre (575, 25) and the Target box is below it, x 593..629 y 39..54. The middle blocker is wide enough
      * that no offset direction escapes it.
      */
     private List<RoutingRect> allThreePositionsBlockedHorizontal() {
         return List.of(
                 new RoutingRect(80, 40, 40, 30, "obsSrcPos"),      // blocks Source
-                new RoutingRect(200, -100, 200, 300, "obsMidPos"), // blocks Middle (x 268..332) at every offset
+                new RoutingRect(200, -100, 200, 300, "obsMidPos"), // blocks Middle (x 282..318) at every offset
                 new RoutingRect(600, 40, 40, 30, "obsTgtPos"));    // blocks Target
     }
 
@@ -1079,7 +1086,7 @@ public class LabelPositionOptimizerTest {
                 conn("c1", 0, 0, 50, 50, 0, 550, 50, 50, "Flows", 1));
         List<List<AbsoluteBendpointDto>> paths = List.of(
                 straightVerticalPath(25, 50, 550));
-        // Source (x 43..107, y 64..84) and Target (x 29..93, y 589..609) where Archi draws them: right of
+        // Source (x 43..79, y 64..79) and Target (x 29..65, y 589..604) where Archi draws them: right of
         // the line, past the bendpoints on the faces (see allThreePositionsBlockedHorizontal).
         List<RoutingRect> obstacles = List.of(
                 new RoutingRect(40, 60, 60, 30, "obsSrcPos"),
@@ -1127,18 +1134,24 @@ public class LabelPositionOptimizerTest {
     public void shouldNotReportUnresolvable_whenEveryPositionIsOnlyANearMiss() {
         // THE OVER-SUPPRESSION GUARD. Each position sits within the proximity threshold of a box but
         // inset-overlaps nothing. Scored, every position is non-zero (0.5), so a naive "bestScore > 0"
-        // rule would hide this label. It is perfectly readable and must NOT be hidden.
+        // rule would hide this label. It is perfectly readable and must NOT be hidden. Each box is 3 px below
+        // the 36 x 15 label at its position: Source y 43..58, Middle y 18..33, Target y 39..54. No offset
+        // ships here, so no clear anchor can decide the answer instead.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
                 conn("c1", 0, 0, 50, 50, 550, 0, 50, 50, "Flows", 1));
         List<List<AbsoluteBendpointDto>> paths = List.of(
                 straightHorizontalPath(50, 25, 550));
         List<RoutingRect> nearMisses = List.of(
-                new RoutingRect(83, 38, 50, 20, "nearSrcPos"),
-                new RoutingRect(275, 38, 50, 20, "nearMidPos"),
-                new RoutingRect(468, 38, 50, 20, "nearTgtPos"));
+                new RoutingRect(64, 61, 36, 20, "nearSrcPos"),
+                new RoutingRect(282, 36, 36, 20, "nearMidPos"),
+                new RoutingRect(593, 57, 36, 20, "nearTgtPos"));
+        for (int position = 0; position <= 2; position++) {
+            assertEquals("fixture: one near miss at position " + position, 0.5, optimizer.computeTotalScore(
+                    Map.of("c1", position), connections, paths, nearMisses, Map.of()), 0.0);
+        }
 
         LabelPositionOptimizer.LabelOptimizationResult result = optimizer.optimizeWithResidual(
-                connections, paths, nearMisses, Map.of());
+                connections, paths, nearMisses, Map.of(), Set.of());
 
         assertTrue("A proximity near-miss is not a collision — the label must not be reported",
                 result.unresolvableLabels().isEmpty());
@@ -1148,32 +1161,37 @@ public class LabelPositionOptimizerTest {
     public void shouldNotReportUnresolvable_whenAClearAnchorRescuesTheMiddleLabel() {
         // A Middle label that overlaps a small third-party box which a perpendicular offset lifts it
         // clear of is PLACEABLE — the engine has not proven it cannot be placed, so it must not be hidden.
-        // "Flows" (50 x 20) at Middle is x 275..325, y 15..35 (inset y 21.67..28.33), on the 10 px strip
-        // y 20..30. Archi's NORTH lift of 15 px gives y 0..20 (inset 6.67..13.33): clear.
+        // "Flows" (36 x 15) at Middle is x 282..318, y 18..33 (inset y 19..32), on the 8 px strip
+        // y 22..30. Archi's NORTH lift of 12 px gives y 6..21 (inset 7..20): clear. Source and Target are
+        // blocked (see allThreePositionsBlockedHorizontal), so only an anchor makes the label placeable: where
+        // no offset ships it is not.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
                 conn("c1", 0, 0, 50, 50, 550, 0, 50, 50, "Flows", 1));
         List<List<AbsoluteBendpointDto>> paths = List.of(
                 straightHorizontalPath(50, 25, 550));
         List<RoutingRect> obstacles = List.of(
-                new RoutingRect(90, 10, 50, 30, "obsSrcPos"),
-                new RoutingRect(280, 20, 50, 10, "obsMidPosSmall"), // small → an offset direction clears it
-                new RoutingRect(470, 10, 50, 30, "obsTgtPos"));
+                new RoutingRect(80, 40, 40, 30, "obsSrcPos"),
+                new RoutingRect(280, 22, 50, 8, "obsMidPosSmall"), // small → an offset direction clears it
+                new RoutingRect(600, 40, 40, 30, "obsTgtPos"));
 
         LabelPositionOptimizer.LabelOptimizationResult result = optimizer.optimizeWithResidual(
                 connections, paths, obstacles, Map.of());
 
         assertTrue("An offset-rescuable Middle label still has a valid position",
                 result.unresolvableLabels().isEmpty());
+        assertEquals("Without an offset all three positions are blocked", Set.of("c1"),
+                optimizer.optimizeWithResidual(connections, paths, obstacles, Map.of(), Set.of())
+                        .unresolvableLabels());
     }
 
     @Test
     public void shouldReportUnresolvable_whenTheDrawnLiftCannotClearTheMiddleObstacle() {
-        // The rescue case with a 30 px tall Middle obstacle, y 10..40. Archi's lifts of the 50 x 20 "Flows"
-        // label (15 px on y, 30 px on x) all leave its inset box over the obstacle: NORTH inset y 6.67..13.33
-        // and SOUTH 36.67..43.33 cross y 10..40; WEST inset x 255..285 and EAST 315..345 cross x 280..330.
+        // The rescue case with a 30 px tall Middle obstacle, y 10..40. Archi's lifts of the 36 x 15 "Flows"
+        // label (12 px on y, 23 px on x) all leave its inset box over the obstacle: NORTH inset y 7..20
+        // and SOUTH 31..44 cross y 10..40; WEST inset x 260..294 and EAST 306..340 cross x 280..330.
         // Source and Target are blocked too (where Archi draws them, see
         // allThreePositionsBlockedHorizontal), so the label is unplaceable — the verdict a caller's
-        // "auto-hide-on-collision" label policy acts on. A 40 px lift (y -25..-5) would have called it
+        // "auto-hide-on-collision" label policy acts on. A 40 px lift (y -22..-7) would have called it
         // rescued.
         List<RoutingPipeline.ConnectionEndpoints> connections = List.of(
                 conn("c1", 0, 0, 50, 50, 550, 0, 50, 50, "Flows", 1));

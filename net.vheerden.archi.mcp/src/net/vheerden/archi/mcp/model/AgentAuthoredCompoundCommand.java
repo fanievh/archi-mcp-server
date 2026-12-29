@@ -268,7 +268,9 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 	 * Redoes the delegate as a run does, opening the same compounds. A command whose redo fails stops it:
 	 * what was redone before it is undone, latest first, and {@link StackStepFailed} is thrown, so the stack
 	 * drops this entry and the model is left not applied. The command that failed is not undone, as on a
-	 * run, unless it puts itself back, as a refactoring's recorded steps do.
+	 * run, unless it puts itself back, as a refactoring's recorded steps do. A redo whose every part declines
+	 * and vouches it changed nothing throws too ({@link StackStepFailed#notRedone}), so an entry that no
+	 * longer holds a change leaves both stacks rather than sitting on Undo as though redone.
 	 */
 	@Override
 	public void redo() {
@@ -287,6 +289,13 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 			RecordedSteps.suppress(thrown, putBackFailure);
 			logger.error("Redoing '{}' failed unexpectedly", getLabel(), thrown);
 			throw new StackStepFailed(false, getLabel(), putBackFailure == null && !ownPutBackFailed, thrown);
+		}
+		// A redo that declined in every part changed nothing: kept, the entry would sit on Undo as though
+		// redone, and an Undo of it would reverse nothing. The failure drops it from both stacks instead.
+		if (CommitSkippableCommand.vouchesNothingChanged(delegate)) {
+			String reasons = String.join("; ", CommitSkippableCommand.collectSkipReasons(delegate));
+			logger.info("Redoing '{}' changed nothing: {}", getLabel(), reasons);
+			throw StackStepFailed.notRedone(getLabel(), reasons);
 		}
 	}
 
@@ -521,6 +530,11 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 			return reasons;
 		}
 
+		/** Whether the rest of the entry was put back. */
+		boolean isRestPutBack() {
+			return restPutBack;
+		}
+
 		private static String sentence(String text) {
 			return text.endsWith(".") ? text : text + ".";
 		}
@@ -565,6 +579,11 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 			return failedAt;
 		}
 
+		/** Whether what ran before the failure was put back. */
+		boolean isRestPutBack() {
+			return restPutBack;
+		}
+
 		/** Never a retry: part of the change may be in the model, and a retry would apply it again. */
 		@Override
 		public String getSuggestedCorrection() {
@@ -584,19 +603,36 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 		private final boolean undo;
 		private final String label;
 		private final boolean restReversed;
+		/** Why a redo that changed nothing declined, or null when the step failed. */
+		private final String declined;
 		private final List<String> doneBefore = new ArrayList<>();
 
 		StackStepFailed(boolean undo, String label, boolean restReversed, Throwable cause) {
+			this(undo, label, restReversed, cause, null);
+		}
+
+		private StackStepFailed(boolean undo, String label, boolean restReversed, Throwable cause, String declined) {
 			super(null, cause);
 			this.undo = undo;
 			this.label = label;
 			this.restReversed = restReversed;
+			this.declined = declined;
+		}
+
+		/** A redo whose every part declined, leaving the model as it was, for {@code reasons}. */
+		static StackStepFailed notRedone(String label, String reasons) {
+			return new StackStepFailed(false, label, true, null, reasons);
 		}
 
 		/** Adds {@code labels}, the entries undone or redone before the ones already named, and returns this. */
 		StackStepFailed after(List<String> labels) {
 			doneBefore.addAll(0, labels);
 			return this;
+		}
+
+		/** Whether this is a redo that declined, having changed nothing. */
+		boolean isNotRedone() {
+			return declined != null;
 		}
 
 		/** The entries the call undid or redid before the one that failed, in order. */
@@ -608,6 +644,10 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 		public String getMessage() {
 			String done = doneBefore.isEmpty() ? ""
 					: (undo ? "Undid " : "Redid ") + "'" + String.join("', '", doneBefore) + "'. ";
+			if (declined != null) {
+				return done + "'" + label + "' was not redone: " + declined + (declined.endsWith(".") ? "" : ".")
+						+ " Nothing of it was applied, and it is no longer on Undo or Redo.";
+			}
 			String rest = undo
 					? (restReversed ? "Everything else in it was reversed, but part of it may still be in the model."
 							: "Reversing the rest of it also failed, so more of it may still be in the model.")
@@ -620,7 +660,8 @@ public final class AgentAuthoredCompoundCommand extends CompoundCommand implemen
 		/** Never a retry: the entry is gone from the history, and part of it may be in the model. */
 		@Override
 		public String getSuggestedCorrection() {
-			return MAY_STILL_BE;
+			return declined != null ? "Read the model again, and make the change again if it is still wanted."
+					: MAY_STILL_BE;
 		}
 	}
 

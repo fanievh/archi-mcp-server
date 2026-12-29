@@ -116,6 +116,23 @@ public class McpPluginTest {
     }
 
     @Test
+    public void shouldAskBeforeSaving_unlessAReadableValueSaysOtherwise() {
+        assertTrue(McpPlugin.DEFAULT_ASK_BEFORE_SAVING);
+        assertTrue(McpPlugin.askBeforeSavingPreference(new PreferenceStore()));
+
+        PreferenceStore store = valued(McpPlugin.PREF_ASK_BEFORE_SAVING, "nope");
+        store.setDefault(McpPlugin.PREF_ASK_BEFORE_SAVING, false);
+        assertTrue("an unusable value never lets a save through", McpPlugin.askBeforeSavingPreference(store));
+
+        store.setValue(McpPlugin.PREF_ASK_BEFORE_SAVING, "false");
+        assertFalse("read again at once", McpPlugin.askBeforeSavingPreference(store));
+
+        PreferenceStore preset = new PreferenceStore();
+        preset.setDefault(McpPlugin.PREF_ASK_BEFORE_SAVING, false);
+        assertFalse("a preset counts", McpPlugin.askBeforeSavingPreference(preset));
+    }
+
+    @Test
     public void shouldUseThePresetDefault_whenTheUsersValueIsUnusable() {
         PreferenceStore port = valued(McpPlugin.PREF_PORT, "abc");
         port.setDefault(McpPlugin.PREF_PORT, 19000);
@@ -235,6 +252,16 @@ public class McpPluginTest {
         store.setDefault(McpPlugin.PREF_ALLOW_SERVER_IMAGE_SOURCES, true);
         assertFalse("an unreadable value never falls back to a preset that allows them",
                 McpPlugin.allowServerImageSourcesPreference(store));
+    }
+
+    @Test
+    public void shouldReplyCompactly_whenTheFullRepliesSettingIsLeftAtItsShippedDefault() {
+        assertFalse(McpPlugin.DEFAULT_FULL_REPLIES);
+        PreferenceStore store = new PreferenceStore();
+        store.setDefault(McpPlugin.PREF_FULL_REPLIES, McpPlugin.DEFAULT_FULL_REPLIES);
+        assertFalse(McpPlugin.booleanPreference(store, McpPlugin.PREF_FULL_REPLIES, McpPlugin.DEFAULT_FULL_REPLIES));
+        assertTrue(McpPlugin.booleanPreference(valued(McpPlugin.PREF_FULL_REPLIES, "true"),
+                McpPlugin.PREF_FULL_REPLIES, McpPlugin.DEFAULT_FULL_REPLIES));
     }
 
     private static PreferenceStore valued(String key, String value) {

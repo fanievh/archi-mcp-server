@@ -613,7 +613,7 @@ public class RoundedFigureAnchorCensusTest {
             nodes.add(new AssessmentNode(e.id(), e.x(), e.y(), e.w(), e.h(), e.parentId(), group,
                     note, e.name(), 0.0, null, null, 0.0, 0.0, 0.0, "Junction".equals(e.type()),
                     null, container, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                    AssessmentNode.TEXT_POSITION_TOP));
+                    AssessmentNode.TEXT_POSITION_TOP, null));
         }
         return nodes;
     }

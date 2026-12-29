@@ -74,7 +74,7 @@ public class DeleteCommandRedundantUndoTest {
     }
 
     private DeleteRelationshipCommand deleteOf(IArchimateRelationship rel) {
-        return new DeleteRelationshipCommand(rel, new DeleteCascade.OfRelationship(List.of(), List.of(), 0));
+        return new DeleteRelationshipCommand(rel, new DeleteCascade.OfRelationship(List.of(), List.of(), List.of()));
     }
 
     private IBusinessActor newActor(String id) {

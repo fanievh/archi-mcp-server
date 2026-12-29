@@ -11,6 +11,8 @@ import org.eclipse.core.runtime.Status;
 import org.junit.Test;
 import org.slf4j.event.Level;
 
+import net.vheerden.archi.mcp.OffOsgiOnly;
+
 /**
  * Unit tests for {@link EclipseLogger}.
  *
@@ -609,6 +611,7 @@ public class EclipseLoggerTest {
     }
 
     @Test
+    @OffOsgiOnly
     public void shouldKeepAStoodInCoreException_onOneLinePerLine_onStderr() {
         java.io.ByteArrayOutputStream errContent = new java.io.ByteArrayOutputStream();
         java.io.PrintStream originalErr = System.err;
@@ -628,6 +631,7 @@ public class EclipseLoggerTest {
     }
 
     @Test
+    @OffOsgiOnly
     public void shouldPassAnOrdinaryEntryToStderrUnchanged() {
         java.io.ByteArrayOutputStream errContent = new java.io.ByteArrayOutputStream();
         java.io.PrintStream originalErr = System.err;
@@ -647,6 +651,7 @@ public class EclipseLoggerTest {
     }
 
     @Test
+    @OffOsgiOnly
     public void shouldKeepTheFallbackToStderrOnOneLine_messageAndStackTrace() {
         java.io.ByteArrayOutputStream errContent = new java.io.ByteArrayOutputStream();
         java.io.PrintStream originalErr = System.err;

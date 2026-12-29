@@ -10,6 +10,8 @@ import java.util.Set;
 import org.junit.Before;
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.model.routing.LabelOwnershipFixture;
+
 /**
  * Pin tests for the {@code parallelConnectionGap} metric (2026-05-12).
  *
@@ -679,10 +681,121 @@ public class ParallelConnectionGapMetricTest {
                 violators == null || !violators.containsKey("parallelConnectionGapV"));
     }
 
+    // ---- The drawn line: end stubs and lines with no bendpoints ----
+
+    /**
+     * Two arrivals 9 px apart on one element's top face: an end stub drawn straight down at x 2928, and a
+     * line with no bendpoints drawn at x 2937 between two boxes whose centres are not level. Centre to centre
+     * both are diagonals.
+     */
+    @Test
+    public void shouldReportBothLines_whenAnEndStubRunsBesideALineWithNoBendpoints() {
+        LayoutAssessmentResult result = assessor.assess(
+                List.of(box("loopback-bind"), box("firewall-operator"), box("lan-host")),
+                List.of(line(LabelOwnershipFixture.LOOPBACK_CLOSES), line(LabelOwnershipFixture.FIREWALL_CLOSES)),
+                true);
+
+        assertNineApart(result, Set.of(LabelOwnershipFixture.LOOPBACK_CLOSES, LabelOwnershipFixture.FIREWALL_CLOSES));
+    }
+
+    /** The same shape on another element: a line with no bendpoints at x 4693 beside an end stub at x 4684. */
+    @Test
+    public void shouldReportBothLines_whenALineWithNoBendpointsRunsBesideAnEndStub() {
+        LayoutAssessmentResult result = assessor.assess(gateNodes(), gateLines(), true);
+
+        assertNineApart(result, Set.of("gate-agent", "operator-agent"));
+    }
+
+    /** Both pairs in one view: each labelled line among them is named. */
+    @Test
+    public void shouldNameEveryLabelledLine_whenBothPairsAreInOneView() {
+        List<AssessmentNode> nodes = new ArrayList<>(gateNodes());
+        nodes.addAll(List.of(box("loopback-bind"), box("firewall-operator"), box("lan-host")));
+        List<AssessmentConnection> lines = new ArrayList<>(gateLines());
+        lines.add(line(LabelOwnershipFixture.LOOPBACK_CLOSES));
+        lines.add(line(LabelOwnershipFixture.FIREWALL_CLOSES));
+
+        Set<String> narrow = assessor.assess(nodes, lines, true).violatorIds().get("parallelConnectionGapV");
+
+        assertNotNull("no narrow vertical gap was reported", narrow);
+        for (AssessmentConnection line : lines) {
+            if (!line.labelText().isEmpty()) {
+                assertTrue(line.labelText() + " is 9 px from its neighbour: " + narrow, narrow.contains(line.id()));
+            }
+        }
+    }
+
+    /** The stretch of a line inside its own element is not drawn, so it has no neighbour there. */
+    @Test
+    public void shouldIgnoreTheStretchInsideTheElement_whenAnotherLineRunsBesideIt() {
+        // Drawn, the line leaves the top face at y 0; only its undrawn run to the centre is beside the other.
+        LayoutAssessmentResult result = assessor.assess(
+                List.of(node("hub", 0, 0, 200, 200), node("top", 50, -300, 100, 60)),
+                List.of(new AssessmentConnection("up", "hub", "top",
+                                List.of(new double[]{100, 100}, new double[]{100, -270}), "", 1),
+                        conn("beside", new double[]{110, 20}, new double[]{110, 90})),
+                true);
+
+        assertEquals(0, result.vAxisParallelGapNarrow25Count());
+    }
+
+    /** Where the renderer's whole-pixel bendpoint differs from the analysis blend, the drawn one is measured. */
+    @Test
+    public void shouldMeasureTheDrawnBendpoints_whenTheyDifferFromTheAnalysisBlend() {
+        AssessmentConnection blended = new AssessmentConnection("a", "none", "none",
+                List.of(new double[]{0, 0}, new double[]{100.5, 10}, new double[]{100.5, 200}, new double[]{0, 210}),
+                "", 1, RelativePositionFeature.CENTER, 0.0, 0.0,
+                List.of(new double[]{100, 10}, new double[]{100, 200}));
+        AssessmentConnection other = conn("b", new double[]{110, 0}, new double[]{110, 200});
+
+        LayoutAssessmentResult result = assessor.assess(twoPlaceholderNodes(), List.of(blended, other), true);
+
+        assertEquals(10.0, result.parallelConnectionGapDetail().vAxis().min(), 0.001);
+    }
+
+    private static void assertNineApart(LayoutAssessmentResult result, Set<String> ids) {
+        LayoutAssessmentResult.ParallelConnectionGapAxisDetail v = result.parallelConnectionGapDetail().vAxis();
+        assertNotNull("no two vertical runs were found side by side", v.min());
+        assertEquals(9.0, v.min(), 0.001);
+        assertEquals(ids, result.violatorIds().get("parallelConnectionGapV"));
+        assertEquals(2, result.vAxisParallelGapNarrow25Count());
+    }
+
+    private static List<AssessmentNode> gateNodes() {
+        return List.of(node("gate", 4630, 278, 180, 86), box("gated-operator"), box("prompt-injected"));
+    }
+
+    private static List<AssessmentConnection> gateLines() {
+        return List.of(
+                new AssessmentConnection("gate-agent", "gate", "prompt-injected",
+                        List.of(new double[]{4720, 321}, new double[]{4666, 708}), "backstop", 1),
+                new AssessmentConnection("operator-agent", "gated-operator", "prompt-injected",
+                        List.of(new double[]{4391, 327}, new double[]{4421, 547}, new double[]{4684, 547},
+                                new double[]{4666, 708}), "", 1));
+    }
+
+    private static AssessmentNode box(String id) {
+        LabelOwnershipFixture.Box b = LabelOwnershipFixture.box(id);
+        return node(id, b.x(), b.y(), b.width(), b.height());
+    }
+
+    /** A line as the assessor collects it: source centre, bendpoints, target centre. */
+    private static AssessmentConnection line(String id) {
+        LabelOwnershipFixture.Line l = LabelOwnershipFixture.line(id);
+        LabelOwnershipFixture.Box s = LabelOwnershipFixture.box(l.source());
+        LabelOwnershipFixture.Box t = LabelOwnershipFixture.box(l.target());
+        List<double[]> path = new ArrayList<>();
+        path.add(new double[]{s.x() + s.width() / 2.0, s.y() + s.height() / 2.0});
+        LabelOwnershipFixture.bendpoints(l).forEach(p -> path.add(new double[]{p.x(), p.y()}));
+        path.add(new double[]{t.x() + t.width() / 2.0, t.y() + t.height() / 2.0});
+        return new AssessmentConnection(id, l.source(), l.target(), path, l.label(), l.textPosition());
+    }
+
     // ---- Helpers ----
 
+    /** A bare path: its ends name no box in the view, so every point is measured exactly as given. */
     private static AssessmentConnection conn(String id, double[]... points) {
-        return new AssessmentConnection(id, "src", "tgt", List.of(points), "", 1);
+        return new AssessmentConnection(id, "no-box", "no-box", List.of(points), "", 1);
     }
 
     private static List<AssessmentNode> twoPlaceholderNodes() {

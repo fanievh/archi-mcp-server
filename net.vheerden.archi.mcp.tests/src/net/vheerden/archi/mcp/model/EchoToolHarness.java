@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.HandlerRegistrar;
 import net.vheerden.archi.mcp.handlers.SearchHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
@@ -215,13 +216,6 @@ final class EchoToolHarness {
 
     /** A repo-relative directory, found by walking up from the working directory. */
     private static Path locateRepoDirectory(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.isDirectory(dir.resolve(relative))) {
-                return dir.resolve(relative);
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " from " + Path.of("").toAbsolutePath());
+        return RepoFiles.path(relative);
     }
 }

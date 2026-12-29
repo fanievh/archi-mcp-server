@@ -6,6 +6,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.Assume;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.Result;
 import org.junit.runner.notification.Failure;
@@ -167,6 +170,83 @@ public class AllPluginTestsRunnerTest {
         assertEquals("needs the launch argument X", skips.get(0).getMessage());
     }
 
+    @Test
+    public void shouldPassAndListTheSkip_whenTheSkippedTestIsDeclaredOffOsgiOnly() {
+        StringWriter out = new StringWriter();
+        assertTrue(out.toString(), reportOn(DeclaredSkipFixture.class, out));
+        assertTrue(out.toString(), out.toString().startsWith("PASS  "));
+        assertTrue(out.toString(), out.toString().contains("stderr path not taken"));
+    }
+
+    @Test
+    public void shouldFailAndListBothSkips_whenAnUndeclaredTestSkipsBesideADeclaredOne() {
+        StringWriter out = new StringWriter();
+        assertFalse(out.toString(), reportOn(MixedSkipFixture.class, out));
+        assertTrue(out.toString(), out.toString().contains("1 of 3 tests assumption-skipped"));
+        assertTrue(out.toString(), out.toString().contains("declared skip"));
+        assertTrue(out.toString(), out.toString().contains("undeclared skip"));
+    }
+
+    @Test
+    public void shouldFail_whenAClassLevelAssumptionSkipsADeclaredTest() {
+        StringWriter out = new StringWriter();
+        assertFalse(out.toString(), reportOn(ClassLevelSkipFixture.class, out));
+        assertTrue(out.toString(), out.toString().contains("class-level assumption skip, no test ran"));
+    }
+
+    private static boolean reportOn(Class<?> fixture, StringWriter out) {
+        List<Failure> skips = new ArrayList<>();
+        Result result = AllPluginTestsRunner.runClass(fixture, skips);
+        PrintWriter pw = new PrintWriter(out);
+        boolean passed = AllPluginTestsRunner.report(pw, fixture.getSimpleName(), result, skips);
+        pw.flush();
+        return passed;
+    }
+
+    /** Run only through {@link #reportOn}. */
+    public static class DeclaredSkipFixture {
+        @Test
+        public void runs() {
+        }
+
+        @Test
+        @OffOsgiOnly
+        public void skips() {
+            Assume.assumeTrue("stderr path not taken", false);
+        }
+    }
+
+    /** Run only through {@link #reportOn}. */
+    public static class MixedSkipFixture {
+        @Test
+        public void runs() {
+        }
+
+        @Test
+        @OffOsgiOnly
+        public void declared() {
+            Assume.assumeTrue("declared skip", false);
+        }
+
+        @Test
+        public void undeclared() {
+            Assume.assumeTrue("undeclared skip", false);
+        }
+    }
+
+    /** Run only through {@link #reportOn}. */
+    public static class ClassLevelSkipFixture {
+        @BeforeClass
+        public static void setUpClass() {
+            Assume.assumeTrue("no runtime", false);
+        }
+
+        @Test
+        @OffOsgiOnly
+        public void neverReached() {
+        }
+    }
+
     /** Run only through {@link AllPluginTestsRunner#runClass}; the harness runs top-level classes. */
     public static class OneSkipFixture {
         @Test
@@ -300,16 +380,6 @@ public class AllPluginTestsRunnerTest {
 
     /** Walks up from the working directory, as {@code InternalCodeContractTest} does. */
     private static Path locateRepoFile(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Path.of("").toAbsolutePath() + ". This test must run with a working directory "
-                + "inside the checkout.");
+        return RepoFiles.path(relative);
     }
 }

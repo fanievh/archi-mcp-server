@@ -138,7 +138,15 @@ public void registerTools() {
 }
 ```
 
-**That's it.** The CommandRegistry handles timing injection, server notification, and client discovery automatically.
+The CommandRegistry handles timing injection, the compact reply, server notification, and client discovery automatically. By default it drops `nextSteps` from a successful reply, so wrap a step the agent must not miss in `CallWarnings.record(...)`, which puts it in the reply's `warnings`. Only the tools in `CommandRegistry.KEEP_NEXT_STEPS` keep their steps.
+
+### Step 4: Classify and Budget the Tool
+
+- Declare it READ or WRITE in `handlers/ToolAccess.java`; registration fails without it. Update the counts in `ToolAccessContractTest`.
+- Raise `TOTAL_CEILING` in `ToolListBudgetTest` by the new tool's own size. The same test limits each description and parameter text.
+- A tool that writes must reply with what the model holds after the write (`EffectiveStateContractTest`), and its approval card must disclose every parameter it applies (`ApprovalCardContractTest`).
+- Decide whether it can run inside a batch and as a `bulk-mutate` operation (`BulkOperation.SUPPORTED_TOOLS_ORDERED`).
+- Add it to the README's tool tables, whose counts are tested against the registry.
 
 ## Creating a New Handler Class
 
@@ -186,20 +194,12 @@ public class YourDomainHandler {
 }
 ```
 
-### Register in McpServerManager
+### Register in HandlerRegistrar
 
-Add to the `initializeHandlers()` method in `McpServerManager.java`:
+Add one line to `HandlerRegistrar.registerAll()` in `handlers/`, following the ones already there. `McpServerManager.initializeHandlers()` and the contract tests both register through this method, so a handler added anywhere else is served but not tested.
 
 ```java
-private void initializeHandlers() {
-    // ... existing handlers ...
-
-    YourDomainHandler yourHandler = new YourDomainHandler(
-            modelAccessor, formatter, commandRegistry, sessionManager);
-    yourHandler.registerTools();
-
-    logger.info("YourDomainHandler initialized");
-}
+new YourDomainHandler(accessor, formatter, registry, sm).registerTools();
 ```
 
 ### Architecture Boundaries
@@ -241,14 +241,16 @@ Write the content in standard markdown with tables, code blocks, and lists.
 In `ResourceHandler.java`, add to the `RESOURCE_DEFINITIONS` map:
 
 ```java
-private static final Map<String, ResourceDefinition> RESOURCE_DEFINITIONS = Map.of(
+private static final Map<String, ResourceDefinition> RESOURCE_DEFINITIONS = withToolTopics(Map.ofEntries(
     // ... existing resources ...
-    "reference/your-topic", new ResourceDefinition(
+    Map.entry("reference/your-topic", new ResourceDefinition(
             "Your Topic Reference",
             "Human-readable description of what this resource contains",
-            "reference/your-topic.md")
-);
+            "reference/your-topic.md"))
+));
 ```
+
+A tool's own topic takes no entry here: add the tool to `TOOL_TOPICS`, create `resources/tools/<tool-name>.md`, and end the tool's description with `ResourceHandler.toolTopicPointer("<tool-name>")`.
 
 ### Step 3: Update build.properties
 
@@ -268,7 +270,7 @@ The resource is loaded from the classpath at server startup, cached in memory, a
 `RESOURCE_DEFINITIONS` is the single source for **three** client-facing surfaces, so a correct registration reaches all of them with no further work:
 
 1. **Static resource registrations** — what a client sees in `resources/list` and reads with `resources/read`.
-2. **Resource templates** — `archimate://prompts/{name}`, `archimate://reference/{name}`, `archimate://recipes/{name}`. A template variable matches exactly one path segment and every resource URI is exactly two segments, so these expand to the shipped URIs verbatim. Do **not** introduce a placeholder parameter: it would mint URIs that no shipped pointer names, manufacturing the unreachability the templates exist to fix.
+2. **Resource templates** — `archimate://prompts/{name}`, `archimate://reference/{name}`, `archimate://recipes/{name}`, `archimate://tools/{name}`. A template variable matches exactly one path segment and every resource URI is exactly two segments, so these expand to the shipped URIs verbatim. Do **not** introduce a placeholder parameter: it would mint URIs that no shipped pointer names, manufacturing the unreachability the templates exist to fix.
 3. **The `get-guidance` tool** — the one MCP surface every client implements. Called with no arguments it returns the catalogue of every URI with its description (a client without resource reads cannot *list* them either, so discovery had to be solved alongside reading); called with a `uri` it returns the body. An unknown URI returns a structured error naming it and listing the valid ones, never an empty success.
 
 Because all three derive from the one map, they cannot drift apart — which is why the registration step is the only place you add a resource.
@@ -292,6 +294,9 @@ Use this checklist when extending the plugin:
 - [ ] Handler method with validation, model access via accessor, response formatting
 - [ ] Error handling for NoModelLoadedException and unexpected exceptions
 - [ ] Registration in handler's `registerTools()` method
+- [ ] Classified in `ToolAccess`, counted in `ToolAccessContractTest`, and budgeted in `ToolListBudgetTest`
+- [ ] For a tool that writes: effective state, approval card, and batch and `bulk-mutate` support decided
+- [ ] README tool table updated
 - [ ] Tool description includes `[Category]` tag, parameter docs, and related tools
 - [ ] Any **ordering hazard** the tool carries — a caveat whose remedy is a change in sequence, "call this before X" or "call this only after X" — is stated in **this tool's own description**, in the imperative, naming the operation it must follow or precede. A reference page, recipe or checklist MAY repeat it; it MAY NOT be its only home, because an agent reads one description at the moment of the call and fetches anything else only on a guess. Add the row to [`docs/ordering-hazards.md`](ordering-hazards.md) and raise the guard's row floor in the same commit
 
@@ -300,7 +305,7 @@ Use this checklist when extending the plugin:
 - [ ] Constructor takes ArchiModelAccessor, ResponseFormatter, CommandRegistry, SessionManager
 - [ ] No EMF/SWT/ArchimateTool imports (Layer 2 boundary)
 - [ ] `registerTools()` method registers all tools
-- [ ] Handler instantiated and registered in `McpServerManager.initializeHandlers()`
+- [ ] Handler instantiated and registered in `HandlerRegistrar.registerAll()`
 
 **Adding an MCP resource:**
 
@@ -315,7 +320,7 @@ Use this checklist when extending the plugin:
 
 - [ ] All JSON field names are camelCase
 - [ ] All tool names are kebab-case
-- [ ] Response uses standard envelope (result/error, nextSteps, _meta)
+- [ ] Response uses standard envelope (result/error, nextSteps, _meta), with warnings recorded through `CallWarnings`
 - [ ] Errors use structured ErrorResponse with ErrorCode
 - [ ] Logging uses SLF4J (never `System.out.println()`)
 - [ ] New DTO types are immutable Java records

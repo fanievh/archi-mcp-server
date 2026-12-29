@@ -19,6 +19,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Pins the one answer to "is this bind exposed?" and each consumer's closed mapping of a bind that
  * cannot be classified: the Origin/Host guard enforces, server file access is refused, and the
@@ -151,13 +153,6 @@ public class BindExposureTest {
     }
 
     private static Path repoRoot() {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.isDirectory(dir.resolve("net.vheerden.archi.mcp/src"))) {
-                return dir;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate the repository above " + Path.of("").toAbsolutePath());
+        return RepoFiles.root();
     }
 }

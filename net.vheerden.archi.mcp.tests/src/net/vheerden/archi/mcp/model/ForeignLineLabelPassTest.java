@@ -65,7 +65,8 @@ public class ForeignLineLabelPassTest {
     public void labelPass_aLineHiddenByTheBatch_isStillALine() {
         // The model shows the second label; the batch will hide it. It goes in as a line only, as when hidden.
         AutoRouteArmFixture.Ctx c = view("routes cash", true);
-        LabelOptimizationPass.Result result = LabelOptimizationPass.compute(c.view, 10, Map.of("f", false));
+        LabelOptimizationPass.Result result = LabelOptimizationPass.compute(c.view, 10,
+                new QueuedLabels(Map.of("f", false), Map.of()));
 
         assertNotNull(result);
         assertEquals(Map.of("l", SOURCE), textPositions(result.compound));

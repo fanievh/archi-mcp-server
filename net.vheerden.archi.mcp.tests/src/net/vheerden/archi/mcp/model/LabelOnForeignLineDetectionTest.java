@@ -17,8 +17,8 @@ import net.vheerden.archi.mcp.model.routing.ForeignLineHits;
  * The informational {@code labelOnForeignLine} metric: a connection label drawn on another connection's line.
  *
  * <p>The base fixture: a labelled connection l from A (0, 400) to B (500, 400), both 100 x 60, a straight line
- * along y 430. Its 12-character label is 139.6 x 20 and sits at Middle on (300, 430), x 230.2..369.8, y
- * 420..440, so the box a line must enter is x 240.2..359.8, y 426.67..433.33. An unlabelled connection f runs
+ * along y 430. Its label is drawn 77 x 15 and sits at Middle on (300, 430), x 261.5..338.5, y
+ * 422.5..437.5, so the box a line must enter is x 262.5..337.5, y 423.5..436.5. An unlabelled connection f runs
  * straight down at x 300 from c (270, 100) to d (270, 700), through the label.</p>
  *
  * <p>Fixture labels are estimated, not measured, so nothing reaches the SWT text-measurement path.</p>
@@ -61,11 +61,11 @@ public class LabelOnForeignLineDetectionTest {
 
     @Test
     public void aLineCrossingTheLabelTwice_isCountedOnce() {
-        // f bends back through the label: down at x 260, across at y 600, back up at x 340 to e above.
+        // f bends back through the label: down at x 280, across at y 600, back up at x 320 to e above.
         List<AssessmentNode> nodes = new ArrayList<>(baseNodes());
         nodes.add(node("e", 310, 100, 60, 60));
         AssessmentConnection sBend = conn("f", "c", "e", "", MIDDLE, 2,
-                pt(300, 130), pt(260, 130), pt(260, 600), pt(340, 600), pt(340, 130));
+                pt(300, 130), pt(280, 130), pt(280, 600), pt(320, 600), pt(320, 130));
 
         LayoutAssessmentResult result = assessor.assess(nodes, List.of(l(MIDDLE, 2), sBend), true);
 
@@ -76,7 +76,7 @@ public class LabelOnForeignLineDetectionTest {
 
     @Test
     public void anOffsetLiftingTheLabelOffTheLine_isZero() {
-        // EAST moves the Middle box 74 px right: x 304.2..443.8, its inner box from x 314.2, clear of x 300.
+        // EAST moves the Middle box 43 px right: x 304.5..381.5, its inner box from x 305.5, clear of x 300.
         LayoutAssessmentResult result = assessor.assess(baseNodes(), List.of(l(MIDDLE, EAST), f()), true);
 
         assertEquals(0, result.labelOnForeignLineCount());
@@ -84,11 +84,11 @@ public class LabelOnForeignLineDetectionTest {
 
     @Test
     public void theSameOffsetLiftingTheLabelOntoASecondLine_isOne() {
-        // A second unlabelled line at x 400 misses the unmoved box (inner x 240.2..359.8) and enters the moved one.
+        // A second unlabelled line at x 360 misses the unmoved box (inner x 262.5..337.5) and enters the moved one.
         List<AssessmentNode> nodes = new ArrayList<>(baseNodes());
-        nodes.add(node("c2", 370, 100, 60, 60));
-        nodes.add(node("d2", 370, 700, 60, 60));
-        AssessmentConnection f2 = conn("f2", "c2", "d2", "", MIDDLE, 2, pt(400, 130), pt(400, 730));
+        nodes.add(node("c2", 330, 100, 60, 60));
+        nodes.add(node("d2", 330, 700, 60, 60));
+        AssessmentConnection f2 = conn("f2", "c2", "d2", "", MIDDLE, 2, pt(360, 130), pt(360, 730));
 
         LayoutAssessmentResult moved = assessor.assess(nodes, List.of(l(MIDDLE, EAST), f(), f2), true);
         LayoutAssessmentResult unmoved = assessor.assess(nodes, List.of(l(MIDDLE, 2), f(), f2), true);
@@ -100,8 +100,8 @@ public class LabelOnForeignLineDetectionTest {
     }
 
     /**
-     * The hub case: a Target label on a WEST end hangs below the line, x 346.4..486, y 454..474 (inner box y
-     * 460.67..467.33), where a sibling leaving the same face 12 px lower runs through it.
+     * The hub case: a Target label on a WEST end hangs below the line, x 409..486, y 454..469 (inner box y
+     * 454..468: its top edge is where the text starts), where a sibling leaving the same face 12 px lower runs through it.
      */
     @Test
     public void aTargetLabelOnAWestEnd_crossedByASiblingLeavingTheSameFace_isOne() {
@@ -112,8 +112,9 @@ public class LabelOnForeignLineDetectionTest {
 
     @Test
     public void aSiblingInTheLabelsEdgeBand_isZero() {
-        // y 470 is inside the drawn box (to 474) but below its inner box (to 467.33).
-        assertEquals(0, hub(470).labelOnForeignLineCount());
+        // y 468 is inside the drawn box (to 469) but not inside its inner box (to 468); 1 px higher is.
+        assertEquals(0, hub(468).labelOnForeignLineCount());
+        assertEquals("control: 1 px higher", 1, hub(467).labelOnForeignLineCount());
     }
 
     // ==================== which lines count ====================

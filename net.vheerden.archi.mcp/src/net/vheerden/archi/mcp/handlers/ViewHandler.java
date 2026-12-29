@@ -139,10 +139,7 @@ public class ViewHandler {
         Map<String, Object> excludeItems = new LinkedHashMap<>();
         excludeItems.put("type", "string");
         excludeProp.put("items", excludeItems);
-        excludeProp.put("description", "Fields to exclude from view data. "
-                + "Applied after fields preset. "
-                + "Valid values: viewpointType, folderPath. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("view data", FieldSelector.VIEW_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         Map<String, Object> limitProp = new LinkedHashMap<>();
@@ -179,15 +176,14 @@ public class ViewHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("get-views")
-                .description("[Views] List all views (diagrams) in the ArchiMate model. "
-                        + "Optionally filter by viewpoint type or name substring. "
-                        + "Results are paginated if they exceed the limit. "
-                        + "Use the cursor from _meta.cursor to retrieve subsequent pages. "
-                        + "Use 'fields' to control response verbosity and 'exclude' to omit specific fields. "
-                        + "Set dryRun=true to get a cost estimate without returning results. "
-                        + "Set format=graph for node/edge structure, format=summary for condensed text overview. "
-                        + "Related: get-view-contents (explore a specific diagram), "
-                        + "search-elements (find elements without browsing views).")
+                .description("[Views] List all views (diagrams) in the ArchiMate model."
+                        + ResourceHandler.toolTopicPointer("get-views")
+                        + " Optionally filter by viewpoint type or name substring. Results are paginated if they "
+                        + "exceed the limit. Use the cursor from _meta.cursor to retrieve subsequent pages. Use "
+                        + "'fields' to control response verbosity and 'exclude' to omit specific fields. Set "
+                        + "dryRun=true to get a cost estimate without returning results. Set format=graph for "
+                        + "node/edge structure, format=summary for condensed text overview. Related: get-view-contents "
+                        + "(explore a specific diagram), search-elements (find elements without browsing views).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -218,29 +214,7 @@ public class ViewHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = request.arguments().get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
-                }
+                excludeParam = ToolArguments.excludeFields(request.arguments(), FieldSelector.VIEW_EXCLUDE_FIELDS);
             }
 
             // Extract dryRun parameter
@@ -417,7 +391,8 @@ public class ViewHandler {
 
                 Map<String, Object> dryRunEnvelope = formatter.formatDryRun(
                         totalCount, estimatedTokens, recommendedPreset,
-                        recommendation, dryRunNextSteps, modelVersion);
+                        recommendation, dryRunNextSteps, modelVersion,
+                        CostEstimator.assumptions(format, totalCount, limit, 0));
                 if (modelChanged) {
                     ResponseFormatter.addModelChangedFlag(dryRunEnvelope);
                 }
@@ -588,18 +563,13 @@ public class ViewHandler {
 
         Map<String, Object> fieldsProp = new LinkedHashMap<>();
         fieldsProp.put("type", "string");
-        fieldsProp.put("description", "Field verbosity preset for element/view data. "
-                + "'minimal' returns only id and name. "
-                + "'standard' (default) returns standard fields. "
-                + "'full' returns all available fields. "
-                + "In the default json response the preset reaches the element and relationship rows "
-                + "only. The visualMetadata, connections, groups, notes, images, viewReferences and "
-                + "nonArchimateConnections arrays are returned in full at every preset, so narrowing the "
-                + "preset leaves them untouched. "
-                + "Use exclude to drop those arrays by name, or dryRun to size the response before you "
-                + "fetch it. "
-                + "This parameter and exclude apply to format=json and format=graph; format=summary "
-                + "and format=tree ignore both.");
+        fieldsProp.put("description",
+                "Field verbosity preset for element/view data. In the default json response the preset "
+                + "reaches the element and relationship rows only. The visualMetadata, connections, groups, "
+                + "notes, images, viewReferences and nonArchimateConnections arrays are returned in full at "
+                + "every preset, so narrowing the preset leaves them untouched. Use exclude to drop those "
+                + "arrays by name, or dryRun to size the response before you fetch it. This parameter and "
+                + "exclude apply to format=json and format=graph; format=summary and format=tree ignore both.");
         fieldsProp.put("enum", List.of("minimal", "standard", "full"));
         properties.put("fields", fieldsProp);
 
@@ -608,171 +578,134 @@ public class ViewHandler {
         Map<String, Object> excludeItemsDef = new LinkedHashMap<>();
         excludeItemsDef.put("type", "string");
         excludeProp.put("items", excludeItemsDef);
-        excludeProp.put("description", "Fields to exclude from element/view data. "
-                + "Applied after fields preset. "
-                + "Valid values: " + FieldSelector.validExcludeFieldsAsProse() + ". "
-                + "Note: id and name cannot be excluded. "
-                + "Use exclude=['visualMetadata','connections'] to omit position and routing data.");
+        excludeProp.put("description", FieldSelector.excludeDescription("element/view data", FieldSelector.VIEW_CONTENTS_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         Map<String, Object> dryRunProp = new LinkedHashMap<>();
         dryRunProp.put("type", "boolean");
-        dryRunProp.put("description", "Set to true to get a cost estimate without returning results. "
-                + "Returns estimated element and relationship counts, token size, and recommended field preset. "
-                + "The estimate is for the format asked for: json and summary are charged the json estimate, "
-                + "and graph and tree add what their responses carry beyond the json one. A tree carries every "
-                + "array whatever exclude names, so its estimate does too.");
+        dryRunProp.put("description",
+                "Set to true to get a cost estimate without returning results. A tree carries every array "
+                + "whatever exclude names, so its estimate does too.");
         properties.put("dryRun", dryRunProp);
 
         Map<String, Object> formatProp = new LinkedHashMap<>();
         formatProp.put("type", "string");
-        formatProp.put("description", "Response format. 'json' (default) returns standard result object. "
-                + "'graph' returns deduplicated nodes/edges structure (elements as nodes, relationships as edges); "
-                + "every edge carries type, sourceId and targetId at every fields preset, minimal included. "
-                + "'summary' returns condensed natural language overview with element/relationship distributions. "
-                + "'tree' returns compact containment hierarchy showing groups and their children — "
-                + "ideal for discovering group viewObjectIds before calling layout-within-group, arrange-groups, or optimize-group-order. "
-                + "Its group stats count BOTH kinds of container the group-layout family arranges — a native view group "
-                + "and an ArchiMate Grouping element — and each such node carries isGroup: true. topLevelGroups "
-                + "counts DEPTH, not just kind: a container is top-level here only when it is a direct child of the "
-                + "view, and one drawn inside another container is counted in nestedGroups instead. So topLevelGroups "
-                + "equals the groupsPositioned that arrange-groups will report for the same view when groupIds is "
-                + "omitted AND no container is drawn inside a plain element acting as a container. Where one is, "
-                + "arrange-groups arranges it too — inside its host, reported in nestedContainersArranged rather than "
-                + "in groupsPositioned — so this number is the lower of the two and the difference is exactly those "
-                + "nested containers. "
-                + "A plain element acting as a container is not counted here, and arrange-groups does not position it "
-                + "by default — but naming its viewObjectId in groupIds does arrange it. On any call that passes "
-                + "groupIds the two numbers part company and no fixed relation holds between them, because groupIds "
-                + "REPLACES the default set rather than adding to it: groupsPositioned then counts exactly the ids "
-                + "you named, which may be more, fewer or none of the containers counted here. "
-                + "Much more token-efficient than json for grouped view workflows.");
+        formatProp.put("description",
+                "Response format. 'tree' returns compact containment hierarchy showing groups and their "
+                + "children — ideal for discovering group viewObjectIds before calling layout-within-group, "
+                + "arrange-groups, or optimize-group-order. Its group stats count BOTH kinds of container the "
+                + "group-layout family arranges — a native view group and an ArchiMate Grouping element — and "
+                + "each such node carries isGroup: true. topLevelGroups counts DEPTH, not just kind: a "
+                + "container is top-level here only when it is a direct child of the view, and one drawn "
+                + "inside another container is counted in nestedGroups instead. So topLevelGroups equals the "
+                + "groupsPositioned that arrange-groups will report for the same view when groupIds is omitted "
+                + "AND no container is drawn inside a plain element acting as a container. A plain element "
+                + "acting as a container is not counted here, and arrange-groups does not position it by "
+                + "default — but naming its viewObjectId in groupIds does arrange it. On any call that passes "
+                + "groupIds the two numbers part company and no fixed relation holds between them, because "
+                + "groupIds REPLACES the default set rather than adding to it: groupsPositioned then counts "
+                + "exactly the ids you named, which may be more, fewer or none of the containers counted here. "
+                + "Set format=graph for deduplicated node/edge structure — edges carry type, sourceId, "
+                + "targetId (at every fields preset) and viewConnectionId, and nodes carry viewObjectId (the "
+                + "visual ids to pass to remove-from-view / update-view-object; the edge/node id are model ids "
+                + "those tools reject), format=summary for condensed text overview.");
         formatProp.put("enum", List.of("json", "graph", "summary", "tree"));
         properties.put("format", formatProp);
+
+        properties.put(PropertyKeys.KEY, PropertyKeys.parameter());
 
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
                 "object", properties, List.of("viewId"), null, null, null);
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("get-view-contents")
-                .description("[Views] Retrieve the elements, relationships, visual layout, and connection routing "
-                        + "within a specific ArchiMate view (diagram). "
-                        + "Shows which elements appear together and how they connect in a diagram. "
-                        + "Connections include sourceAnchor/targetAnchor (element center reference points "
-                        + "used by the bendpoint formula — NOT visual edge attachment points; Archi computes "
-                        + "the attachment at render time), relative bendpoints (offsets from "
-                        + "source/target centers), absoluteBendpoints, and sourceRenderFace/targetRenderFace. "
-                        + "sourceRenderFace/targetRenderFace name the element FACE the line is actually drawn "
-                        + "leaving and entering — top, bottom, left or right — which is the attachment those "
-                        + "anchors are not: the server derives it from the element's untruncated bounds and the "
-                        + "anchor algorithm Archi installs, neither of which the payload otherwise carries "
-                        + "(rebuilding a box from the published center lands a pixel short on the far edge of "
-                        + "any odd dimension). The reference is the outermost stored bendpoint when the "
-                        + "connection has one and the other element's center when it does not — and always the "
-                        + "other element's center on a manhattan-routed view, which ignores stored bendpoints. "
-                        + "That reference is the absoluteBendpoints value published here, which is the pixel the "
-                        + "renderer draws the bendpoint at, so the face follows the line as drawn. "
-                        + "EITHER FIELD IS OMITTED WHEN NO SINGLE FACE IS TRUE, WHICH NEVER MEANS 'no face': the "
-                        + "line attaches at a corner (on two face lines at once), the reference lands inside the "
-                        + "box, a rounded figure puts the attachment on its corner arc, the endpoint is a "
-                        + "Junction (ellipse anchor), or the two anchor algorithms Archi's orthogonalAnchor "
-                        + "preference selects between would name different faces — that preference is not "
-                        + "carried in the model file, so the face is published only where both agree and is "
-                        + "therefore true whichever way it is set. While assess-layout reports a non-zero "
-                        + "anchorDriftCount an endpoint has moved since the route was written, so the reference "
-                        + "the renderer uses has moved with it and the face can differ from the one the stored "
-                        + "bendpoints suggest. "
-                        + "absoluteBendpoints is DERIVED, not stored: Archi holds every bendpoint twice, "
-                        + "once as an offset from the source centre and once from the target centre, and "
-                        + "the reported point interpolates between those two reconstructions at the weight "
-                        + "Archi draws with — bendpoint i of n sits (i+1)/(n+1) of the way from the "
-                        + "source-anchored reconstruction to the target-anchored one — in integer canvas "
-                        + "pixels against whole-pixel element centres, with the renderer's own arithmetic (a "
-                        + "float weight, a double blend, then floor) — the whole pixel the line is drawn "
-                        + "through, on a connection whose endpoints have moved as well. When the two "
-                        + "reconstructions disagree — which "
-                        + "happens whenever an "
-                        + "endpoint moved or was resized after the route was written, and is what "
-                        + "assess-layout reports as anchorDriftCount — the drawn polyline is sheared, most "
-                        + "at its first and last bendpoints, and no reported coordinate is then a value "
-                        + "the model holds on either axis. Use the relative bendpoints when you need the "
-                        + "values the model actually stores; and note that assess-layout builds its own "
-                        + "geometry in a different frame, so the same bendpoint can read differently "
-                        + "there. "
-                        + "Use 'fields' to control response verbosity and 'exclude' to omit specific fields. "
-                        + "The two are not interchangeable levers on one axis: 'fields' narrows the element "
-                        + "and relationship rows only, while the visualMetadata, connections, groups, notes, "
-                        + "images, viewReferences and nonArchimateConnections arrays come back whole at every "
-                        + "preset. On a view carrying "
-                        + "connections those arrays are usually the larger half of the payload, so 'exclude' is "
-                        + "usually the parameter that moves the response size and narrowing the preset alone "
-                        + "will not. "
-                        + "Both parameters are ignored by format=summary and format=tree. "
-                        + "Use exclude=['visualMetadata','connections'] to omit position and routing data. "
-                        + "Set dryRun=true to get a cost estimate without returning results. "
-                        + "Set format=tree for a compact containment hierarchy showing groups and their children — "
-                        + "ideal first step for grouped view workflows (discover viewObjectIds for "
-                        + "layout-within-group, arrange-groups, optimize-group-order, adjust-view-spacing). "
-                        + "A container node in that tree is marked isGroup: true whether it is a native view group or an "
-                        + "ArchiMate Grouping element, and the group stats count both, so the discovery step reports the "
-                        + "same number of top-level containers that those four tools will act on — with one exception "
-                        + "worth knowing before you plan a layout: a container drawn INSIDE a plain element acting as "
-                        + "a container is counted in nestedGroups here, and arrange-groups arranges it anyway, in that "
-                        + "host's own coordinate space, reporting it in nestedContainersArranged. totalElements still "
-                        + "counts a Grouping as the element it is; ungroupedElements counts only elements sitting loose "
-                        + "on the canvas, so a top-level container is excluded from it. "
-                        + "A container's children in the tree include the images and view references it holds "
-                        + "(type 'image', and type 'viewReference' with referencedViewId), which layout-within-group "
-                        + "positions along with the elements; notes are listed too, and that tool leaves them where "
-                        + "they are. The tree stats count every kind of node the tree carries: totalImages and "
-                        + "totalViewReferences sit beside totalNotes, at every depth, and read 0 when there are none. "
-                        + "The other formats agree on what a container is: format=summary counts both kinds under "
-                        + "'Containers: N groups', and in format=graph every container node carries isGroup: true — "
-                        + "the Grouping element nodes as well as the nodes tagged _nodeType: 'group'. "
-                        + "The graph format also carries a node for each note, image and view reference (_nodeType "
-                        + "'note', 'image', 'viewReference'), and format=summary counts all three under "
-                        + "'Visual annotations'. A connection that is not an ArchiMate one is a format=graph edge "
-                        + "tagged _edgeType: 'connection' carrying its viewConnectionId, sourceViewObjectId and "
-                        + "targetViewObjectId, and format=summary counts those apart from the connections. "
-                        + "Set format=graph for deduplicated node/edge structure — edges carry type, sourceId, targetId (at "
-                        + "every fields preset) and viewConnectionId, and nodes carry "
-                        + "viewObjectId (the visual ids to pass to remove-from-view / update-view-object; the edge/node id "
-                        + "are model ids those tools reject), format=summary for condensed text overview. "
-                        + "Elements in results include specialization field showing the primary specialization name (null if none). "
-                        + "The viewReferences array lists every view reference the view holds, at any depth, "
-                        + "as the same row add-view-reference-to-view answers with: its viewObjectId, bounds, "
-                        + "parentViewObjectId when a group or element holds it, styling (its verticalTextAlignment "
-                        + "is Archi's text position), the icon a user gave it (imagePath, imagePosition and showIcon, "
-                        + "each omitted at Archi's default), its labelExpression when it has one, and "
-                        + "referencedViewId, "
-                        + "the id of the view it points at. That id is what the model stores and can name a "
-                        + "view no longer in the model; it is omitted when the reference stores none. "
-                        + "The nonArchimateConnections array lists every connection that is not an ArchiMate one "
-                        + "(no relationship stands behind it: one drawn to or from a note, group, image or view "
-                        + "reference, or with Archi's plain Connection tool, including an ArchiMate connection "
-                        + "whose relationship is missing, which only a damaged model holds), each with its viewConnectionId, "
-                        + "sourceViewObjectId and targetViewObjectId, name, documentation, bendpoints, "
-                        + "absoluteBendpoints, styling, labelExpression, relativePosition, lineStyle, "
-                        + "sourceArrowhead/targetArrowhead, textAlignment and properties; it has no anchors or "
-                        + "render faces, and it is read-only: no tool writes a plain connection's styling. Either end can be another connection, which Archi allows: an "
-                        + "end id then names that connection, absoluteBendpoints is omitted, and an ArchiMate "
-                        + "connection drawn that way is listed in connections with no anchors or render faces at "
-                        + "either end. "
-                        + "On Archi 5.10, a connection also carries relativePosition — the \"Label Offset\" anchor set by "
-                        + "auto-route-connections to lift a Middle label off its own box — which is the only programmatic read-back "
-                        + "for the offset (omitted before Archi 5.10 and for the un-offset default; export-view draws the label where the offset puts it). "
-                        + "An element reports documentation and properties only when it has "
-                        + "them, so an absent field means the element carries nothing there "
-                        + "rather than that it was left out. "
-                        + "Related: get-element (full element details), "
-                        + "get-relationships (connections beyond this view), "
-                        + "export-view (visual verification of connection routing).")
+                .description("[Views] Retrieve the elements, relationships, visual layout, and connection routing within "
+                        + "a specific ArchiMate view (diagram)."
+                        + ResourceHandler.toolTopicPointer("get-view-contents")
+                        + " An element reports documentation and properties only when it has them, so an absent field "
+                        + "means the element carries nothing there rather than that it was left out. The "
+                        + "viewReferences array lists every view reference the view holds, at any depth, as the same "
+                        + "row add-view-reference-to-view answers with: its viewObjectId, bounds, parentViewObjectId "
+                        + "when a group or element holds it, styling (its verticalTextAlignment is Archi's text "
+                        + "position), the icon a user gave it (imagePath, imagePosition and showIcon, each omitted at "
+                        + "Archi's default), its labelExpression when it has one, and referencedViewId, the id of the "
+                        + "view it points at. That id is what the model stores and can name a view no longer in the "
+                        + "model; it is omitted when the reference stores none. Set format=tree for a compact "
+                        + "containment hierarchy showing groups and their children — ideal first step for grouped view "
+                        + "workflows (discover viewObjectIds for layout-within-group, arrange-groups, "
+                        + "optimize-group-order, adjust-view-spacing). A container node in that tree is marked "
+                        + "isGroup: true whether it is a native view group or an ArchiMate Grouping element, and the "
+                        + "group stats count both, so the discovery step reports the same number of top-level "
+                        + "containers that those four tools will act on — with one exception worth knowing before you "
+                        + "plan a layout: a container drawn INSIDE a plain element acting as a container is counted in "
+                        + "nestedGroups here, and arrange-groups arranges it anyway, in that host's own coordinate "
+                        + "space, reporting it in nestedContainersArranged. totalElements still counts a Grouping as "
+                        + "the element it is; ungroupedElements counts only elements sitting loose on the canvas, so a "
+                        + "top-level container is excluded from it. Use 'fields' to control response verbosity and "
+                        + "'exclude' to omit specific fields. The two are not interchangeable levers on one axis: "
+                        + "'fields' narrows the element and relationship rows only, while the visualMetadata, "
+                        + "connections, groups, notes, images, viewReferences and nonArchimateConnections arrays come "
+                        + "back whole at every preset. On a view carrying connections those arrays are usually the "
+                        + "larger half of the payload, so 'exclude' is usually the parameter that moves the response "
+                        + "size and narrowing the preset alone will not. Both parameters are ignored by format=summary "
+                        + "and format=tree. Connections include sourceAnchor/targetAnchor (element center reference "
+                        + "points used by the bendpoint formula — NOT visual edge attachment points; Archi computes "
+                        + "the attachment at render time), relative bendpoints (offsets from source/target centers), "
+                        + "absoluteBendpoints, and sourceRenderFace/targetRenderFace. "
+                        + "sourceRenderFace/targetRenderFace name the element FACE the line is actually drawn leaving "
+                        + "and entering — top, bottom, left or right — which is the attachment those anchors are not: "
+                        + "the server derives it from the element's untruncated bounds and the anchor algorithm Archi "
+                        + "installs, neither of which the payload otherwise carries (rebuilding a box from the "
+                        + "published center lands a pixel short on the far edge of any odd dimension). The reference "
+                        + "is the outermost stored bendpoint when the connection has one and the other element's "
+                        + "center when it does not — and always the other element's center on a manhattan-routed view, "
+                        + "which ignores stored bendpoints. That reference is the absoluteBendpoints value published "
+                        + "here, which is the pixel the renderer draws the bendpoint at, so the face follows the line "
+                        + "as drawn. EITHER FIELD IS OMITTED WHEN NO SINGLE FACE IS TRUE, WHICH NEVER MEANS 'no face': "
+                        + "the line attaches at a corner (on two face lines at once), the reference lands inside the "
+                        + "box, a rounded figure puts the attachment on its corner arc, the endpoint is a Junction "
+                        + "(ellipse anchor), or the two anchor algorithms Archi's orthogonalAnchor preference selects "
+                        + "between would name different faces — that preference is not carried in the model file, so "
+                        + "the face is published only where both agree and is therefore true whichever way it is set. "
+                        + "While assess-layout reports a non-zero anchorDriftCount an endpoint has moved since the "
+                        + "route was written, so the reference the renderer uses has moved with it and the face can "
+                        + "differ from the one the stored bendpoints suggest. absoluteBendpoints is DERIVED, not "
+                        + "stored: Archi holds every bendpoint twice, once as an offset from the source centre and "
+                        + "once from the target centre, and the reported point interpolates between those two "
+                        + "reconstructions at the weight Archi draws with — bendpoint i of n sits (i+1)/(n+1) of the "
+                        + "way from the source-anchored reconstruction to the target-anchored one — in integer canvas "
+                        + "pixels against whole-pixel element centres, with the renderer's own arithmetic (a float "
+                        + "weight, a double blend, then floor) — the whole pixel the line is drawn through, on a "
+                        + "connection whose endpoints have moved as well. When the two reconstructions disagree — "
+                        + "which happens whenever an endpoint moved or was resized after the route was written, and is "
+                        + "what assess-layout reports as anchorDriftCount — the drawn polyline is sheared, most at its "
+                        + "first and last bendpoints, and no reported coordinate is then a value the model holds on "
+                        + "either axis. Use the relative bendpoints when you need the values the model actually "
+                        + "stores; and note that assess-layout builds its own geometry in a different frame, so the "
+                        + "same bendpoint can read differently there. The nonArchimateConnections array lists every "
+                        + "connection that is not an ArchiMate one (no relationship stands behind it: one drawn to or "
+                        + "from a note, group, image or view reference, or with Archi's plain Connection tool, "
+                        + "including an ArchiMate connection whose relationship is missing, which only a damaged model "
+                        + "holds), each with its viewConnectionId, sourceViewObjectId and targetViewObjectId, name, "
+                        + "documentation, bendpoints, absoluteBendpoints, styling, labelExpression, relativePosition, "
+                        + "lineStyle, sourceArrowhead/targetArrowhead, textAlignment and properties; it has no anchors "
+                        + "or render faces, and it is read-only: no tool writes a plain connection's styling. Either "
+                        + "end can be another connection, which Archi allows: an end id then names that connection, "
+                        + "absoluteBendpoints is omitted, and an ArchiMate connection drawn that way is listed in "
+                        + "connections with no anchors or render faces at either end. On Archi 5.10, a connection also "
+                        + "carries relativePosition — the \"Label Offset\" anchor set by auto-route-connections to "
+                        + "lift a Middle label off its own box — which is the only programmatic read-back for the "
+                        + "offset (omitted before Archi 5.10 and for the un-offset default; export-view draws the "
+                        + "label where the offset puts it). A container's children in the tree include the images and "
+                        + "view references it holds (type 'image', and type 'viewReference' with referencedViewId), "
+                        + "which layout-within-group positions along with the elements; notes are listed too, and that "
+                        + "tool leaves them where they are.")
                 .inputSchema(inputSchema)
                 .build();
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(tool)
-                .callHandler(this::handleGetViewContents)
+                .callHandler(PropertyKeys.filtering(this::handleGetViewContents, formatter))
                 .build();
     }
 
@@ -801,14 +734,7 @@ public class ViewHandler {
                 if (fieldsObj instanceof String f && !f.isBlank()) {
                     fieldsParam = f;
                 }
-                Object excludeObj = request.arguments().get("exclude");
-                if (excludeObj instanceof List<?> el && !el.isEmpty()) {
-                    excludeParam = new ArrayList<>();
-                    for (Object item : el) {
-                        if (ToolArguments.textItem(item, "each exclude entry") instanceof String s) excludeParam.add(s);
-                    }
-                    if (excludeParam.isEmpty()) excludeParam = null;
-                }
+                excludeParam = ToolArguments.excludeFields(request.arguments(), FieldSelector.VIEW_CONTENTS_EXCLUDE_FIELDS);
             }
 
             // Extract dryRun parameter
@@ -830,21 +756,6 @@ public class ViewHandler {
                         return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
                     }
                     format = parsed;
-                }
-            }
-
-            // Validate exclude field names
-            if (excludeParam != null) {
-                for (String field : excludeParam) {
-                    if (!FieldSelector.VALID_EXCLUDE_FIELDS.contains(field)) {
-                        ErrorResponse error = new ErrorResponse(
-                                ErrorCode.INVALID_PARAMETER,
-                                "Invalid exclude field: " + CallerText.quoted(field),
-                                null,
-                                "Valid exclude fields: " + FieldSelector.validExcludeFieldsAsProse(),
-                                null);
-                        return buildResult(formatter.toJsonString(formatter.formatError(error)), true);
-                    }
                 }
             }
 
@@ -925,7 +836,6 @@ public class ViewHandler {
                     // of them: an excluded array still arrives there as nodes.
                     Set<String> chargedExclude = format == ResponseFormat.TREE ? null : effectiveExclude;
                     CostEstimator.ViewContentsCounts counts = new CostEstimator.ViewContentsCounts(
-                            elementCount,
                             relationshipCount,
                             chargedRowCount(contents.visualMetadata(), chargedExclude, "visualMetadata"),
                             chargedRowCount(contents.connections(), chargedExclude, "connections"),
@@ -937,17 +847,20 @@ public class ViewHandler {
                                     "nonArchimateConnections"));
                     // Priced for the format asked for: a graph or tree response can be longer than the
                     // json one, so the json estimate is not an upper bound for them.
-                    int estimatedTokens = CostEstimator.estimateTokensForViewContents(counts, preset, format);
-                    int tokensAtStandard = CostEstimator.estimateTokensForViewContents(counts,
-                            FieldSelector.FieldPreset.STANDARD, format);
+                    int estimatedTokens = CostEstimator.estimateTokensForViewContents(
+                            formatter.elementChars(contents.elements(), preset, chargedExclude), counts, preset, format);
+                    int tokensAtStandard = CostEstimator.estimateTokensForViewContents(
+                            formatter.elementChars(contents.elements(), FieldSelector.FieldPreset.STANDARD,
+                                    chargedExclude), counts, FieldSelector.FieldPreset.STANDARD, format);
                     String recommendedPreset = CostEstimator.recommendPreset(tokensAtStandard);
                     // The saving is projected with the same estimator that produced
                     // estimatedTokens, so it accounts for every array rather than
                     // approximating the whole result as elements.
                     String recommendation = CostEstimator.buildRecommendation(
                             elementCount + relationshipCount, estimatedTokens, preset,
-                            CostEstimator.estimateTokensForViewContents(counts,
-                                    FieldSelector.FieldPreset.MINIMAL, format));
+                            CostEstimator.estimateTokensForViewContents(
+                                    formatter.elementChars(contents.elements(), FieldSelector.FieldPreset.MINIMAL,
+                                            chargedExclude), counts, FieldSelector.FieldPreset.MINIMAL, format));
                     logger.debug("DryRun estimate: {} elements + {} relationships, ~{} tokens at {} preset",
                             elementCount, relationshipCount, estimatedTokens, preset);
 
@@ -1686,7 +1599,9 @@ public class ViewHandler {
                         + "set value to null to remove a property), connectionRouterType "
                         + "('manhattan' for orthogonal routing, 'manual' for direct lines, "
                         + "or empty string to clear/revert to default manual routing). "
-                        + "Only provided fields are modified; omitted fields remain unchanged. "
+                        + "Only provided fields are modified; omitted fields remain unchanged, "
+                        + "and the reply leaves out documentation and properties unless this "
+                        + "call set them (full replies keep both). "
                         + "If a property key appears multiple times on the view, only the first "
                         + "occurrence is updated (the response DTO may show the last value for "
                         + "that key). A viewpoint must be an id Archi defines: an unknown one is "
@@ -1722,7 +1637,9 @@ public class ViewHandler {
                     sessionId, viewId, name, viewpoint, documentation, props,
                     connectionRouterType);
 
-            return HandlerUtils.formatMutationResponse(result.entity(), result,
+            ViewDto reply = registry.repliesAreFull() ? result.entity()
+                    : HandlerUtils.withoutUntouched(result.entity(), args);
+            return HandlerUtils.formatMutationResponse(reply, result,
                     buildUpdateViewNextSteps(result), accessor, formatter);
 
         } catch (NoModelLoadedException e) {

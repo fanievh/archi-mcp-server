@@ -322,4 +322,9 @@ public class UpdateRelationshipCommand extends Command {
     IArchimateRelationship getRelationship() {
         return relationship;
     }
+
+    /** The name this update writes, or null when it leaves the name alone. */
+    String getNewName() {
+        return newName;
+    }
 }

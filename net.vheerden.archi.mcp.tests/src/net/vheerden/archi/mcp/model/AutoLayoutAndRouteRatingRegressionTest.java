@@ -227,7 +227,7 @@ public class AutoLayoutAndRouteRatingRegressionTest {
         // The single-pass path never assesses, so there is nothing to report and nothing that would
         // read it. Adding a measurement there would be a new cost on the tool's cheapest path.
         AutoLayoutAndRouteResultDto dto = accessor
-                .autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, null, null).entity();
+                .autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, null, null, null).entity();
 
         assertNull("a single-pass call assesses nothing, so it reports no pre-call rating",
                 dto.ratingBefore());
@@ -409,13 +409,13 @@ public class AutoLayoutAndRouteRatingRegressionTest {
     private MutationResult<AutoLayoutAndRouteResultDto> runFlat(
             String viewId, int spacing, String targetRating) {
         return accessor.autoLayoutAndRoute(SESSION, viewId, "flat", "DOWN", spacing,
-                targetRating, null);
+                targetRating, null, null);
     }
 
     private MutationResult<AutoLayoutAndRouteResultDto> runGrouped(
             String viewId, int spacing, String targetRating) {
         return accessor.autoLayoutAndRoute(SESSION, viewId, "grouped", "DOWN", spacing,
-                targetRating, null);
+                targetRating, null, null);
     }
 
     /** Four actors on orthogonal axes, generously spaced: rates 'excellent' before the call. */
@@ -474,7 +474,7 @@ public class AutoLayoutAndRouteRatingRegressionTest {
 
     private AutoLayoutAndRouteResultDto runLoop(String targetRating) {
         AutoLayoutAndRouteResultDto dto = accessor
-                .autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, targetRating, null)
+                .autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, targetRating, null, null)
                 .entity();
         assertNotNull("the loop must return a result", dto);
         return dto;

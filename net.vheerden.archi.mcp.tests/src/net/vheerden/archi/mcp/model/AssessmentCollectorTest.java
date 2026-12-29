@@ -20,10 +20,13 @@ import com.archimatetool.model.IArchimateRelationship;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
 import com.archimatetool.model.IDiagramModelConnection;
+import com.archimatetool.model.IDiagramModelNote;
 import com.archimatetool.model.IJunction;
 import com.archimatetool.model.IProfile;
 import com.archimatetool.model.ITextAlignment;
 import com.archimatetool.model.ITextPosition;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Tests for {@link AssessmentCollector} connection collection, focused on
@@ -237,17 +240,20 @@ public class AssessmentCollectorTest {
         assertEquals("control: shown in the model", "Serving",
                 AssessmentCollector.collectAssessmentConnections(view, endpointNodes(), null).get(0).labelText());
         assertEquals("a label the batch will hide is collected as no label", "",
-                AssessmentCollector.collectAssessmentConnections(view, endpointNodes(), Map.of("c1", false))
+                AssessmentCollector.collectAssessmentConnections(view, endpointNodes(),
+                        new QueuedLabels(Map.of("c1", false), Map.of()))
                         .get(0).labelText());
 
         connection.setNameVisible(false);
         assertEquals("control: hidden in the model", "",
                 AssessmentCollector.collectAssessmentConnections(view, endpointNodes(), null).get(0).labelText());
         assertEquals("a label the batch will show is collected with its text", "Serving",
-                AssessmentCollector.collectAssessmentConnections(view, endpointNodes(), Map.of("c1", true))
+                AssessmentCollector.collectAssessmentConnections(view, endpointNodes(),
+                        new QueuedLabels(Map.of("c1", true), Map.of()))
                         .get(0).labelText());
         assertEquals("a map that does not name the connection reads the model", "",
-                AssessmentCollector.collectAssessmentConnections(view, endpointNodes(), Map.of("other", true))
+                AssessmentCollector.collectAssessmentConnections(view, endpointNodes(),
+                        new QueuedLabels(Map.of("other", true), Map.of()))
                         .get(0).labelText());
         assertEquals("the two-argument form reads the model", "",
                 AssessmentCollector.collectAssessmentConnections(view, endpointNodes()).get(0).labelText());
@@ -344,26 +350,98 @@ public class AssessmentCollectorTest {
     public void everyMeasurementGuard_shouldCatchSwtErrorAndNotOnlyException() throws Exception {
         String source = readCollectorSource();
 
-        assertFalse("a bare 'catch (Exception e)' in this collector lets a display-less "
-                + "Display.getDefault() escape as an Error — pair it with SWTError, the way "
-                + "ElementSizer.fitTextBoxHeightToContentOrElse does",
+        assertFalse("a bare 'catch (Exception e)' around the label-width measure "
+                + "(ElementSizer.measureText) or the image read in this collector lets a display-less "
+                + "Display.getDefault() escape as an Error — pair it with SWTError",
                 source.contains("catch (Exception e)"));
         assertTrue("the SWTError-paired guard must be the one actually used here",
                 source.contains("catch (Exception | SWTError e)"));
     }
 
-    /** Reads the collector's own source, failing rather than silently covering nothing. */
-    private static String readCollectorSource() throws Exception {
-        for (String root : new String[]{
-                "../net.vheerden.archi.mcp/src", "net.vheerden.archi.mcp/src"}) {
-            java.nio.file.Path path = java.nio.file.Paths.get(
-                    root, "net/vheerden/archi/mcp/model/AssessmentCollector.java");
-            if (java.nio.file.Files.isRegularFile(path)) {
-                return java.nio.file.Files.readString(path);
+    // ---- cut notes -----------------------------------------------------------------------------
+
+    /** A note whose height is the smallest at which Archi's own figure shows all of its text. */
+    private IDiagramModelNote exactlyFittingNote(String text, int width, String font) {
+        IDiagramModelNote note = factory.createDiagramModelNote();
+        note.setId("note");
+        note.setContent(text);
+        note.setFont(font);
+        note.setBounds(0, 400, width, 20);
+        view.getChildren().add(note);
+        note.getBounds().setHeight(20 + ArchiFigureFixture.cut(note));
+        assertEquals("the cut closes exactly", 0, ArchiFigureFixture.cut(note));
+        return note;
+    }
+
+    private LayoutAssessmentResult assessView() {
+        List<AssessmentNode> nodes = AssessmentCollector.collectAssessmentNodes(view);
+        return new LayoutQualityAssessor().assess(nodes,
+                AssessmentCollector.collectAssessmentConnections(view, nodes), true);
+    }
+
+    /** At 4 px short Archi draws most of the last row; the count has to see it, in any font. */
+    @Test
+    public void noteClipCount_shouldCountANoteFourPixelsShort_andNotOneThatFits() throws Exception {
+        String text = "First paragraph of a note that wraps at this width, whatever the font it is drawn in.\n"
+                + "Second paragraph, with a name/that-does-not-break/anywhere-at-all-on-its-own-line.";
+        try (ArchiFigureFixture figures = ArchiFigureFixture.install()) {
+            for (String font : new String[] {null, "1|Arial|9.0|0|", "1|Arial|13.0|1|", "1|Arial|20.0|0|"}) {
+                IDiagramModelNote note = exactlyFittingNote(text, 220, font);
+                int fits = note.getBounds().getHeight();
+                assertEquals("fits exactly, font " + font, 0, assessView().noteClipCount());
+
+                note.getBounds().setHeight(fits - 4);
+                LayoutAssessmentResult cut = assessView();
+                assertEquals("4 px short, font " + font, 1, cut.noteClipCount());
+                assertTrue(cut.noteClipDescriptions().get(0),
+                        cut.noteClipDescriptions().get(0).contains("needs ~" + fits + "px"));
+                view.getChildren().remove(note);
             }
         }
-        throw new AssertionError("Could not resolve AssessmentCollector.java from "
-                + java.nio.file.Paths.get("").toAbsolutePath()
-                + " — this guard cannot silently cover nothing");
+    }
+
+    /** The server stops fitting at 600 px; the text below that line is as cut as any other. */
+    @Test
+    public void noteClipCount_shouldGiveTheTrueHeight_whenTheTextNeedsMoreThanTheFitAllows() throws Exception {
+        try (ArchiFigureFixture figures = ArchiFigureFixture.install()) {
+            IDiagramModelNote note = exactlyFittingNote("word ".repeat(600).trim(), 185, null);
+            int needed = note.getBounds().getHeight();
+            assertTrue("needs more than the cap: " + needed, needed > 600);
+            note.getBounds().setHeight(600);
+
+            LayoutAssessmentResult result = assessView();
+
+            assertEquals(1, result.noteClipCount());
+            assertTrue(result.noteClipDescriptions().get(0),
+                    result.noteClipDescriptions().get(0).contains("needs ~" + needed + "px"));
+        }
+    }
+
+    /** Archi draws the result of a note's label expression, so that is the text that has to fit. */
+    @Test
+    public void noteClipCount_shouldMeasureTheLabelExpressionsResult() throws Exception {
+        try (ArchiFigureFixture figures = ArchiFigureFixture.install()) {
+            IDiagramModelNote note = exactlyFittingNote("Short", 220, null);
+            assertEquals(0, assessView().noteClipCount());
+            note.getFeatures().putString("labelExpression", "${content}\\none\\ntwo\\nthree");
+            assertEquals(1, assessView().noteClipCount());
+        }
+    }
+
+    /** A legend lays out its items, not its text, so it is never counted as cut, as it is never warned of. */
+    @Test
+    public void noteClipCount_shouldSkipALegend() throws Exception {
+        try (ArchiFigureFixture figures = ArchiFigureFixture.install()) {
+            IDiagramModelNote note = exactlyFittingNote("word ".repeat(200).trim(), 185, null);
+            note.getBounds().setHeight(40);
+            assertEquals("cut as a note", 1, assessView().noteClipCount());
+            note.setIsLegend(true);
+            assertEquals("not counted as a legend", 0, assessView().noteClipCount());
+        }
+    }
+
+    /** Reads the collector's own source, failing rather than silently covering nothing. */
+    private static String readCollectorSource() throws Exception {
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/model/AssessmentCollector.java");
     }
 }

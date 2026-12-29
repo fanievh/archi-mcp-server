@@ -19,6 +19,8 @@ import net.vheerden.archi.mcp.model.routing.EdgeAttachmentCalculator;
 import net.vheerden.archi.mcp.model.routing.ForeignLineHits;
 import net.vheerden.archi.mcp.model.routing.LabelAnchor;
 import net.vheerden.archi.mcp.model.routing.LabelBoxEstimate;
+import net.vheerden.archi.mcp.model.routing.LabelInset;
+import net.vheerden.archi.mcp.model.routing.LabelLineClearance;
 import net.vheerden.archi.mcp.model.routing.OffFaceHug;
 import net.vheerden.archi.mcp.model.routing.CoincidentSegmentDiagnostic;
 
@@ -522,13 +524,15 @@ class LayoutQualityAssessor {
 
         // Single-pass overlap detection: sibling + containment counts (notes excluded)
         OverlapResult overlapResult = computeOverlaps(layoutNodes, containmentPairs, includeViolatorIds);
-        int crossingCount = countEdgeCrossings(connections);
+        int crossingCount = countEdgeCrossings(connections, nodes);
         double avgSpacing = computeAverageSpacing(layoutNodes, containmentPairs);
         int alignment = computeAlignmentScore(layoutNodes);
         // Label overlap detection — must precede rating/suggestions
         // Every node by id, notes included: the endpoint boxes that place each drawn line's ends, so a Middle
         // label is scored where Archi draws it.
         Map<String, AssessmentNode> endpointById = nodesById(nodes);
+        ConnectionThroughTitleDetector.Result throughTitleResult = ConnectionThroughTitleDetector.detect(
+                connections, drawnLines(connections, endpointById), layoutNodes, MAX_DESCRIPTIONS);
         LabelOverlapResult labelResult = countLabelOverlaps(connections, layoutNodes, endpointById);
         BoundaryViolationResult boundaryResult = detectBoundaryViolations(layoutNodes, includeViolatorIds);
         PassThroughResult passThroughResult = detectPassThroughs(connections, layoutNodes, includeViolatorIds);
@@ -578,7 +582,7 @@ class LayoutQualityAssessor {
                 connections, passThroughResult.violatorIds(), zigzagResult.violatorIds(),
                 includeViolatorIds);
         EdgeCoincidenceResult edgeCoincidenceResult =
-                countConnectionEdgeCoincidence(connections, layoutNodes, includeViolatorIds);
+                countConnectionEdgeCoincidence(connections, layoutNodes, includeViolatorIds, endpointById);
         HubPortQualityResult hubPortResult =
                 computeHubPortQuality(connections, layoutNodes, includeViolatorIds);
         // R8 Corridor Utilisation (2026-05-03).
@@ -591,7 +595,7 @@ class LayoutQualityAssessor {
         // parallelConnectionGap (2026-05-12).
         // Informational only — does NOT contribute to rating/suggestions.
         ParallelConnectionGapResult parallelGapResult =
-                computeParallelConnectionGap(connections, includeViolatorIds);
+                computeParallelConnectionGap(connections, includeViolatorIds, endpointById);
 
         // Informational detection (label truncation, parent label obscured, image sibling overlap).
         // Hoisted above the rating call — these contribute to layoutRating (parentLabelObscured
@@ -648,7 +652,7 @@ class LayoutQualityAssessor {
                 interiorResult.count(), zigzagResult.count(),
                 edgeCoincidenceResult.count(), hubPortResult.viewAggregate(),
                 hubCrowdingResult.crowded(), nonOrthInteriorResult.count(),
-                throughVisualResult.count(), offFaceParallelResult.count());
+                throughVisualResult.count(), offFaceParallelResult.count(), throughTitleResult.count());
         String rating = ratingResult.rating();
         Map<String, String> ratingBreakdown = ratingResult.breakdown();
         // Built ONCE, here, and read by both consumers below: the prose this call produces and the
@@ -660,7 +664,7 @@ class LayoutQualityAssessor {
                         ownIconOverLabelResult.unmeasuredTitle(),
                         parentLabelResult.unmeasuredParentBand(),
                         throughVisualResult.undrawnCount() > 0,
-                        passThroughResult.undrawnCount() > 0),
+                        passThroughResult.undrawnCount() > 0, throughTitleResult.unmeasured()),
                 connections.size()), viewpoint));
         // The suggestions are built AFTER every detector below has run, not here. They used to be
         // built at this point, which put two thirds of the view's metrics structurally out of reach
@@ -692,6 +696,9 @@ class LayoutQualityAssessor {
         // informational.
         LabelOnForeignLineResult labelOnForeignLineResult =
                 countLabelOnForeignLine(connections, includeViolatorIds, endpointById);
+        // Room between each label and the nearest other connection's line. Informational only.
+        LabelLineClearanceResult labelClearanceResult =
+                measureLabelLineClearance(connections, includeViolatorIds, endpointById);
         // Informational redundant-bendpoint detection (collinear, removable points). No rating
         // impact — pure geometry over each connection's bendpoint array, independent of zigzag.
         // Node-aware overload: excludes router-pinned terminal egress-stub ports (a first/last
@@ -769,6 +776,8 @@ class LayoutQualityAssessor {
                         parallelGapResult.hAxis().narrowGapCount25()),
                 new MetricFinding("connectionThroughNote", "connectionThroughNoteCount",
                         throughVisualResult.count()),
+                new MetricFinding("connectionThroughTitle", "connectionThroughTitleCount",
+                        throughTitleResult.count()),
                 new MetricFinding("connectionGrazesVisual", "connectionGrazesVisualCount",
                         throughVisualResult.grazeCount()),
                 new MetricFinding("redundantBendpoints", "connectionRedundantBendpointCount",
@@ -781,6 +790,8 @@ class LayoutQualityAssessor {
                 new MetricFinding("labelOnGroup", "labelOnGroupCount", labelOnGroupResult.count()),
                 new MetricFinding("labelOnForeignLine", "labelOnForeignLineCount",
                         labelOnForeignLineResult.count()),
+                new MetricFinding("crampedLabels", "crampedLabelCount",
+                        labelClearanceResult.crampedCount()),
                 new MetricFinding("offFaceParallelTerminals", "offFaceParallelTerminalCount",
                         offFaceParallelResult.count()),
                 new MetricFinding("coincidentFacePorts", "coincidentFacePortCount", coincidentPortResult.count()),
@@ -805,14 +816,14 @@ class LayoutQualityAssessor {
         RatingBearingFindings ratingBearingFindings = new RatingBearingFindings(
                 parentLabelResult, labelTruncResult, nonOrthInteriorResult,
                 offFaceParallelResult, throughVisualResult, passThroughResult,
-                hubCrowdingResult);
+                hubCrowdingResult, throughTitleResult);
 
         // The informational metrics that move no rating, each carried so its prose can explain it.
         InformationalFindings informationalFindings = new InformationalFindings(
                 overlapResult, noteOverlapResult, noteOnNoteResult, noteClipResult, imageSiblingResult,
                 overlayIconResult, edgeCoincidenceResult, parallelGapResult, throughVisualResult,
                 redundantBendpointResult, containerFillResult, labelOnNoteResult,
-                labelOnGroupResult, labelOnForeignLineResult, coincidentPortResult);
+                labelOnGroupResult, labelOnForeignLineResult, labelClearanceResult, coincidentPortResult);
 
         List<String> suggestions = generateSuggestions(
                 overlapResult.siblingCount(), crossingCount, avgSpacing, alignment,
@@ -913,6 +924,10 @@ class LayoutQualityAssessor {
             if (!labelOnForeignLineResult.violatorIds().isEmpty()) {
                 violatorIds.put("labelOnForeignLine", labelOnForeignLineResult.violatorIds());
             }
+            // Cramped-label violators are the ids of the connections whose label has another line close by.
+            if (!labelClearanceResult.violatorIds().isEmpty()) {
+                violatorIds.put("crampedLabels", labelClearanceResult.violatorIds());
+            }
             // Note-on-note violators are the ids of the notes lying on another note, each once.
             if (!noteOnNoteResult.violatorIds().isEmpty()) {
                 violatorIds.put("noteOnNoteOverlap", noteOnNoteResult.violatorIds());
@@ -939,6 +954,9 @@ class LayoutQualityAssessor {
             // Off-face parallel-terminal violators are the connection ids hugging a departed face.
             if (!offFaceParallelResult.violatorIds().isEmpty()) {
                 violatorIds.put("offFaceParallelTerminals", offFaceParallelResult.violatorIds());
+            }
+            if (!throughTitleResult.violatorIds().isEmpty()) {
+                violatorIds.put("connectionThroughTitle", throughTitleResult.violatorIds());
             }
             // Coincident-face-port violators are the connection ids sharing a perimeter point.
             if (!coincidentPortResult.violatorIds().isEmpty()) {
@@ -1044,7 +1062,12 @@ class LayoutQualityAssessor {
                 // beside the cross-element count above)
                 passThroughResult.ownEndpointCount(),
                 // Notes lying on another note (informational; no rating impact)
-                noteOnNoteResult.count(), noteOnNoteResult.descriptions());
+                noteOnNoteResult.count(), noteOnNoteResult.descriptions(),
+                // Room between each label and the nearest other line (informational; no rating impact)
+                labelClearanceResult.min(), labelClearanceResult.crampedCount(),
+                labelClearanceResult.descriptions(), labelClearanceResult.byConnection(),
+                // Connections through the text of a container's title (routing Tier 3R, cap good)
+                throughTitleResult.count(), throughTitleResult.descriptions());
     }
 
     /**
@@ -1107,19 +1130,6 @@ class LayoutQualityAssessor {
                                        Set<String> containmentPairs) {
         return containmentPairs.contains(a.id() + ":" + b.id())
                 || containmentPairs.contains(b.id() + ":" + a.id());
-    }
-
-    /**
-     * Collects all descendant IDs for a given node (children, grandchildren, etc.).
-     *
-     * <p>Delegates to {@link RoutingExcludeSets#descendantIds}, which is this walk — plus the
-     * geometric filter that drops a descendant dragged clear of the node it is nested under. Two
-     * definitions of "descendants" in one package is what let the routing exclusion sets stop at
-     * direct children while this class already walked the whole subtree — a disagreement nobody saw
-     * because nothing compared them. One definition cannot disagree with itself.</p>
-     */
-    private Set<String> getDescendantIds(String nodeId, List<AssessmentNode> nodes) {
-        return RoutingExcludeSets.descendantIds(nodeId, nodes);
     }
 
     /**
@@ -1233,19 +1243,17 @@ class LayoutQualityAssessor {
 
     // ---- Edge Crossing Detection (Finding #8: remove sharesEndpoint skip) ----
 
-    int countEdgeCrossings(List<AssessmentConnection> connections) {
-        List<List<double[]>> paths = new ArrayList<>(connections.size());
-        for (AssessmentConnection conn : connections) {
-            paths.add(conn.pathPoints());
-        }
-        return countPathCrossings(paths);
+    /**
+     * Counts the crossings a reader sees: each line runs from box edge to box edge, as Archi draws it
+     * ({@link #clipPathToVisualEdges}). A stored path runs on to the centre of each end box, and a crossing on
+     * that hidden part is on no drawn line. An end box missing from {@code nodes} leaves that end as stored.
+     * {@code auto-route-connections} counts its {@code crossingsBefore} here too.
+     */
+    static int countEdgeCrossings(List<AssessmentConnection> connections, List<AssessmentNode> nodes) {
+        return countPathCrossings(drawnLines(connections, nodesById(nodes)));
     }
 
-    /**
-     * Counts edge crossings among a list of raw path point lists.
-     * Each path is a list of [x, y] points (source center → bendpoints → target center).
-     * Package-visible for use by autoRouteConnections crossing delta.
-     */
+    /** Counts the proper crossings among a list of lines, each a list of [x, y] points. */
     static int countPathCrossings(List<List<double[]>> paths) {
         int count = 0;
         for (int i = 0; i < paths.size(); i++) {
@@ -1536,7 +1544,10 @@ class LayoutQualityAssessor {
          */
         UNDRAWN_PASS_THROUGH("a connection on this view draws no line, its two ends landing on one"
                 + " point (in practice a self-connection with no bendpoints), so it was not tested"
-                + " for passing through an element");
+                + " for passing through an element"),
+        /** This run carries a named container whose title was not measured: no line was tested against it. */
+        UNMEASURED_CONTAINER_TITLE("a container's title could not be measured, so no connection was tested"
+                + " against its text");
 
         /**
          * Why the dimension could not be certified on a run that fired this trigger, phrased as a
@@ -1561,7 +1572,7 @@ class LayoutQualityAssessor {
      * is deliberately distinct from {@code not-checked}), {@link #COVERAGE_PARTIAL} (a detector
      * exists but covers only some failure modes — the rest must be render-verified), or
      * {@link #COVERAGE_NOT_CHECKED} (no detector at all). The declared level is the BASELINE:
-     * {@link #buildCoverageMap(boolean, boolean, boolean, boolean, boolean)} emits it verbatim unless it contextually downgrades a
+     * {@link #buildCoverageMap(boolean, boolean, boolean, boolean, boolean, boolean)} emits it verbatim unless it contextually downgrades a
      * dimension for the current run (e.g. {@code labelOverlaps} → {@code partial} when a label
      * exceeds its hosting segment). To add a partially-covered dimension later and then close it,
      * flip that entry to {@code COVERAGE_CHECKED} once its gaps are covered.</p>
@@ -1627,6 +1638,12 @@ class LayoutQualityAssessor {
         // shown or hidden; a connection that ends on another connection is never collected, as for every
         // connection dimension.
         LABEL_ON_FOREIGN_LINE("labelOnForeignLine", COVERAGE_CHECKED, COVERAGE_NOT_CHECKED,
+                ContextualTrigger.NONE,
+                Applicability.NEEDS_A_CONNECTION),
+        // Another connection's line close beside a label without touching it (informational; no rating
+        // impact). Measured for every shown label against every other collected connection's drawn line, as
+        // LABEL_ON_FOREIGN_LINE is.
+        CRAMPED_LABELS("crampedLabels", COVERAGE_CHECKED, COVERAGE_NOT_CHECKED,
                 ContextualTrigger.NONE,
                 Applicability.NEEDS_A_CONNECTION),
         // Partial by construction, two layers deep: AssessmentCollector guards its label
@@ -1750,6 +1767,10 @@ class LayoutQualityAssessor {
         // whose decoration (if any) is painted at one point and was never tested.
         CONNECTION_THROUGH_NOTE("connectionThroughNote", COVERAGE_CHECKED, COVERAGE_NOT_CHECKED,
                 ContextualTrigger.UNDRAWN_CONNECTION,
+                Applicability.NEEDS_A_CONNECTION),
+        // A connection drawn through the text of a container's title (routing Tier-3R, cap-good).
+        CONNECTION_THROUGH_TITLE("connectionThroughTitle", COVERAGE_CHECKED, COVERAGE_NOT_CHECKED,
+                ContextualTrigger.UNMEASURED_CONTAINER_TITLE,
                 Applicability.NEEDS_A_CONNECTION),
         // A connection grazing a Note/image BORDER — the outer band the through-visual inset
         // discards, including visuals too small to inset (informational; no rating impact).
@@ -1919,7 +1940,7 @@ class LayoutQualityAssessor {
      * {@code not-checked}) verbatim. Insertion order follows the registry. The map is never null
      * and contains exactly one entry per registry dimension (informational only — no rating impact).
      *
-     * <p>Four conditions are contextual. When {@code labelExceedsSegment} is true (this run carries at
+     * <p>These conditions are contextual. When {@code labelExceedsSegment} is true (this run carries at
      * least one connection label wider than its hosting segment), {@code labelOverlaps} is
      * downgraded from its declared {@code checked} to {@code partial}. A label that overruns its
      * segment can crowd a neighbour while still clearing it geometrically, so an overlap count of
@@ -1938,14 +1959,17 @@ class LayoutQualityAssessor {
      * the decoration a decorated one paints at its single point was never compared with a note or
      * an image. When {@code undrawnPassThrough} is true (the pass-through detector met such a
      * connection), {@code connectionPassThroughs} is downgraded: that connection was not tested
-     * for passing through an element. The declared level is the baseline; coverage may only
+     * for passing through an element. When {@code unmeasuredContainerTitle} is true,
+     * {@code connectionThroughTitle} is downgraded: that title was compared with no connection.
+     * The declared level is the baseline; coverage may only
      * downgrade contextually, never silently upgrade.</p>
      */
     static Map<String, String> buildCoverageMap(boolean labelExceedsSegment,
                                                 boolean unmeasuredTitle,
                                                 boolean unmeasuredParentBand,
                                                 boolean undrawnConnection,
-                                                boolean undrawnPassThrough) {
+                                                boolean undrawnPassThrough,
+                                                boolean unmeasuredContainerTitle) {
         // Which run-scoped conditions actually fired. The mapping from a condition to the
         // dimension it downgrades is declared on the dimension itself
         // (CoverageDimension.contextualTrigger), so this loop never names a dimension: adding a
@@ -1966,6 +1990,9 @@ class LayoutQualityAssessor {
         }
         if (undrawnPassThrough) {
             fired.add(ContextualTrigger.UNDRAWN_PASS_THROUGH);
+        }
+        if (unmeasuredContainerTitle) {
+            fired.add(ContextualTrigger.UNMEASURED_CONTAINER_TITLE);
         }
         Map<String, String> coverage = new LinkedHashMap<>();
         for (CoverageDimension dim : CoverageDimension.values()) {
@@ -2498,8 +2525,32 @@ class LayoutQualityAssessor {
                 nonOrthogonalInteriorSegmentCount, connectionThroughNoteCount, 0);
     }
 
+    /** The 23-arg overload for a view on which no connection runs through a container's title. */
+    RatingResult computeRatingWithBreakdown(int overlaps, int crossings,
+                                             double avgSpacing, int alignmentScore,
+                                             int labelOverlapCount, int passThroughCount,
+                                             int coincidentSegments, int nonOrthogonalTerminals,
+                                             int connectionCount, boolean hasGroups,
+                                             int boundaryViolationCount, int parentLabelObscuredCount,
+                                             int offCanvasCount, int labelTruncationCount,
+                                             int interiorTerminationCount, int zigzagCount,
+                                             int connectionEdgeCoincidenceCount,
+                                             double hubPortQualityScore,
+                                             boolean hubNeighbourCrowded,
+                                             int nonOrthogonalInteriorSegmentCount,
+                                             int connectionThroughNoteCount,
+                                             int offFaceParallelTerminalCount) {
+        return computeRatingWithBreakdown(overlaps, crossings, avgSpacing, alignmentScore,
+                labelOverlapCount, passThroughCount, coincidentSegments, nonOrthogonalTerminals,
+                connectionCount, hasGroups, boundaryViolationCount, parentLabelObscuredCount,
+                offCanvasCount, labelTruncationCount, interiorTerminationCount, zigzagCount,
+                connectionEdgeCoincidenceCount, hubPortQualityScore, hubNeighbourCrowded,
+                nonOrthogonalInteriorSegmentCount, connectionThroughNoteCount,
+                offFaceParallelTerminalCount, 0);
+    }
+
     /**
-     * Full rating overload (22-arg) with the off-face parallel-terminal hug count.
+     * Full rating overload (23-arg) with the off-face parallel-terminal hug count.
      *
      * <p>{@code offFaceParallelTerminalCount} adds a routing Tier-2R (cap-fair) breakdown entry on
      * binary presence: a terminal route that departs an element face then runs parallel to and
@@ -2515,6 +2566,9 @@ class LayoutQualityAssessor {
      * spacing not re-routing — the collector's per-hug description already prescribes it. When the
      * count is zero the entry is {@code pass} and the overall rating is unchanged from the 21-arg
      * form.</p>
+     *
+     * <p>{@code connectionThroughTitleCount} adds a Tier-3R (cap-good) entry on presence, beside
+     * {@code connectionThroughNote}: a line through a container's title strikes out a name the reader needs.</p>
      */
     RatingResult computeRatingWithBreakdown(int overlaps, int crossings,
                                              double avgSpacing, int alignmentScore,
@@ -2529,7 +2583,8 @@ class LayoutQualityAssessor {
                                              boolean hubNeighbourCrowded,
                                              int nonOrthogonalInteriorSegmentCount,
                                              int connectionThroughNoteCount,
-                                             int offFaceParallelTerminalCount) {
+                                             int offFaceParallelTerminalCount,
+                                             int connectionThroughTitleCount) {
         Map<String, String> breakdown = new LinkedHashMap<>();
 
         // 1. Overlaps rating (Tier 1L) — binary >0 → poor (sibling overlaps are tier-1L layout-severity)
@@ -2678,6 +2733,7 @@ class LayoutQualityAssessor {
         //     box. A route crossing an element's image therefore also crosses its box: the routing
         //     tier takes the max, so the Tier-1R passThroughs entry dominates — no double penalty.
         breakdown.put("connectionThroughNote", connectionThroughNoteCount == 0 ? "pass" : "good");
+        breakdown.put("connectionThroughTitle", connectionThroughTitleCount == 0 ? "pass" : "good");
 
         // 9. Boundary violations (Tier 1L — promoted: any violation is layout-Tier-1L)
         breakdown.put("boundaryViolations", boundaryViolationCount == 0 ? "pass" : "poor");
@@ -2787,7 +2843,8 @@ class LayoutQualityAssessor {
      *   <li><b>Tier 2R</b> (cap fair=2): M1 nonOrth terminals, nonOrth interior segments,
      *       off-face parallel terminals (binary presence), M4 edge-coincidence (count &lt; EGREGIOUS),
      *       M5 low hub-port quality, labelOverlaps (promoted), labelTruncations (promoted)</li>
-     *   <li><b>Tier 3R</b> (cap good=1): edge crossings, connectionThroughNote (binary presence)</li>
+     *   <li><b>Tier 3R</b> (cap good=1): edge crossings, connectionThroughNote and connectionThroughTitle
+     *       (binary presence)</li>
      * </ul>
      */
     private int computeRoutingTierLevel(Map<String, String> breakdown, int edgeCoincidenceCount) {
@@ -2813,11 +2870,12 @@ class LayoutQualityAssessor {
                 ratingLevel(breakdown.getOrDefault("labelTruncations", "pass"))),
                 ratingLevel(breakdown.getOrDefault("nonOrthogonalInteriorSegments", "pass"))),
                 ratingLevel(breakdown.getOrDefault("offFaceParallelTerminals", "pass")));
-        // Tier 3R (cap good=1): edge crossings and connection-through-note share the band by
-        // Math.max — connectionThroughNote is binary-good, so it nudges routing to good at worst.
-        int tier3 = Math.max(
+        // Tier 3R (cap good=1): edge crossings share the band by Math.max with the two that are
+        // binary-good, so either of those nudges routing to good at worst.
+        int tier3 = Math.max(Math.max(
                 ratingLevel(breakdown.getOrDefault("edgeCrossings", "pass")),
-                ratingLevel(breakdown.getOrDefault("connectionThroughNote", "pass")));
+                ratingLevel(breakdown.getOrDefault("connectionThroughNote", "pass"))),
+                ratingLevel(breakdown.getOrDefault("connectionThroughTitle", "pass")));
 
         int level = tier1;
         level = Math.max(level, Math.min(tier2, 2));
@@ -3041,8 +3099,8 @@ class LayoutQualityAssessor {
      * the face. The terminal and its trunk are read where Archi draws them
      * ({@link AssessmentConnection#drawnPathPoints()}), not from the half-pixel analysis blend the other
      * detectors use, so the verdict matches the router's whole-pixel routes to the pixel. A route with a
-     * single bendpoint is judged with the other element's centre as its trunk end, the direction Archi
-     * draws that segment in.
+     * single bendpoint is judged with the other element's whole-pixel centre as its trunk end, the
+     * point Archi draws that segment toward ({@link #trunkEnd}).
      *
      * <p>Per connection (a route hugging a face at either terminal counts once); each offending
      * terminal contributes one description, so a both-ends offender yields one count and two
@@ -3109,12 +3167,13 @@ class LayoutQualityAssessor {
             // The remedy clause re-runs the router's lift search, so it is built only for a
             // description that will be kept; past the cap a hug still counts and names its violator.
             // Source terminal: center=path[0], first bendpoint=path[1], trunk=path[1]→path[2].
-            String srcDesc = describeOffFaceParallelTerminal(conn, path.get(1), path.get(2), source,
+            String srcDesc = describeOffFaceParallelTerminal(conn, path.get(1),
+                    trunkEnd(path, 2, target), source,
                     "source", corridorContext, descriptions.size() < MAX_DESCRIPTIONS);
             // Target terminal: center=path[last], first bendpoint=path[last-1], trunk=path[last-1]→path[last-2].
             int keptBefore = descriptions.size() + (srcDesc != null ? 1 : 0);
-            String tgtDesc = describeOffFaceParallelTerminal(conn, path.get(last - 1), path.get(last - 2),
-                    target, "target", corridorContext, keptBefore < MAX_DESCRIPTIONS);
+            String tgtDesc = describeOffFaceParallelTerminal(conn, path.get(last - 1),
+                    trunkEnd(path, last - 2, source), target, "target", corridorContext, keptBefore < MAX_DESCRIPTIONS);
 
             if (srcDesc != null || tgtDesc != null) {
                 count++;
@@ -3130,6 +3189,21 @@ class LayoutQualityAssessor {
             }
         }
         return new OffFaceParallelTerminalResult(count, descriptions, violatorIds);
+    }
+
+    /**
+     * The path point the hug verdict reads as the far end of a terminal's first exterior segment.
+     * On a route with a single bendpoint that point is the {@code other} element's centre, which the
+     * path carries exactly and Archi draws toward in whole pixels, so on an odd-sized element the
+     * path's own point is half a pixel off the drawn one — enough to cross the parallel tolerance the
+     * router decides by. The path itself is left alone: rated detectors read it too.
+     */
+    private static double[] trunkEnd(List<double[]> path, int index, AssessmentNode other) {
+        if (path.size() != 3 || other == null) {
+            return path.get(index);
+        }
+        return new double[] {(int) other.x() + (int) other.width() / 2,
+                (int) other.y() + (int) other.height() / 2};
     }
 
     /**
@@ -3238,6 +3312,8 @@ class LayoutQualityAssessor {
         private final List<AssessmentConnection> connections;
         private final List<AssessmentNode> allNodes;
         private final Map<String, AssessmentNode> nodeById = new HashMap<>();
+        /** Over every node, notes included: a note nested in a box travels with it. */
+        private final RoutingExcludeSets.SubtreeIndex subtrees;
         private boolean preGateComputed;
         private Double preGateGap;
 
@@ -3249,6 +3325,7 @@ class LayoutQualityAssessor {
             if (noteNodes != null) all.addAll(noteNodes);
             all.removeIf(Objects::isNull);
             this.allNodes = all;
+            this.subtrees = RoutingExcludeSets.subtreeIndex(all);
             for (AssessmentNode n : all) {
                 nodeById.put(n.id(), n);
             }
@@ -3295,6 +3372,17 @@ class LayoutQualityAssessor {
             String targetId, List<EgressBox> edgeBoxes, List<EgressBox> tier1Boxes,
             List<EgressRun> runs) {}
 
+    /**
+     * What a search for a single corridor-opening move found: the element and distance to print, or
+     * no move ({@code px} 0). {@code obstructed} then says why there is none — true when some distance
+     * would have opened the corridor but collided or left the container, false when none opens it.
+     */
+    private record OpeningMove(String nodeId, int px, boolean obstructed) {
+        boolean found() {
+            return px > 0;
+        }
+    }
+
     /** The nearest thing bounding a hug's corridor on the push side. */
     private record CorridorBound(String nodeId, String connectionId, double distance) {}
 
@@ -3337,7 +3425,7 @@ class LayoutQualityAssessor {
      * <li>Otherwise the corridor is layout-bound: the clause names the nearest push-side bound and, if
      * moving a single element straight away from the face lets the search succeed, the element and the
      * smallest such move ({@link #smallestOpeningMove}). It never prints a move the search did not
-     * find.</li>
+     * find, nor one that would push a box into another or out of its container.</li>
      * </ol>
      * A hug whose stored route cannot be put in the router's shape gets the deferred clause unless the
      * view-wide pre-gate fires: the assessor has no basis to claim re-routing cannot clear it.
@@ -3389,47 +3477,37 @@ class LayoutQualityAssessor {
         }
         String boundText = "; no lift the router can make clears it — the corridor beside it is bounded "
                 + "by " + describeBound(bound, context) + " " + fmt1(bound.distance()) + "px from the face";
-        String lowerBound = " and re-route, then re-assess — the move is a lower bound, not a promise.";
-        Map.Entry<String, Integer> move = smallestOpeningMove(hug, elem, context);
-        Integer ownMove = smallestOwnMove(hug, elem, context);
-        String ownContainer = containerNote(elem, context);
-        if (move == null) {
-            if (ownMove != null) {
-                return boundText + ", and moving any other one element will not open it, so move this "
-                        + "element at least " + ownMove + "px " + towardWord(face)
-                        + (ownContainer != null ? " (" + ownContainer + ")" : "") + spread + lowerBound;
+        String lowerBound = " and re-route, then re-assess — the move is a lower bound, not a promise: "
+                + "only that exact distance was checked against the other boxes, connections attached to a "
+                + "moved box are not re-routed, and a container's title band is not modelled.";
+        OpeningMove move = smallestOpeningMove(hug, elem, context);
+        OpeningMove ownMove = smallestOwnMove(hug, elem, context);
+        if (!move.found()) {
+            if (ownMove.found()) {
+                return boundText + (move.obstructed()
+                        ? ", and every move of another element that would open it hits another box, leaves "
+                                + "its container or crosses the canvas edge"
+                        : ", and moving any other one element will not open it")
+                        + ", so move this element at least " + ownMove.px() + "px " + towardWord(face)
+                        + spread + lowerBound;
             }
-            return boundText + ", and moving any one element will not open it on its own — widen the "
-                    + "corridor (increase element spacing on that side)" + spread + " and re-route.";
+            return boundText + (move.obstructed() || ownMove.obstructed()
+                    ? ", and every single-element move that would open it hits another box, leaves its "
+                            + "container or crosses the canvas edge"
+                    : ", and moving any one element will not open it on its own")
+                    + " — widen the corridor (increase element spacing on that side)" + spread
+                    + " and re-route.";
         }
-        AssessmentNode mover = context.nodeById.get(move.getKey());
-        String moverText = Objects.equals(move.getKey(), bound.nodeId()) ? "it" : nodeLabel(mover);
+        String moverText = Objects.equals(move.nodeId(), bound.nodeId())
+                ? "it" : nodeLabel(context.nodeById.get(move.nodeId()));
         StringBuilder sb = new StringBuilder(boundText)
-                .append(", so move ").append(moverText).append(" at least ").append(move.getValue())
+                .append(", so move ").append(moverText).append(" at least ").append(move.px())
                 .append("px ").append(awayWord(face));
-        String moverContainer = containerNote(mover, context);
-        if (moverContainer != null) {
-            sb.append(" (").append(moverContainer).append(')');
-        }
-        if (ownMove != null) {
-            sb.append(", or move this element at least ").append(ownMove).append("px ")
+        if (ownMove.found()) {
+            sb.append(", or move this element at least ").append(ownMove.px()).append("px ")
                     .append(towardWord(face));
-            if (ownContainer != null) {
-                sb.append(" (").append(ownContainer).append(')');
-            }
         }
         return sb.append(spread).append(lowerBound).toString();
-    }
-
-    /**
-     * {@code it sits inside '<container>' — that container may need to grow to take the move} for a
-     * node with an enclosing object on the view, else null.
-     */
-    private static String containerNote(AssessmentNode n, OffFaceCorridorContext context) {
-        if (n == null || n.parentId() == null) return null;
-        AssessmentNode parent = context.nodeById.get(n.parentId());
-        if (parent == null) return null;
-        return "it sits inside " + nodeLabel(parent) + " — that container may need to grow to take the move";
     }
 
     /**
@@ -3593,7 +3671,7 @@ class LayoutQualityAssessor {
             if (endId == null) continue;
             exclude.add(endId);
             exclude.addAll(RoutingExcludeSets.ancestorIds(endId, context.nodeById));
-            exclude.addAll(RoutingExcludeSets.descendantIds(endId, context.allNodes));
+            exclude.addAll(context.subtrees.descendantIds(endId));
         }
         List<EgressBox> tier1Boxes = new ArrayList<>();
         boolean anyTier1 = false;
@@ -3793,12 +3871,13 @@ class LayoutQualityAssessor {
      * The first push-side rectangle (nearest first, the hug's own element and the objects enclosing it
      * excluded) that, moved straight away from the face by some whole number of px up to
      * {@link #EGRESS_MAX_LIFT_PX} — together with whatever it encloses — lets
-     * {@link #mirroredEgressLift} find a lift, with the smallest such move. Null when no single
-     * rectangle move does. Candidates are every non-container rectangle on the push side that overlaps
+     * {@link #mirroredEgressLift} find a lift without colliding ({@link #moveIsClear}), with the
+     * smallest such move. A rectangle whose every opening move is obstructed gives way to the next
+     * one. Candidates are every non-container rectangle on the push side that overlaps
      * the span at all (one overlapping by less than {@link #EGRESS_MIN_OVERLAP_PX} can still block the
      * lifted route by the pass-through rule), less any without an id, which cannot be named.
      */
-    private Map.Entry<String, Integer> smallestOpeningMove(EgressHug h, AssessmentNode elem,
+    private OpeningMove smallestOpeningMove(EgressHug h, AssessmentNode elem,
             OffFaceCorridorContext context) {
         Set<String> enclosing = RoutingExcludeSets.ancestorIds(elem.id(), context.nodeById);
         List<EgressBox> candidates = new ArrayList<>();
@@ -3809,34 +3888,36 @@ class LayoutQualityAssessor {
             EgressBox b = egressBox(n);
             if (pushSideEdgeDistance(h, b) >= 0) candidates.add(b);
         }
-        candidates.sort(Comparator.comparingDouble((EgressBox b) -> pushSideEdgeDistance(h, b))
-                .thenComparing(EgressBox::id));
+        candidates.sort(Comparator.comparingDouble((EgressBox b) -> pushSideEdgeDistance(h, b)));
+        boolean obstructed = false;
         for (EgressBox b : candidates) {
-            Set<String> moved = new HashSet<>(RoutingExcludeSets.descendantIds(b.id(), context.allNodes));
-            moved.add(b.id());
+            Set<String> moved = context.subtrees.subtreeIds(b.id());
             for (int delta = 1; delta <= EGRESS_MAX_LIFT_PX; delta++) {
                 double shift = h.away() * delta;
                 EgressHug shifted = new EgressHug(h.horizontalFace(), h.faceLine(), h.away(),
                         h.spanLow(), h.spanHigh(), h.route(), h.termIdx(), h.cornerIdx(), h.sourceId(),
                         h.targetId(), shiftBoxes(h.edgeBoxes(), moved, shift, h.horizontalFace()),
                         shiftBoxes(h.tier1Boxes(), moved, shift, h.horizontalFace()), h.runs());
-                if (mirroredEgressLift(shifted) != null) {
-                    return Map.entry(b.id(), delta);
+                if (mirroredEgressLift(shifted) == null) continue;
+                if (moveIsClear(context, b.id(), moved, shift, h.horizontalFace())) {
+                    return new OpeningMove(b.id(), delta, false);
                 }
+                obstructed = true;
             }
         }
-        return null;
+        return new OpeningMove(null, 0, obstructed);
     }
 
     /**
      * The smallest whole-px move of the hug's own element (with whatever it encloses, and the hug's
      * terminal and trunk, which ride on its face) straight away from the corridor after which
-     * {@link #mirroredEgressLift} finds a lift; null when none up to {@link #EGRESS_MAX_LIFT_PX} does.
+     * {@link #mirroredEgressLift} finds a lift and which collides with nothing ({@link #moveIsClear});
+     * no move when none up to {@link #EGRESS_MAX_LIFT_PX} does both.
      */
-    private static Integer smallestOwnMove(EgressHug h, AssessmentNode elem, OffFaceCorridorContext context) {
-        Set<String> moved = new HashSet<>(RoutingExcludeSets.descendantIds(elem.id(), context.allNodes));
-        moved.add(elem.id());
+    private static OpeningMove smallestOwnMove(EgressHug h, AssessmentNode elem, OffFaceCorridorContext context) {
+        Set<String> moved = context.subtrees.subtreeIds(elem.id());
         int axis = h.horizontalFace() ? 1 : 0;
+        boolean obstructed = false;
         for (int delta = 1; delta <= EGRESS_MAX_LIFT_PX; delta++) {
             double shift = -h.away() * delta;
             List<double[]> route = new ArrayList<>(h.route());
@@ -3849,11 +3930,70 @@ class LayoutQualityAssessor {
                     h.spanLow(), h.spanHigh(), route, h.termIdx(), h.cornerIdx(), h.sourceId(),
                     h.targetId(), shiftBoxes(h.edgeBoxes(), moved, shift, h.horizontalFace()),
                     shiftBoxes(h.tier1Boxes(), moved, shift, h.horizontalFace()), h.runs());
-            if (mirroredEgressLift(shifted) != null) {
-                return delta;
+            if (mirroredEgressLift(shifted) == null) continue;
+            if (moveIsClear(context, elem.id(), moved, shift, h.horizontalFace())) {
+                return new OpeningMove(elem.id(), delta, false);
+            }
+            obstructed = true;
+        }
+        return new OpeningMove(null, 0, obstructed);
+    }
+
+    /**
+     * Whether shifting {@code moved} — {@code moverId} and everything nested in it — by {@code shift}
+     * px along the face normal leaves the view no more overlapped than it was and the mover no further
+     * out of its direct container, and takes no box over the canvas's top or left edge. An overlap or an
+     * overhang that is there already does not obstruct a move, nor does a box already past the edge;
+     * making an overlap or overhang larger does. Notes count as boxes, since a box moved onto a note covers it.
+     *
+     * <p>The mover's own enclosing objects are not boxes it can hit, whatever their rectangles. A
+     * container's title band is not modelled, so a move may still slide a child under the title.</p>
+     */
+    private static boolean moveIsClear(OffFaceCorridorContext context, String moverId, Set<String> moved,
+            double shift, boolean horizontalFace) {
+        double dx = horizontalFace ? 0 : shift;
+        double dy = horizontalFace ? shift : 0;
+        AssessmentNode mover = context.nodeById.get(moverId);
+        AssessmentNode container = mover == null ? null : context.nodeById.get(mover.parentId());
+        if (container != null && sharedArea(mover, dx, dy, container)
+                < sharedArea(mover, 0, 0, container) - AREA_NOISE_PX2) {
+            return false;
+        }
+        Set<String> enclosing = new HashSet<>();
+        for (AssessmentNode at = container; at != null && enclosing.add(at.id());) {
+            at = context.nodeById.get(at.parentId());
+        }
+        List<AssessmentNode> parts = new ArrayList<>();
+        for (AssessmentNode n : context.allNodes) {
+            if (!moved.contains(n.id())) continue;
+            if (n.x() >= 0 && n.x() + dx < 0 || n.y() >= 0 && n.y() + dy < 0) {
+                return false;
+            }
+            parts.add(n);
+        }
+        for (AssessmentNode other : context.allNodes) {
+            if (moved.contains(other.id()) || enclosing.contains(other.id())) continue;
+            for (AssessmentNode part : parts) {
+                if (sharedArea(part, dx, dy, other) > sharedArea(part, 0, 0, other) + AREA_NOISE_PX2) {
+                    return false;
+                }
             }
         }
-        return null;
+        return true;
+    }
+
+    /** Floating-point noise in a shared area on fractional bounds; far below any real change of a pixel. */
+    private static final double AREA_NOISE_PX2 = 1e-6;
+
+    /** The area {@code a}, shifted by ({@code dx}, {@code dy}), has in common with {@code b}; 0 when they only touch. */
+    private static double sharedArea(AssessmentNode a, double dx, double dy, AssessmentNode b) {
+        double x = a.x() + dx;
+        double y = a.y() + dy;
+        if (!OverlapResolver.rectsOverlap(x, y, a.width(), a.height(), b.x(), b.y(), b.width(), b.height())) {
+            return 0;
+        }
+        return (Math.min(x + a.width(), b.x() + b.width()) - Math.max(x, b.x()))
+                * (Math.min(y + a.height(), b.y() + b.height()) - Math.max(y, b.y()));
     }
 
     private static List<EgressBox> shiftBoxes(List<EgressBox> boxes, Set<String> ids, double shift,
@@ -4686,27 +4826,35 @@ class LayoutQualityAssessor {
      *       {@link #EDGE_COINCIDENCE_MIN_OVERLAP_PX}.</li>
      *   <li>Vertical: symmetric (any element with LEFT/RIGHT edges).</li>
      * </ul>
-     * Includes the connection's own source/target faces — perpendicular terminal segments
+     * Measured on the line Archi draws: the bendpoints as rendered, between ends moved from the
+     * element centres to where the orthogonal anchor attaches them. The stretch between a centre and
+     * the face is never drawn, and on an element with nested children it can run along a child's edge.
+     *
+     * <p>Includes the connection's own source/target faces — perpendicular terminal segments
      * are silent by construction (orientation mismatch in classification at lines above), so
      * any flag against source/target is a real parallel-coincident defect. Distinct from
-     * {@code coincidentSegmentCount}, which is connection-vs-connection.
+     * {@code coincidentSegmentCount}, which is connection-vs-connection.</p>
      *
      * <p>Spec live example: connection {@code id-74e3ee1e02a84721a3db682cb1b6fb24} (API Mgmt →
      * Internet Banking) horizontal segment at y=150 vs Internet Banking BOTTOM at y=148 (gap
      * 2px). Internet Banking IS the connection's target — under the post-removal rule
      * (2026-04-27), this is in scope. Tier 2R severity (cap fair).</p>
+     *
+     * @param endpointById every node a connection can end on, notes included
      */
     EdgeCoincidenceResult countConnectionEdgeCoincidence(
             List<AssessmentConnection> connections, List<AssessmentNode> layoutNodes,
-            boolean collectViolatorIds) {
+            boolean collectViolatorIds, Map<String, AssessmentNode> endpointById) {
         int count = 0;
         int grazedElementCount = 0;
         List<String> descriptions = new ArrayList<>();
         Set<String> violatorIds = collectViolatorIds ? new HashSet<>() : Set.of();
         Set<String> grazedElementIds = collectViolatorIds ? new HashSet<>() : Set.of();
         for (AssessmentConnection conn : connections) {
-            List<double[]> path = conn.pathPoints();
+            List<double[]> path = conn.drawnPathPoints();
             if (path.size() < 2) continue;
+            path = LabelAnchor.drawnPoints(path, rectOf(endpointById.get(conn.sourceNodeId())),
+                    rectOf(endpointById.get(conn.targetNodeId())));
             // Rating-bearing legacy tally: count++ / violatorIds.add(conn.id()) fire AT MOST ONCE
             // per connection (the first graze), guarded by legacyFlagged. The enumeration below no
             // longer breaks, so it walks every segment/element and records EACH grazed element —
@@ -5447,14 +5595,22 @@ class LayoutQualityAssessor {
     /** Combined V (axis 0) + H (axis 1) result for {@link #computeParallelConnectionGap}. */
     record ParallelConnectionGapResult(ParallelConnectionGapAxis vAxis, ParallelConnectionGapAxis hAxis) {}
 
-    /** Internal: one axis-aligned segment extracted from a connection's pathPoints. */
+    /** Internal: one axis-aligned segment extracted from a connection's polyline. */
     private record ParallelGapSegment(int axis, double fixedCoord, double spanLow, double spanHigh,
                                        String connectionId) {}
 
     /**
      * Computes the parallelConnectionGap metric family (2026-05-12).
      *
-     * <p>For each axis (V primary, H secondary): classify each bendpoint-pair segment
+     * <p>Each connection is measured as Archi draws it: the whole-pixel bendpoints
+     * ({@link AssessmentConnection#drawnPathPoints()}) between ends moved from the element centres to where
+     * they attach ({@link LabelAnchor#drawnPoints}). Centre to centre, an end stub into a face is a diagonal
+     * and so is a line with no bendpoints between boxes whose centres are not level, so neither was measured,
+     * though that is where arrivals on one face sit closest; and the stretch inside an element, which is
+     * not drawn, was. The router keeps its own figure over the bendpoints alone
+     * ({@link OffFaceCorridorContext#preGateGap()}).</p>
+     *
+     * <p>For each axis (V primary, H secondary): classify each pair of consecutive drawn points
      * as V (Δx &lt; {@link #PARALLEL_GAP_AXIS_TOLERANCE_PX}, Δy ≥ tolerance) or H
      * (Δy &lt; tolerance, Δx ≥ tolerance), drop zero-length and diagonal pairs.
      * For each segment, find the nearest co-axial parallel segment whose span overlaps
@@ -5477,14 +5633,20 @@ class LayoutQualityAssessor {
      * views below the floor as poor regardless of agent improvements. Rating-tying is
      * deferred until the routing-pipeline narrow-corridor floor closure ships.</p>
      *
+     * @param endpointById each endpoint's box by id; an end whose id it does not hold (one attached to another
+     *                     connection) stays where the path puts it
      * @see #computeR8CorridorUtilisation closest sibling metric
      */
-    ParallelConnectionGapResult computeParallelConnectionGap(
-            List<AssessmentConnection> connections, boolean includeViolatorIds) {
+    ParallelConnectionGapResult computeParallelConnectionGap(List<AssessmentConnection> connections,
+            boolean includeViolatorIds, Map<String, AssessmentNode> endpointById) {
         List<ParallelGapSegment> vSegs = new ArrayList<>();
         List<ParallelGapSegment> hSegs = new ArrayList<>();
         for (AssessmentConnection conn : connections) {
-            extractParallelGapSegments(conn, vSegs, hSegs);
+            List<double[]> path = conn.drawnPathPoints();
+            if (path == null) continue;
+            extractParallelGapSegments(conn.id(), LabelAnchor.drawnPoints(path,
+                    rectOf(endpointById.get(conn.sourceNodeId())), rectOf(endpointById.get(conn.targetNodeId()))),
+                    vSegs, hSegs);
         }
         ParallelConnectionGapAxis vAxis = computeAxisAggregates(vSegs, includeViolatorIds);
         ParallelConnectionGapAxis hAxis = computeAxisAggregates(hSegs, includeViolatorIds);
@@ -5497,13 +5659,6 @@ class LayoutQualityAssessor {
      * tolerance and append to the appropriate per-axis list. Diagonal and zero-length
      * pairs are dropped.
      */
-    private void extractParallelGapSegments(AssessmentConnection conn,
-                                             List<ParallelGapSegment> vSegs,
-                                             List<ParallelGapSegment> hSegs) {
-        extractParallelGapSegments(conn.id(), conn.pathPoints(), vSegs, hSegs);
-    }
-
-    /** As {@link #extractParallelGapSegments(AssessmentConnection, List, List)}, over any polyline. */
     private void extractParallelGapSegments(String connectionId, List<double[]> path,
                                              List<ParallelGapSegment> vSegs,
                                              List<ParallelGapSegment> hSegs) {
@@ -5712,6 +5867,7 @@ class LayoutQualityAssessor {
         for (AssessmentNode node : nodes) {
             nodeMap.put(node.id(), node);
         }
+        RoutingExcludeSets.SubtreeIndex subtrees = RoutingExcludeSets.subtreeIndex(nodes);
 
         List<String> descriptions = new ArrayList<>();
         int crossElementCount = 0;
@@ -5736,8 +5892,8 @@ class LayoutQualityAssessor {
             // A descendant dragged clear of its endpoint is not contained, so that sentence does
             // not cover it and it counts like any other element — the same node detectBoundaryViolations
             // already reports as escaped.
-            excludeIds.addAll(getDescendantIds(conn.sourceNodeId(), nodes));
-            excludeIds.addAll(getDescendantIds(conn.targetNodeId(), nodes));
+            excludeIds.addAll(subtrees.descendantIds(conn.sourceNodeId()));
+            excludeIds.addAll(subtrees.descendantIds(conn.targetNodeId()));
 
             // Clip path from element centers to element edges (visual fidelity)
             List<double[]> clippedPath = clipPathToVisualEdges(
@@ -5879,6 +6035,7 @@ class LayoutQualityAssessor {
         for (AssessmentNode node : layoutNodes) {
             nodeMap.put(node.id(), node);
         }
+        RoutingExcludeSets.SubtreeIndex subtrees = RoutingExcludeSets.subtreeIndex(layoutNodes);
 
         int count = 0;
         List<String> descriptions = new ArrayList<>();
@@ -5928,8 +6085,8 @@ class LayoutQualityAssessor {
             excludeIds.add(conn.targetNodeId());
             excludeIds.addAll(getAncestorIds(conn.sourceNodeId(), nodeMap));
             excludeIds.addAll(getAncestorIds(conn.targetNodeId(), nodeMap));
-            excludeIds.addAll(getDescendantIds(conn.sourceNodeId(), layoutNodes));
-            excludeIds.addAll(getDescendantIds(conn.targetNodeId(), layoutNodes));
+            excludeIds.addAll(subtrees.descendantIds(conn.sourceNodeId()));
+            excludeIds.addAll(subtrees.descendantIds(conn.targetNodeId()));
             for (AssessmentNode node : layoutNodes) {
                 if (node.imagePath() == null || node.isContainer() || excludeIds.contains(node.id())) {
                     continue;
@@ -6092,7 +6249,7 @@ class LayoutQualityAssessor {
      * Clips path endpoints from element centres to where Archi's orthogonal anchor attaches
      * them — see {@link GeometryUtils#clipPathToRectEdges}.
      */
-    List<double[]> clipPathToVisualEdges(List<double[]> path,
+    static List<double[]> clipPathToVisualEdges(List<double[]> path,
                                           AssessmentNode srcNode,
                                           AssessmentNode tgtNode) {
         return GeometryUtils.clipPathToRectEdges(path, rectOf(srcNode), rectOf(tgtNode));
@@ -6154,21 +6311,11 @@ class LayoutQualityAssessor {
     static final double LABEL_CHAR_WIDTH = LabelBoxEstimate.CHAR_WIDTH;
     /** Estimated character height in pixels; see {@link LabelBoxEstimate#CHAR_HEIGHT}. */
     static final double LABEL_CHAR_HEIGHT = LabelBoxEstimate.CHAR_HEIGHT;
-    /** Horizontal padding around label text; see {@link LabelBoxEstimate#PADDING_X}. */
-    static final double LABEL_PADDING_X = LabelBoxEstimate.PADDING_X;
     /** Vertical padding around label text; see {@link LabelBoxEstimate#PADDING_Y}. */
     static final double LABEL_PADDING_Y = LabelBoxEstimate.PADDING_Y;
-    /**
-     * Render-calibration factor for connection-label glyph width; see
-     * {@link LabelBoxEstimate#RENDER_WIDTH_FACTOR}, which states the evidence and the rule: applied
-     * wherever a label is scored (this assessor and the label optimizer), omitted wherever space is
-     * reserved (the router's label-clearance path shift, ELK edge-label spacing, hub sizing).
-     */
-    static final double LABEL_RENDER_WIDTH_FACTOR = LabelBoxEstimate.RENDER_WIDTH_FACTOR;
-    /** Inset margin applied to label bounds before overlap checks.
-     *  Labels must overlap by at least this much on each side to count.
-     *  Prevents false positives from estimated bounding boxes barely touching. */
-    static final double LABEL_OVERLAP_INSET = 10.0;
+    /** Inset margin applied to each label-box edge whose place depends on the estimated label size, before
+     *  overlap checks. The rule is {@link LabelInset}, shared with the label optimizer. */
+    static final double LABEL_OVERLAP_INSET = LabelInset.INSET;
 
     /** Proximity threshold in pixels for label-to-element and label-to-label near-miss detection.
      *  Labels within this distance of an element or another label (but not technically overlapping
@@ -6229,7 +6376,17 @@ class LayoutQualityAssessor {
      *  the label optimizer does not mirror it. */
     static final double LABEL_OWN_ENDPOINT_JUNCTION_OVERLAP_FRACTION = 0.05;
 
-    record LabelBounds(double x, double y, double width, double height, String connectionId) {}
+    /**
+     * A connection label's estimated box, and the edges of it that do not depend on the label's size
+     * ({@link LabelInset} mask): where a Source or Target label's text starts, none for a Middle label.
+     */
+    record LabelBounds(double x, double y, double width, double height, String connectionId, int anchoredEdges) {
+
+        /** A box with no anchored edge: a Middle label, centred on its point. */
+        LabelBounds(double x, double y, double width, double height, String connectionId) {
+            this(x, y, width, height, connectionId, LabelInset.NONE);
+        }
+    }
 
     record LabelOverlapResult(int count, List<String> descriptions, int shortSegmentCount) {
         /** Backward-compatible constructor without shortSegmentCount. */
@@ -6256,6 +6413,16 @@ class LayoutQualityAssessor {
      * lies on another connection's line, surfaced only when violator collection is requested.
      */
     record LabelOnForeignLineResult(int count, List<String> descriptions, Set<String> violatorIds) {}
+
+    /**
+     * The room between each connection label and the nearest other connection's line. Informational only.
+     *
+     * @param min          the smallest distance on the view in px, or null when nothing was measured
+     * @param crampedCount labels under {@link LabelLineClearance#LEGIBLE_PX} that do not lie on another line
+     * @param byConnection each label's distance by connection id, or null when violator ids were not requested
+     */
+    record LabelLineClearanceResult(Double min, int crampedCount, List<String> descriptions,
+                                    Set<String> violatorIds, Map<String, Double> byConnection) {}
 
     /**
      * Estimates the bounding box of a connection label with no endpoint boxes: each end of the drawn line
@@ -6287,9 +6454,9 @@ class LayoutQualityAssessor {
             return null;
         }
 
-        // The render-calibrated box, the one the label optimizer scores (see LabelBoxEstimate).
+        // The drawn size, the one the label optimizer scores (see LabelBoxEstimate).
         double labelWidth = LabelBoxEstimate.renderedWidth(label);
-        double labelHeight = LabelBoxEstimate.HEIGHT;
+        double labelHeight = LabelBoxEstimate.RENDERED_HEIGHT;
 
         // Compute total path length
         double totalLength = 0;
@@ -6308,7 +6475,8 @@ class LayoutQualityAssessor {
             boolean targetEnd = conn.textPosition() == 2;
             double[] box = LabelAnchor.endpointLabelBox(drawn, targetEnd, rectOf(targetEnd ? target : source),
                     labelWidth, labelHeight);
-            return new LabelBounds(box[0], box[1], box[2], box[3], conn.id());
+            return new LabelBounds(box[0], box[1], box[2], box[3], conn.id(),
+                    LabelAnchor.endpointAnchoredEdges(drawn, targetEnd, rectOf(targetEnd ? target : source)));
         }
         double[] anchor = LabelAnchor.middlePoint(drawn);
 
@@ -6382,6 +6550,7 @@ class LayoutQualityAssessor {
             nodeMap.put(node.id(), node);
         }
 
+        RoutingExcludeSets.SubtreeIndex subtrees = RoutingExcludeSets.subtreeIndex(nodes);
         // Build per-connection exclusion sets: source, target, ancestors, descendants
         // (same logic as detectPassThroughs — labels naturally sit within ancestor groups)
         Map<String, Set<String>> connExcludeMap = new HashMap<>();
@@ -6391,8 +6560,8 @@ class LayoutQualityAssessor {
             excludeIds.add(conn.targetNodeId());
             excludeIds.addAll(getAncestorIds(conn.sourceNodeId(), nodeMap));
             excludeIds.addAll(getAncestorIds(conn.targetNodeId(), nodeMap));
-            excludeIds.addAll(getDescendantIds(conn.sourceNodeId(), nodes));
-            excludeIds.addAll(getDescendantIds(conn.targetNodeId(), nodes));
+            excludeIds.addAll(subtrees.descendantIds(conn.sourceNodeId()));
+            excludeIds.addAll(subtrees.descendantIds(conn.targetNodeId()));
             connExcludeMap.put(conn.id(), excludeIds);
         }
 
@@ -6422,12 +6591,13 @@ class LayoutQualityAssessor {
             }
         }
 
-        // Check label-label overlaps and near-misses (apply inset to both labels)
+        // Check label-label overlaps and near-misses. The optimizer places labels in another order, so the pair
+        // test must give the same answer whichever label comes first.
         for (int i = 0; i < allLabels.size(); i++) {
             for (int j = i + 1; j < allLabels.size(); j++) {
                 LabelBounds a = allLabels.get(i);
                 LabelBounds b = allLabels.get(j);
-                if (insetRectOverlap(a, b.x(), b.y(), b.width(), b.height())) {
+                if (labelsOverlap(a, b)) {
                     count++;
                     if (descriptions.size() < MAX_DESCRIPTIONS) {
                         descriptions.add("Label on connection '" + a.connectionId()
@@ -6451,7 +6621,7 @@ class LayoutQualityAssessor {
         // sits over the endpoint body — i.e. the text is genuinely on the box, not merely near it. A
         // label that fits its inter-box gap overlaps 0%; one only lightly wider stays below the bar.
         // Counted at most ONCE per label (a Middle label bleeding onto both neighbours is one problem),
-        // naming the more-overlapped endpoint. Reuses the render-calibrated LabelBounds. Ordered after
+        // naming the more-overlapped endpoint. Reuses the drawn LabelBounds. Ordered after
         // the third-party/label descriptions so the more actionable ones keep priority within MAX_DESCRIPTIONS.
         Map<String, AssessmentConnection> connById = new HashMap<>();
         for (AssessmentConnection conn : connections) {
@@ -6521,8 +6691,7 @@ class LayoutQualityAssessor {
             List<double[]> path = conn.pathPoints();
             if (path.size() < 2) continue;
 
-            // Intentionally the render-calibrated width (LabelBounds carries the LABEL_RENDER_WIDTH_FACTOR
-            // value): the "exceeds segment length" guidance must judge whether the *rendered* glyph fits the
+            // Intentionally the width the label is drawn with (LabelBoxEstimate.renderedWidth): the "exceeds segment length" guidance must judge whether the *rendered* glyph fits the
             // hosting segment, so it shares the same width yardstick as the overlap detection above. The
             // segment is found from textPosition, not from the box: an applied "Label Offset" moves the drawn
             // box (which the vertical-host test below scores) but not its width or the segment it hangs from.
@@ -6580,7 +6749,7 @@ class LayoutQualityAssessor {
      * scoring node set, which excludes notes. This is the dedicated, informational arm.
      *
      * <p>Geometry reuses the shipped label-overlap primitive verbatim: each connection's
-     * render-calibrated {@link LabelBounds} where it is drawn (from {@link #drawnLabelBounds}, so an
+     * drawn {@link LabelBounds} where it is drawn (from {@link #drawnLabelBounds}, so an
      * applied Label Offset counts) is tested for inset overlap ({@link #insetRectOverlap}) against
      * each note's rectangle. A boolean overlap,
      * not a fractional one, so a small label fully inside a large note and a label over a note
@@ -6650,7 +6819,7 @@ class LayoutQualityAssessor {
      * {@code (group.x(), group.y(), group.width(), }{@link #estimateLabelBandHeight}{@code )} — the
      * same title-area model {@link #detectParentLabelObscuredByChild} uses for a parent's label row,
      * from the same helper, so the two agree on both the wrap and the clip by construction — and
-     * each connection's render-calibrated {@link LabelBounds} where it is drawn (from
+     * each connection's drawn {@link LabelBounds} where it is drawn (from
      * {@link #drawnLabelBounds}, so an applied Label Offset counts) is tested for inset overlap
      * ({@link #insetRectOverlap}) against it. A label deep in the group BODY
      * (below the band) does NOT flag — this is precisely why the full-group flood does not occur.
@@ -6708,8 +6877,7 @@ class LayoutQualityAssessor {
                 // nothing can be on it. It is spelled `!(height > 0)` rather than `height <= 0`
                 // because NaN fails every comparison — `NaN <= 0` is false and would let it through,
                 // `!(NaN > 0)` is true and skips.
-                if (!node.isContainer() || node.name() == null || node.name().isEmpty()
-                        || !(node.height() > 0)) {
+                if (!node.isContainer() || !node.drawsAName() || !(node.height() > 0)) {
                     continue;
                 }
                 // The band is clipped to the container by estimateLabelBandHeight, for every
@@ -6725,8 +6893,8 @@ class LayoutQualityAssessor {
                 // never flag. Removing it without the guard would have handed this detector a full
                 // 20/40 px band on a figure that renders nothing, inventing findings in the
                 // false-positive direction. The clip moved; the degenerate case had to move with it.
-                double bandHeight = estimateLabelBandHeight(node);
-                if (insetRectOverlap(label, node.x(), node.y(), node.width(), bandHeight)) {
+                double[] band = titleBand(node);
+                if (insetRectOverlap(label, band[0], band[1], band[2], band[3])) {
                     count++;
                     if (descriptions.size() < MAX_DESCRIPTIONS) {
                         descriptions.add("Label on connection '" + label.connectionId()
@@ -6740,6 +6908,72 @@ class LayoutQualityAssessor {
         }
         return new LabelOnGroupResult(count, descriptions,
                 violatorIds == null ? Set.of() : violatorIds);
+    }
+
+    /**
+     * The room between each connection label, where Archi draws it, and the nearest other connection's drawn line: the
+     * same lines {@link #countLabelOnForeignLine} tests. A label under {@link LabelLineClearance#LEGIBLE_PX} is counted
+     * as cramped unless it lies on a line, which that count already reports. The box is taken at whole pixels, as the
+     * label optimizer takes it, so the two agree at the limit. Informational: no rating reads it.
+     */
+    LabelLineClearanceResult measureLabelLineClearance(List<AssessmentConnection> connections,
+                                                       boolean includeViolatorIds,
+                                                       Map<String, AssessmentNode> endpointById) {
+        List<List<double[]>> lines = drawnLines(connections, endpointById);
+        Double min = null;
+        int cramped = 0;
+        List<String> descriptions = new ArrayList<>();
+        Set<String> violatorIds = new LinkedHashSet<>();
+        Map<String, Double> byConnection = new LinkedHashMap<>();
+        for (int i = 0; i < connections.size(); i++) {
+            LabelBounds label = drawnLabelBounds(connections.get(i), endpointById);
+            if (label == null) {
+                continue;
+            }
+            double room = Double.POSITIVE_INFINITY;
+            int nearest = -1;
+            boolean onALine = false;
+            for (int j = 0; j < connections.size(); j++) {
+                if (j == i) {
+                    continue;
+                }
+                double distance = LabelLineClearance.distance(Math.round(label.x()), Math.round(label.y()),
+                        label.width(), label.height(), lines.get(j));
+                if (distance < room) {
+                    room = distance;
+                    nearest = j;
+                }
+                onALine |= ForeignLineHits.crosses(label.x(), label.y(), label.width(), label.height(),
+                        label.anchoredEdges(), lines.get(j));
+            }
+            if (nearest < 0) {
+                continue; // no other line is drawn
+            }
+            double px = Math.round(room * 100.0) / 100.0;
+            min = min == null ? px : Math.min(min, px);
+            byConnection.put(label.connectionId(), px);
+            if (px < LabelLineClearance.LEGIBLE_PX && !onALine) {
+                cramped++;
+                violatorIds.add(label.connectionId());
+                if (descriptions.size() < MAX_DESCRIPTIONS) {
+                    descriptions.add("Label on connection '" + label.connectionId() + "' is " + formatPx(Math.floor(px * 10) / 10)
+                            + " px from the line of connection '" + connections.get(nearest).id() + "'");
+                }
+            }
+        }
+        return new LabelLineClearanceResult(min, cramped, descriptions,
+                includeViolatorIds ? violatorIds : Set.of(), includeViolatorIds ? byConnection : null);
+    }
+
+    /** Each connection's line as Archi draws it, in the order given. */
+    private static List<List<double[]>> drawnLines(List<AssessmentConnection> connections,
+                                            Map<String, AssessmentNode> endpointById) {
+        List<List<double[]>> lines = new ArrayList<>(connections.size());
+        for (AssessmentConnection conn : connections) {
+            lines.add(clipPathToVisualEdges(conn.pathPoints(),
+                    endpointById.get(conn.sourceNodeId()), endpointById.get(conn.targetNodeId())));
+        }
+        return lines;
     }
 
     /**
@@ -6765,11 +6999,7 @@ class LayoutQualityAssessor {
     LabelOnForeignLineResult countLabelOnForeignLine(List<AssessmentConnection> connections,
                                                       boolean includeViolatorIds,
                                                       Map<String, AssessmentNode> endpointById) {
-        List<List<double[]>> lines = new ArrayList<>(connections.size());
-        for (AssessmentConnection conn : connections) {
-            lines.add(clipPathToVisualEdges(conn.pathPoints(),
-                    endpointById.get(conn.sourceNodeId()), endpointById.get(conn.targetNodeId())));
-        }
+        List<List<double[]>> lines = drawnLines(connections, endpointById);
         int count = 0;
         List<String> descriptions = new ArrayList<>();
         Set<String> violatorIds = includeViolatorIds ? new LinkedHashSet<>() : null;
@@ -6780,7 +7010,7 @@ class LayoutQualityAssessor {
             }
             for (int j = 0; j < connections.size(); j++) {
                 if (j == i || !ForeignLineHits.crosses(label.x(), label.y(), label.width(), label.height(),
-                        lines.get(j))) {
+                        label.anchoredEdges(), lines.get(j))) {
                     continue;
                 }
                 count++;
@@ -6921,22 +7151,24 @@ class LayoutQualityAssessor {
     }
 
     /**
-     * Checks if a label's inset bounding box overlaps another rectangle.
-     * The label bounds are shrunk by LABEL_OVERLAP_INSET on each side to
-     * avoid false positives from estimated bounding boxes barely touching.
-     * The inset is capped at 1/3 of each dimension to prevent the bounds
-     * from collapsing to zero (label height is typically only 20px).
+     * Checks if a label's box overlaps another rectangle, the label box shrunk by LABEL_OVERLAP_INSET on each
+     * edge that is not anchored ({@link LabelInset#overlaps}): a box reaching into the text counts, the strip
+     * where a Source or Target label's text starts included. The rule the label optimizer scores with. For another label, use {@link #labelsOverlap}.
      */
     private boolean insetRectOverlap(LabelBounds label,
                                       double x2, double y2, double w2, double h2) {
-        double xInset = Math.min(LABEL_OVERLAP_INSET, label.width() / 3);
-        double yInset = Math.min(LABEL_OVERLAP_INSET, label.height() / 3);
-        double lx = label.x() + xInset;
-        double ly = label.y() + yInset;
-        double lw = label.width() - 2 * xInset;
-        double lh = label.height() - 2 * yInset;
-        if (lw <= 0 || lh <= 0) return false;
-        return lx < x2 + w2 && lx + lw > x2 && ly < y2 + h2 && ly + lh > y2;
+        return LabelInset.overlaps(label.x(), label.y(), label.width(), label.height(), label.anchoredEdges(),
+                x2, y2, w2, h2);
+    }
+
+    /**
+     * Checks if two labels overlap ({@link LabelInset#labelsOverlap}): either one's box, shrunk on its own edges that
+     * are not anchored, overlaps the other's whole box. The same whichever label is given first, and the rule the
+     * label optimizer scores label pairs with.
+     */
+    private static boolean labelsOverlap(LabelBounds a, LabelBounds b) {
+        return LabelInset.labelsOverlap(a.x(), a.y(), a.width(), a.height(), a.anchoredEdges(),
+                b.x(), b.y(), b.width(), b.height(), b.anchoredEdges());
     }
 
     /**
@@ -7070,16 +7302,12 @@ class LayoutQualityAssessor {
      * <p><b>Informational only — does NOT affect the rating.</b> Mirrors the original
      * {@code NoteOverlapResult} contract.
      *
-     * <p>The required height is pre-computed in {@link AssessmentCollector} via the same
-     * {@code ElementSizer.fitTextBoxHeightToContent} call (and width inset) the note
-     * auto-fit path uses, so this fires precisely when an author pinned a {@code height}
-     * smaller than what the server's fit would have produced (the dogfood bug). A note created
-     * without an explicit height is fitted, and so is one whose text or width is later changed
-     * with the height omitted, so in both cases {@code noteRequiredHeight ==} box height and it
-     * is not flagged. Only an explicitly pinned height can reach this detector. Real SWT glyph measurement underlies the pre-compute,
-     * so — unlike {@code detectLabelTruncation} — no {@code LABEL_RENDER_WIDTH_FACTOR} is
-     * applied here. The {@code MAX_NOTE_HEIGHT} clamp case (content genuinely needs >600px)
-     * is out of scope; this flags the box-smaller-than-fitted-height case.
+     * <p>The required height is pre-computed in {@link AssessmentCollector} by {@link NoteTextFit},
+     * which lays the text out the way Archi's note figure does and also decides the height the server
+     * fits. So a fitted note is not flagged, with one exception: text that needs more than
+     * {@link NoteTextFit#MAX_NOTE_HEIGHT} is cut at that height, and is flagged with the height it
+     * needs. The others are notes whose height was set, by a caller or in Archi, or fitted by an
+     * earlier version that left less room.
      */
     NoteClipResult detectNoteTextClipping(List<AssessmentNode> noteNodes) {
         int count = 0;
@@ -7094,9 +7322,15 @@ class LayoutQualityAssessor {
                 if (descriptions.size() < MAX_DESCRIPTIONS) {
                     descriptions.add(String.format(java.util.Locale.ROOT,
                             "Note '%s' text clips: content needs ~%.0fpx but box is %.0fpx "
-                            + "(%dx%d note at (%.0f,%.0f)). Its height is pinned; re-send the "
-                            + "note's text (or width) through update-view-object with the height "
-                            + "omitted and the server re-fits it, or raise the height.",
+                            + "(%dx%d note at (%.0f,%.0f)). "
+                            + (required > NoteTextFit.MAX_NOTE_HEIGHT
+                                    ? "That is more than the server fits a note to ("
+                                            + NoteTextFit.MAX_NOTE_HEIGHT + "px): widen the note, "
+                                            + "shorten its text, or set this height yourself with "
+                                            + "update-view-object."
+                                    : "Re-send the note's text (or width) through "
+                                            + "update-view-object with the height omitted and the "
+                                            + "server re-fits it, or raise the height."),
                             note.id(), required, note.height(),
                             (int) note.width(), (int) note.height(),
                             note.x(), note.y()));
@@ -7313,6 +7547,7 @@ class LayoutQualityAssessor {
                                  LabelOnNoteResult labelOnNote,
                                  LabelOnGroupResult labelOnGroup,
                                  LabelOnForeignLineResult labelOnForeignLine,
+                                 LabelLineClearanceResult labelClearance,
                                  CoincidentFacePortResult coincidentFacePorts) {}
 
     /**
@@ -7343,13 +7578,15 @@ class LayoutQualityAssessor {
                                  OffFaceParallelTerminalResult offFaceParallelTerminals,
                                  ConnectionThroughVisualResult connectionThroughNote,
                                  PassThroughResult passThroughs,
-                                 HubNeighbourCrowdingResult hubNeighbourCrowding) {}
+                                 HubNeighbourCrowdingResult hubNeighbourCrowding,
+                                 ConnectionThroughTitleDetector.Result connectionThroughTitle) {}
 
     /**
      * Detects element labels that are truncated after word wrapping.
      * Archi word-wraps labels, so a label wider than the element can still fit
      * if it wraps to multiple lines within the available height.
-     * Truncation is detected when the estimated wrapped height exceeds the element height.
+     * A name measured as Archi draws it ({@link DrawnTitle}) counts when a line of it is cut off or a word of it
+     * is broken; for one that was not measured, the estimated wrapped height has to exceed the element's.
      * Skips groups, notes, and elements with null/empty names.
      *
      * <p><b>Affects the rating.</b> Since M6 (2026-04-26) the resulting count is wired as a
@@ -7374,8 +7611,24 @@ class LayoutQualityAssessor {
         int count = 0;
         List<String> descriptions = new ArrayList<>();
         for (AssessmentNode node : nodes) {
-            if (node.isGroup() || node.isNote() || node.name() == null || node.name().isEmpty()) {
+            if (node.isGroup() || node.isNote() || !node.drawsAName()) {
                 continue;
+            }
+            if (node.title() != null) {
+                DrawnTitle title = node.title();
+                if (title.cut() || title.broken()) {
+                    count++;
+                    if (descriptions.size() < MAX_DESCRIPTIONS) {
+                        String cut = String.format(java.util.Locale.ROOT, "needs %.0fpx for its lines and is cut off",
+                                title.height());
+                        String broken = "is broken inside a word, the longest being wider than the room for it,";
+                        descriptions.add(String.format(java.util.Locale.ROOT,
+                                "Element '%s' label %s in %dx%d element at (%.0f,%.0f)", node.called(),
+                                !title.broken() ? cut : title.cut() ? cut + " and " + broken : broken,
+                                (int) node.width(), (int) node.height(), node.x(), node.y()));
+                    }
+                }
+                continue; // measured as Archi draws it, so the estimate below has nothing to add
             }
             double availableWidth = node.width() - TYPE_ICON_WIDTH;
             if (availableWidth <= 0) {
@@ -7467,7 +7720,7 @@ class LayoutQualityAssessor {
         List<String> descriptions = new ArrayList<>();
         for (Map.Entry<String, List<AssessmentNode>> entry : childrenByParent.entrySet()) {
             AssessmentNode parent = nodeById.get(entry.getKey());
-            if (parent == null || parent.name() == null || parent.name().isEmpty()) {
+            if (parent == null || !parent.drawsAName()) {
                 continue;
             }
             // This parent IS examined below, but its band can only be sized from a measured label
@@ -7475,11 +7728,23 @@ class LayoutQualityAssessor {
             // so the comparison still yields a verdict while never having tested the wrapped rows.
             // Recorded here — inside the examination — so being handed an unmeasurable object is
             // not mistaken for having examined it: a childless container never reaches this loop.
-            if (parent.labelTextWidth() <= 0) {
+            if (parent.labelTextWidth() <= 0 && (parent.title() == null
+                    || parent.textPosition() == AssessmentNode.TEXT_POSITION_TOP)) {
                 unmeasuredParentBand = true;
             }
-            // Find child with smallest absolute y
             List<AssessmentNode> children = entry.getValue();
+            if (parent.textPosition() == AssessmentNode.TEXT_POSITION_CENTRE
+                    || parent.textPosition() == AssessmentNode.TEXT_POSITION_BOTTOM) {
+                String finding = childOverTitle(parent, children);
+                if (finding != null) {
+                    count++;
+                    if (descriptions.size() < MAX_DESCRIPTIONS) {
+                        descriptions.add(finding);
+                    }
+                }
+                continue;
+            }
+            // Find child with smallest absolute y
             double minChildY = Double.MAX_VALUE;
             for (AssessmentNode child : children) {
                 if (child.y() < minChildY) {
@@ -7494,11 +7759,32 @@ class LayoutQualityAssessor {
                     double relativeChildY = minChildY - parent.y();
                     descriptions.add(String.format(java.util.Locale.ROOT,
                             "Parent '%s' label obscured by child at y=%.0f (label needs %.0fpx, child starts at %.0fpx relative)",
-                            parent.name(), minChildY, labelHeight, relativeChildY));
+                            parent.called(), minChildY, labelHeight, relativeChildY));
                 }
             }
         }
         return new ParentLabelObscuredResult(count, descriptions, unmeasuredParentBand);
+    }
+
+    /**
+     * The finding for a parent whose title is in the middle or at the bottom and has a child over it, or null.
+     * A child beside the text covers nothing, so the text's own width counts where it was measured.
+     */
+    private String childOverTitle(AssessmentNode parent, List<AssessmentNode> children) {
+        double[] band = titleBand(parent);
+        for (AssessmentNode child : children) {
+            if (!rectanglesOverlap(child.x(), child.y(), child.width(), child.height(),
+                    band[0], band[1], band[2], band[3])) {
+                continue;
+            }
+            boolean fromAbove = child.y() + child.height() / 2 < band[1] + band[3] / 2;
+            return String.format(java.util.Locale.ROOT,
+                    "Parent '%s' label obscured by the %s edge of child '%s' at y=%.0f (label is at the %s, from y=%.0f to y=%.0f)",
+                    parent.called(), fromAbove ? "bottom" : "top", child.id(),
+                    fromAbove ? child.y() + child.height() : child.y(), positionName(parent.textPosition()),
+                    band[1], band[1] + band[3]);
+        }
+        return null;
     }
 
     /**
@@ -7758,6 +8044,26 @@ class LayoutQualityAssessor {
                 ? ESTIMATED_LABEL_HEIGHT * 2  // multi-line wrap
                 : ESTIMATED_LABEL_HEIGHT;
         return node.height() > 0 ? Math.min(band, node.height()) : band;
+    }
+
+    /**
+     * The room an object's title takes, as {@code [x, y, width, height]} in canvas coordinates: at the top the
+     * estimated band across the object, elsewhere the text where Archi draws it, or the band at that edge where
+     * the text was not measured.
+     */
+    private double[] titleBand(AssessmentNode node) {
+        double band = estimateLabelBandHeight(node);
+        if (node.textPosition() != AssessmentNode.TEXT_POSITION_CENTRE
+                && node.textPosition() != AssessmentNode.TEXT_POSITION_BOTTOM) {
+            return new double[] {node.x(), node.y(), node.width(), band};
+        }
+        double[] text = ConnectionThroughTitleDetector.textBox(node);
+        if (text != null) {
+            return text;
+        }
+        double below = node.height() - band;
+        return new double[] {node.x(), node.y() + (node.textPosition() == AssessmentNode.TEXT_POSITION_CENTRE
+                ? below / 2 : below), node.width(), band};
     }
 
     /**
@@ -8779,11 +9085,12 @@ class LayoutQualityAssessor {
             if (truncations != null && truncations.count() > 0) {
                 int named = truncations.descriptions() == null ? 0 : truncations.descriptions().size();
                 suggestions.addRated("labelTruncations", (truncations.count() == 1
-                                ? "1 element's label is truncated"
-                                : truncations.count() + " element labels are truncated")
-                        + " — the text exceeds the width available beside the type icon, so the name"
-                        + " the reader sees is not the name the model holds. This caps the routing"
-                        + " tier at 'fair'. Use resize-elements-to-fit or increase element width"
+                                ? "1 element's label is truncated or broken inside a word"
+                                : truncations.count() + " element labels are truncated or broken inside a word")
+                        + " — the box is too low for its lines or too narrow for its longest word, so"
+                        + " the name is hard to read or partly missing. This caps the routing tier at"
+                        + " 'fair'. Use resize-elements-to-fit (with wrapFit a box keeps its width, so a"
+                        + " broken word stays broken), or increase element width or height"
                         + descriptionClause("labelTruncations", false, named, truncations.count()));
                 explained.add("labelTruncations");
             }
@@ -8842,6 +9149,19 @@ class LayoutQualityAssessor {
                         + descriptionClause("connectionThroughNoteDescriptions", false,
                                 named, throughNote.count()));
                 explained.add("connectionThroughNote");
+            }
+
+            ConnectionThroughTitleDetector.Result throughTitle = ratingBearing.connectionThroughTitle();
+            if (throughTitle != null && throughTitle.count() > 0) {
+                suggestions.addRated("connectionThroughTitle", throughTitle.count()
+                        + (throughTitle.count() == 1 ? " connection runs" : " connections run")
+                        + " through the text of a container's title — this caps the routing tier at 'good'"
+                        + " on presence alone. Move the title (update-view-object textAlignment or"
+                        + " verticalTextAlignment) or the elements the connection joins; the router does"
+                        + " not avoid titles"
+                        + descriptionClause("connectionThroughTitleDescriptions", false,
+                                throughTitle.descriptions().size(), throughTitle.count()));
+                explained.add("connectionThroughTitle");
             }
 
             // Cross-element pass-throughs. Until this branch existed a view whose ONLY finding was
@@ -9044,9 +9364,9 @@ class LayoutQualityAssessor {
                         + ", so the content is clipped and the reader sees less than the note"
                         + " holds. Re-send the note's text (or its width) through update-view-object"
                         + " with height omitted and the server re-fits the height to the wrapped"
-                        + " content; or raise the height, or reduce the font size. A clip can only"
-                        + " arise from an explicitly pinned height, since an auto-fitted note is by"
-                        + " construction tall enough"
+                        + " content; or raise the height, or reduce the font size. The fit stops at "
+                        + NoteTextFit.MAX_NOTE_HEIGHT + "px, so a note that needs more has to be"
+                        + " widened or its text shortened"
                         + descriptionClause("noteClipDescriptions", false, named, noteClip.count()));
                 explained.add("noteClip");
             }
@@ -9259,6 +9579,23 @@ class LayoutQualityAssessor {
                 explained.add("labelOnForeignLine");
             }
 
+            LabelLineClearanceResult labelClearance = informational.labelClearance();
+            if (labelClearance != null && labelClearance.crampedCount() > 0) {
+                suggestions.add(labelClearance.crampedCount()
+                        + (labelClearance.crampedCount() == 1
+                                ? " connection label is" : " connection labels are")
+                        + " closer than " + formatPx(LabelLineClearance.LEGIBLE_PX)
+                        + " px to another connection's line, so a reader may take the label for that line's."
+                        + " auto-route-connections with mode='labels-only' moves such a label where a position"
+                        + " without a new collision has that much room. One still listed after it is"
+                        + " at the least-bad position it tried, and the cause is how close together the lines are"
+                        + " routed, not the label: give the corridor more room (wider element spacing, then"
+                        + " re-route) or accept it"
+                        + descriptionClause("crampedLabelDescriptions", true,
+                                labelClearance.descriptions().size(), labelClearance.crampedCount()));
+                explained.add("crampedLabels");
+            }
+
             CoincidentFacePortResult coincidentPorts = informational.coincidentFacePorts();
             if (coincidentPorts != null && coincidentPorts.count() > 0) {
                 int named = coincidentPorts.descriptions() == null
@@ -9388,8 +9725,9 @@ class LayoutQualityAssessor {
      * {@code good} would read {@code good} without the cap, so the cap hid nothing there. No rating
      * moves; this only says what the headline cannot.</p>
      *
-     * <p>{@code connectionThroughNote}, the other Tier 3R member, is exempt by construction: it is
-     * banded on presence and only ever measures {@code good}, which its cap does not hide.</p>
+     * <p>{@code connectionThroughNote} and {@code connectionThroughTitle}, the other Tier 3R members,
+     * are exempt by construction: they are banded on presence and only ever measure {@code good},
+     * which their cap does not hide.</p>
      */
     private String crossingsCapSentence(int crossings, int connectionCount,
                                         Map<String, String> breakdown, int edgeCoincidenceCount) {

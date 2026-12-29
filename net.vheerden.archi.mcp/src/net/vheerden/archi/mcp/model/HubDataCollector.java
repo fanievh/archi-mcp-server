@@ -2,6 +2,7 @@ package net.vheerden.archi.mcp.model;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -56,7 +57,7 @@ final class HubDataCollector {
      * hidden label, and a blank or whitespace-only one, reserve nothing, and a label expression reserves from
      * its raw text. A connection that shows no label still counts toward the connection count.</p>
      *
-     * @param queuedVisibility connection id → visibility a queued command will set, or null outside batch
+     * @param queued the visibility and names a queued command will set, or null outside batch
      *                         mode; see {@link LabelVisibilityReadback#isShown}
      * @return total connection count on the view
      */
@@ -64,7 +65,7 @@ final class HubDataCollector {
                        Map<String, Integer> connectionCounts,
                        Map<String, IDiagramModelArchimateObject> viewObjectMap,
                        Map<String, Integer> maxLabelWidths,
-                       Map<String, Boolean> queuedVisibility) {
+                       QueuedLabels queued) {
         int totalConnections = 0;
         for (IDiagramModelObject child : container.getChildren()) {
             if (child instanceof IDiagramModelArchimateObject archimateObject) {
@@ -83,7 +84,7 @@ final class HubDataCollector {
 
                             // Track max label width per element (both ends), from the label Archi shows
                             int labelWidth = LabelWidthEstimator.estimateWidth(
-                                    StylingHelper.resolveConnectionLabelText(conn, queuedVisibility));
+                                    StylingHelper.resolveConnectionLabelText(conn, queued));
                             if (labelWidth > 0) {
                                 maxLabelWidths.merge(sourceId, labelWidth, Math::max);
                                 maxLabelWidths.merge(targetId, labelWidth, Math::max);
@@ -96,7 +97,7 @@ final class HubDataCollector {
             // Recurse into containers (groups and nested elements)
             if (child instanceof IDiagramModelContainer nestedContainer) {
                 totalConnections += collect(nestedContainer, connectionCounts,
-                        viewObjectMap, maxLabelWidths, queuedVisibility);
+                        viewObjectMap, maxLabelWidths, queued);
             }
         }
         return totalConnections;
@@ -127,16 +128,15 @@ final class HubDataCollector {
     static List<AssessLayoutResultDto.HubPreconditionDto> unmetHubPreconditions(
             IDiagramModelContainer view) {
         Map<String, Integer> connectionCounts = new HashMap<>();
-        Map<String, IDiagramModelArchimateObject> viewObjectMap = new HashMap<>();
+        Map<String, IDiagramModelArchimateObject> viewObjectMap = new LinkedHashMap<>();
         collect(view, connectionCounts, viewObjectMap, new HashMap<>(), null);
 
         List<AssessLayoutResultDto.HubPreconditionDto> unmet = new ArrayList<>();
-        for (Map.Entry<String, Integer> entry : connectionCounts.entrySet()) {
-            IDiagramModelArchimateObject obj = viewObjectMap.get(entry.getKey());
-            if (obj == null || TopLevelGroupTargets.isGroupingZone(obj)) {
+        for (IDiagramModelArchimateObject obj : viewObjectMap.values()) {
+            if (TopLevelGroupTargets.isGroupingZone(obj)) {
                 continue;
             }
-            int connections = entry.getValue();
+            int connections = connectionCounts.getOrDefault(obj.getId(), 0);
             if (connections <= SpacingControlLoop.DENSITY_HUB_FANOUT_CONN_THRESHOLD) {
                 continue;
             }
@@ -158,10 +158,7 @@ final class HubDataCollector {
                     element != null ? element.getName() : null,
                     connections, width, height, requiredWidth, requiredHeight));
         }
-        unmet.sort((a, b) -> {
-            int byCount = Integer.compare(b.connectionCount(), a.connectionCount());
-            return byCount != 0 ? byCount : a.viewObjectId().compareTo(b.viewObjectId());
-        });
+        unmet.sort((a, b) -> Integer.compare(b.connectionCount(), a.connectionCount())); // a tie in view order
         return unmet;
     }
 }

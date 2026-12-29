@@ -5,6 +5,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.swt.SWT;
@@ -38,8 +39,19 @@ final class ViewExportService {
 
     private ViewExportService() {}
 
+    /**
+     * Runs {@code boundsCheck} on the view's content bounds. Called on the UI thread inside the render,
+     * where no model write can interleave, so the bounds it judges are those of the view drawn next.
+     */
+    private static void checkBounds(IArchimateDiagramModel diagramModel, Consumer<ContentBounds> boundsCheck) {
+        if (boundsCheck != null) {
+            boundsCheck.accept(ViewContentBounds.of(diagramModel));
+        }
+    }
+
     static ExportResult renderPng(IArchimateDiagramModel diagramModel,
-                            double scale, boolean inline, String outputDirectory) {
+                            double scale, boolean inline, String outputDirectory,
+                            Consumer<ContentBounds> boundsCheck) {
         // Validate output directory before rendering (fail fast — don't waste CPU)
         if (!inline) {
             validateOutputDirectory(outputDirectory);
@@ -50,10 +62,12 @@ final class ViewExportService {
         AtomicReference<Integer> widthRef = new AtomicReference<>();
         AtomicReference<Integer> heightRef = new AtomicReference<>();
         AtomicReference<RuntimeException> errorRef = new AtomicReference<>();
+        AtomicReference<ModelAccessException> refusedRef = new AtomicReference<>();
 
         Display.getDefault().syncExec(() -> {
             Image image = null;
             try {
+                checkBounds(diagramModel, boundsCheck);
                 image = DiagramUtils.createImage(diagramModel, scale, 10);
                 ImageData imageData = image.getImageData();
                 widthRef.set(imageData.width);
@@ -64,6 +78,8 @@ final class ViewExportService {
                 loader.data = new ImageData[] { imageData };
                 loader.save(baos, SWT.IMAGE_PNG);
                 pngBytesRef.set(baos.toByteArray());
+            } catch (ModelAccessException refused) {
+                refusedRef.set(refused);
             } catch (Throwable t) {
                 errorRef.set(new RuntimeException(t));
             } finally {
@@ -73,6 +89,9 @@ final class ViewExportService {
             }
         });
 
+        if (refusedRef.get() != null) {
+            throw refusedRef.get();
+        }
         if (errorRef.get() != null) {
             throw new ModelAccessException(
                     "PNG rendering failed: " + errorRef.get().getMessage(),
@@ -101,7 +120,8 @@ final class ViewExportService {
     }
 
     static ExportResult renderJpg(IArchimateDiagramModel diagramModel,
-                            double scale, int quality, boolean inline, String outputDirectory) {
+                            double scale, int quality, boolean inline, String outputDirectory,
+                            Consumer<ContentBounds> boundsCheck) {
         if (!inline) {
             validateOutputDirectory(outputDirectory);
         }
@@ -111,10 +131,12 @@ final class ViewExportService {
         AtomicReference<Integer> widthRef = new AtomicReference<>();
         AtomicReference<Integer> heightRef = new AtomicReference<>();
         AtomicReference<RuntimeException> errorRef = new AtomicReference<>();
+        AtomicReference<ModelAccessException> refusedRef = new AtomicReference<>();
 
         Display.getDefault().syncExec(() -> {
             Image image = null;
             try {
+                checkBounds(diagramModel, boundsCheck);
                 image = DiagramUtils.createImage(diagramModel, scale, 10);
                 ImageData imageData = image.getImageData();
                 widthRef.set(imageData.width);
@@ -129,6 +151,8 @@ final class ViewExportService {
                 loader.compression = quality;
                 loader.save(baos, SWT.IMAGE_JPEG);
                 jpgBytesRef.set(baos.toByteArray());
+            } catch (ModelAccessException refused) {
+                refusedRef.set(refused);
             } catch (Throwable t) {
                 errorRef.set(new RuntimeException(t));
             } finally {
@@ -138,6 +162,9 @@ final class ViewExportService {
             }
         });
 
+        if (refusedRef.get() != null) {
+            throw refusedRef.get();
+        }
         if (errorRef.get() != null) {
             throw new ModelAccessException(
                     "JPG rendering failed: " + errorRef.get().getMessage(),

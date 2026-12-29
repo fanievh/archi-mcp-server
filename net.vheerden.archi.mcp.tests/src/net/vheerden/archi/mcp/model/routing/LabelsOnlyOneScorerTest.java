@@ -14,6 +14,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * The labels-only pass has one scorer, the label optimizer's: it compares the labels as they stand with the best trial
  * and with the best anchors in place through {@link LabelPositionOptimizer#scoreAssignment}, and no score loop or label-box builder exists outside the
@@ -115,13 +117,6 @@ public class LabelsOnlyOneScorerTest {
     }
 
     private static Path model() {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.isDirectory(dir.resolve(MODEL))) {
-                return dir.resolve(MODEL);
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + MODEL + " from " + Path.of("").toAbsolutePath());
+        return RepoFiles.path(MODEL);
     }
 }

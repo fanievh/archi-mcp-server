@@ -1,0 +1,27 @@
+# resize-elements-to-fit
+
+The full reference for `resize-elements-to-fit`: its description and every parameter text, in the longer form the tool list carried before it was shortened. The tool's own description keeps its purpose, its required parameters and its warnings; read this for the detail behind them.
+
+## Description
+
+[Mutation] **Sizes for label legibility only — not for connection fan-out.** For hub elements (≥ 5 connections, the canonical HUB_DETECTION_THRESHOLD) where the issue is connection-port congestion rather than label clipping, use detect-hub-elements plus update-view-object instead. This tool optimizes for a 1.5:1 label-aware aspect ratio and ignores connection count.
+
+Resize elements on a view to fit their label text. Uses SWT font metrics and aspect-ratio-aware sizing (target 1.5:1 width:height, range [1.2:1, 2.5:1]). Short names (<=15 chars) keep Archi defaults (120x55) unless a word does not fit. A Junction draws no label and keeps its size. For nested elements, uses two-pass algorithm: children sized first, then parents sized to contain children + own label + padding. Recommended after placing elements on flat views to prevent label truncation. CONTAINERS: an ArchiMate Grouping is a zone, not a label-bearing element. This tool GROWS one to contain its children -- which is what makes it the remedy for a child outside its parent -- and never shrinks one or sizes one to its own name. A Grouping with no children is not sized at all: if you named it in elementIds the response discloses it in 'skippedContainers' with the reason, and if the walk merely found it the response says nothing about it, exactly as it says nothing about a native view group. A native view group is never a resize TARGET -- the walk descends through it to reach the elements inside -- but it is still GROWN by the parent-fit cascade when a child this pass widened overflows it, and that growth is reported in 'resizedGroups'. So this tool is safe to aim at a whole view built from zones. When assess-layout reports a child outside its parent, name THAT PARENT in elementIds: a zone is grown around every element it holds, including ones you did not name, and an element you did not name is measured but never re-sized. Set wrapFit=true for WRAP-FIT sizing (keep width, grow height to show every line) — use for embedded elements in a dense grid where single-line widening would shift neighbours. RESPONSE: 'resizedElements' lists each element the pass resized with the size it ended at. Two further lists report what the pass changed that you did not name: 'resizedGroups' carries the groups the parent-fit cascade GREW to contain the elements it widened, with their effective bounds, and 'movedObjects' carries any object ANCHORED to something this pass grew, with where it landed — an anchored note travels with its target rather than being left behind. Both are omitted when empty. The cascade is accumulated across the WHOLE pass, so a group holding several resized children is reported once at its final size, not once per child. In a batch or pending approval nothing has executed, so neither list is reported and the entity is nested under 'preview' — do not read that absence as 'nothing grew or moved'. A container it grew that now overlaps a sibling it did not overlap before is named in structuredWarnings (code CASCADE_GROWN_INTO_SIBLING, the siblings in remediationViolatorIds); nothing is moved to make room. In a batch or pending approval it is measured against the view as it stands and says so. ORDERING: run this before auto-route-connections. Every route is computed against the bounds that existed when the router ran, so an element resized afterwards leaves its stored routes anchored to a box that is no longer there — re-route after any later resize. For a hub this is the wrong lever in either order: it sizes for the label, not for connection fan-out. Related: add-to-view with autoSize (size at placement time), layout-flat-view (reposition elements), detect-hub-elements + update-view-object (size hubs for connection fan-out), auto-route-connections (route after resizing).
+
+## Parameters
+
+### `viewId`
+
+ID of the view whose elements to resize
+
+### `elementIds`
+
+Optional list of specific element view object IDs to resize. If omitted, resizes all elements on the view; an empty array is refused. Get valid IDs from get-view-contents visualMetadata.
+
+### `wrapFit`
+
+Optional (default false). When true, uses compact WRAP-FIT sizing: each targeted element KEEPS its current width and only grows its height so every line of the label shows, instead of widening. A word wider than the box stays broken. Each element with such a word is counted in the labelTruncationCount of assess-layout. Ancestor containers grow height-only to contain the taller children. Use this for embedded elements in a dense grid (e.g. nested ApplicationFunctions in 150x26 boxes) where single-line widening would shift neighbours — wrap-fit preserves the grid's horizontal pitch. Scope with elementIds to target only the labels you want wrapped.
+
+### `modelId`
+
+The id of the open model this call acts on (get-models lists them). Optional while one model is open. With two or more open, a change that names none is refused, while a read follows the model active in Archi. Inside a batch it defaults to the batch's model; a change naming a different model is refused, while a read may name any open model.

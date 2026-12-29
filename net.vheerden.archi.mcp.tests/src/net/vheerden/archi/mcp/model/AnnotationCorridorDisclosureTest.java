@@ -30,6 +30,7 @@ import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
 import com.archimatetool.model.IFolder;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.dto.BulkMutationResult;
 import net.vheerden.archi.mcp.response.dto.EmbeddedViewDto;
 import net.vheerden.archi.mcp.response.dto.StructuredWarningCodes;
@@ -139,6 +140,36 @@ public class AnnotationCorridorDisclosureTest {
         assertEquals("the violator ids are the CONNECTIONS — the set the caller cannot otherwise "
                         + "enumerate; the annotation's own id is the subject of the response",
                 List.of("conn-r1"), warning.remediationViolatorIds());
+    }
+
+    /**
+     * The served reply, not the accessor's DTO: an image dropped across a drawn route says so on the
+     * wire. Run through the fixture that holds a real image in its archive, so the image tool
+     * resolves its path as it does in Archi; the size is given, so nothing needs a display to read it.
+     */
+    @Test
+    public void addImageToView_shouldDiscloseTheCrossingOnTheServedReply() throws Exception {
+        ViewContentsFixture fixture = new ViewContentsFixture("corridor-served");
+        try {
+            com.archimatetool.model.IArchimateElement a = fixture.element("served-a");
+            com.archimatetool.model.IArchimateElement b = fixture.element("served-b");
+            IDiagramModelArchimateObject left = fixture.object(fixture.view, "served-left", a, 20, 100, 120, 55);
+            IDiagramModelArchimateObject right = fixture.object(fixture.view, "served-right", b, 520, 100, 120, 55);
+            IDiagramModelArchimateConnection route = factory.createDiagramModelArchimateConnection();
+            route.setId("served-route");
+            route.setArchimateConcept(fixture.relationship("served-rel", a, b));
+            route.connect(left, right);
+
+            String served = fixture.serve("add-image-to-view", java.util.Map.of("viewId", fixture.view.getId(),
+                    "imagePath", ViewContentsFixture.IMAGE_PATH, "x", 300, "y", 90, "width", 60, "height", 60));
+
+            assertFalse("the placement must succeed: " + served, served.startsWith("ERROR"));
+            assertTrue("an image across a drawn route must say so on the served reply: " + served,
+                    served.contains(StructuredWarningCodes.ANNOTATION_PLACED_IN_ROUTED_CORRIDOR));
+            assertTrue("the crossed connection must be named: " + served, served.contains("served-route"));
+        } finally {
+            fixture.dispose();
+        }
     }
 
     @Test
@@ -688,22 +719,7 @@ public class AnnotationCorridorDisclosureTest {
 
     /** Reads a production source file, failing rather than silently covering nothing. */
     private static String readProductionSource(String relativePath) {
-        for (String candidate : new String[]{
-                "../net.vheerden.archi.mcp/src", "net.vheerden.archi.mcp/src"}) {
-            java.nio.file.Path path =
-                    java.nio.file.Paths.get(candidate, "net/vheerden/archi/mcp", relativePath);
-            if (java.nio.file.Files.isRegularFile(path)) {
-                try {
-                    return new String(java.nio.file.Files.readAllBytes(path),
-                            java.nio.charset.StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new java.io.UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("Could not resolve " + relativePath
-                + " from " + java.nio.file.Paths.get("").toAbsolutePath()
-                + " — this gate cannot silently cover nothing");
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/" + relativePath);
     }
 
     // ---- helpers -------------------------------------------------------------------------------

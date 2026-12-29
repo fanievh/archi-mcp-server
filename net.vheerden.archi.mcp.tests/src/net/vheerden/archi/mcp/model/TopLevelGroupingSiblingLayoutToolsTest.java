@@ -88,7 +88,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
     @Test
     public void shouldNotRejectAGroupingOnlyView_whenAutoLayoutAndRouteRunsInGroupedMode() {
         try {
-            accessor.autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null);
+            accessor.autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null, null);
         } catch (ModelAccessException e) {
             fail("grouped mode must not claim a view of populated Grouping elements has no groups. "
                     + "Actual: " + e.getMessage());
@@ -111,7 +111,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
     @Test
     public void shouldNameTheLeavesItResized_whenAutoLayoutAndRouteRunsInGroupedMode() {
         AutoLayoutAndRouteResultDto dto = accessor
-                .autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null).entity();
+                .autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null, null).entity();
 
         assertFalse("grouped mode re-sizes the leaves it lays out, and the observation for it was "
                 + "already computed and then discarded at the call site. resizedElements was: "
@@ -144,7 +144,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
         accessor = new ArchiModelAccessorImpl(stubModelManager, dispatcherFor(nested, nestedStack));
 
         AutoLayoutAndRouteResultDto dto = accessor
-                .autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null).entity();
+                .autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null, null).entity();
 
         assertFalse("fixture guard: the descent must actually have fitted a container",
                 dto.nestedContainersFitted().isEmpty());
@@ -168,7 +168,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
     @Test
     public void shouldNameNoResizedLeaf_whenAutoLayoutAndRouteRunsInFlatMode() throws Exception {
         AutoLayoutAndRouteResultDto dto = accessor
-                .autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, null, null).entity();
+                .autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, null, null, null).entity();
 
         // The flat construction site reports mode "auto", so mode() cannot witness the path. The
         // descent's OTHER output can: nestedContainersFitted is populated only by the recursion,
@@ -202,7 +202,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
         useCrossedFixture();
 
         AutoLayoutAndRouteResultDto dto = accessor
-                .autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null).entity();
+                .autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null, null).entity();
 
         assertFalse("fixture guard: the descent must have re-sized leaves at all",
                 dto.resizedElements().isEmpty());
@@ -297,7 +297,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
     public void shouldPlaceACandidateWiredToTheZoneBoxes_whenAutoLayoutAndRouteRunsInGroupedMode() {
         useZoneBoxCandidateFixture();
 
-        accessor.autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null).entity();
+        accessor.autoLayoutAndRoute(SESSION, VIEW_ID, "grouped", "DOWN", 50, null, null, null).entity();
 
         IBounds zoneA = findInView("obj-grp-a").getBounds();
         IBounds zoneB = findInView("obj-grp-b").getBounds();
@@ -490,7 +490,7 @@ public class TopLevelGroupingSiblingLayoutToolsTest {
         ArchiModelAccessorImpl local =
                 new ArchiModelAccessorImpl(mgr, dispatcherFor(m, localStack));
         try {
-            local.autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, null, null);
+            local.autoLayoutAndRoute(SESSION, VIEW_ID, "flat", "DOWN", 50, null, null, null);
         } finally {
             local.dispose();
         }

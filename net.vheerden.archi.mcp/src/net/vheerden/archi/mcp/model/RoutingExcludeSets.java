@@ -1,6 +1,11 @@
 package net.vheerden.archi.mcp.model;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -114,58 +119,131 @@ final class RoutingExcludeSets {
         return kept;
     }
 
-    /**
-     * Gets the visual descendant IDs nested inside a node — children, grandchildren, and deeper —
-     * filtered to those whose rectangle still overlaps that node's. Used for excluding nested
-     * elements from routing obstacles when the node is a source/target: connections terminating on
-     * a populated container must not be blocked by its own contents, at any depth.
-     *
-     * <p>A descendant dragged clear of the endpoint is not the endpoint's interior any more, whatever
-     * {@code parentId} still says, and {@code LayoutQualityAssessor.detectBoundaryViolations}
-     * reports the very same node from the other side. It is dropped from the set and becomes an
-     * obstacle. One that merely overflows the endpoint keeps the exemption.</p>
-     *
-     * <p>Seeds a frontier and iterates to a fixed point rather than recursing, so a hand-built
-     * cyclic {@code parentId} graph terminates instead of spinning: the visited set is what the
-     * frontier is tested against, and a node already in it never re-enters. <b>The geometric filter
-     * runs after the traversal, over a separate set</b> — pruning during the walk would lose a
-     * drifted node's own children even when those children do still overlap the endpoint, and
-     * filtering inside the {@code add} condition would defeat the cycle guard.</p>
-     */
-    static Set<String> descendantIds(String nodeId, List<AssessmentNode> nodes) {
-        AssessmentNode seed = null;
-        for (AssessmentNode node : nodes) {
-            if (node.id() != null && node.id().equals(nodeId)) {
-                seed = node;
-                break;
-            }
-        }
+    /** Indexes {@code nodes} by parent, for any number of downward lookups over that one list. */
+    static SubtreeIndex subtreeIndex(List<AssessmentNode> nodes) {
+        return new SubtreeIndex(nodes);
+    }
 
-        Set<String> visited = new HashSet<>();
-        Set<String> frontier = new HashSet<>();
-        frontier.add(nodeId);
-        boolean changed = true;
-        while (changed) {
-            changed = false;
+    /**
+     * The downward half: a parent-to-children index over one node list, built once and then asked
+     * about as many endpoints as the caller has. A lookup then costs the size of the subtree, not
+     * the size of the view times the depth of its nesting.
+     *
+     * <p>The index is a snapshot of the list it was built from. Two lists that differ — a view's
+     * layout nodes and the same nodes with its notes added — need an index each, or an answer names
+     * ids the caller's list does not hold.</p>
+     */
+    static final class SubtreeIndex {
+
+        /** Child ids in list order; an id may repeat and may be null, as the node list allows. */
+        private final Map<String, List<String>> childIds = new HashMap<>();
+        /** Every node carrying an id, in list order: ids are not guaranteed unique by hand-built lists. */
+        private final Map<String, List<AssessmentNode>> nodesById = new LinkedHashMap<>();
+
+        private SubtreeIndex(List<AssessmentNode> nodes) {
             for (AssessmentNode node : nodes) {
-                if (node.parentId() != null && frontier.contains(node.parentId())
-                        && visited.add(node.id())) {
-                    frontier.add(node.id());
-                    changed = true;
+                nodesById.computeIfAbsent(node.id(), k -> new ArrayList<>(1)).add(node);
+                if (node.parentId() != null) {
+                    childIds.computeIfAbsent(node.parentId(), k -> new ArrayList<>()).add(node.id());
                 }
             }
         }
 
-        if (seed == null) {
-            return visited;
+        /**
+         * Gets the visual descendant IDs nested inside a node — children, grandchildren, and deeper —
+         * filtered to those whose rectangle still overlaps that node's. Used for excluding nested
+         * elements from routing obstacles when the node is a source/target: connections terminating on
+         * a populated container must not be blocked by its own contents, at any depth.
+         *
+         * <p>A descendant dragged clear of the endpoint is not the endpoint's interior any more, whatever
+         * {@code parentId} still says, and {@code LayoutQualityAssessor.detectBoundaryViolations}
+         * reports the very same node from the other side. It is dropped from the set and becomes an
+         * obstacle. One that merely overflows the endpoint keeps the exemption.</p>
+         *
+         * <p><b>The geometric filter runs after the traversal, over a separate set</b> — pruning during
+         * the walk would lose a drifted node's own children even when those children do still overlap
+         * the endpoint.</p>
+         */
+        Set<String> descendantIds(String nodeId) {
+            Set<String> visited = below(nodeId);
+            AssessmentNode seed = (nodeId == null) ? null : first(nodeId);
+            if (seed == null) {
+                return visited;
+            }
+            Set<String> kept = new HashSet<>();
+            for (String id : visited) {
+                for (AssessmentNode candidate : nodesById.get(id)) {
+                    if (overlaps(candidate, seed)) {
+                        kept.add(id);
+                        break;
+                    }
+                }
+            }
+            return kept;
         }
-        Set<String> kept = new HashSet<>();
-        for (AssessmentNode node : nodes) {
-            if (visited.contains(node.id()) && overlaps(node, seed)) {
-                kept.add(node.id());
+
+        /**
+         * The elements nested in either end of a connection that {@link #descendantIds} exempts although they
+         * reach past that end: a line leaving the end can run along the part that sticks out. What holds the
+         * other end is left out, because the line has to pass its edge.
+         */
+        List<RoutingRect> overhangs(AssessmentNode source, AssessmentNode target,
+                Map<String, AssessmentNode> nodeMap) {
+            List<RoutingRect> found = new ArrayList<>();
+            addOverhangs(found, source, target, nodeMap);
+            addOverhangs(found, target, source, nodeMap);
+            return found;
+        }
+
+        private void addOverhangs(List<RoutingRect> found, AssessmentNode end, AssessmentNode otherEnd,
+                Map<String, AssessmentNode> nodeMap) {
+            Set<String> inside = descendantIds(end.id());
+            inside.remove(otherEnd.id());
+            inside.removeAll(ancestorIds(otherEnd.id(), nodeMap));
+            // in the order of the list, not of the set: the order decides between equal candidates
+            for (AssessmentNode n : nodesById.values().stream().flatMap(List::stream).toList()) {
+                if (inside.contains(n.id()) && !n.isNote()
+                        && (n.x() < end.x() || n.y() < end.y() || n.x() + n.width() > end.x() + end.width()
+                                || n.y() + n.height() > end.y() + end.height())) {
+                    found.add(new RoutingRect((int) n.x(), (int) n.y(), (int) n.width(), (int) n.height(), n.id()));
+                }
             }
         }
-        return kept;
+
+        /**
+         * The node itself and everything nested under it at any depth, <b>with no geometric
+         * filter</b>. This answers "what moves when this box moves": containment alone decides that,
+         * so a child dragged clear of its parent still travels with it.
+         */
+        Set<String> subtreeIds(String nodeId) {
+            Set<String> subtree = below(nodeId);
+            subtree.add(nodeId);
+            return subtree;
+        }
+
+        /**
+         * Walks down with an explicit queue rather than recursing. The visited set is the cycle guard:
+         * an id already in it is never expanded again, so a hand-built cyclic {@code parentId} graph
+         * terminates. The seed is in the result only when such a cycle leads back to it.
+         */
+        private Set<String> below(String nodeId) {
+            Set<String> visited = new HashSet<>();
+            Deque<List<String>> pending = new ArrayDeque<>();
+            pending.add(childIds.getOrDefault(nodeId, List.of()));
+            while (!pending.isEmpty()) {
+                for (String id : pending.remove()) {
+                    if (visited.add(id)) {
+                        pending.add(childIds.getOrDefault(id, List.of()));
+                    }
+                }
+            }
+            return visited;
+        }
+
+        private AssessmentNode first(String nodeId) {
+            List<AssessmentNode> named = nodesById.get(nodeId);
+            return (named == null) ? null : named.get(0);
+        }
     }
 
     /**

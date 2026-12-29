@@ -73,6 +73,6 @@ public class UndrawnConnectionPassThroughTest {
     private static AssessmentNode node(String id, double x, double y, double w, double h) {
         return new AssessmentNode(id, x, y, w, h, null, false, false, id, 0.0, null, null, 0.0,
                 0.0, 0.0, false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_POSITION_TOP, null);
     }
 }

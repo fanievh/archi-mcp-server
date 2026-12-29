@@ -442,6 +442,50 @@ public class AbsoluteBendpointFrameTest {
         assertEquals("the builder reports the pixel draw2d draws", List.of(), failures);
     }
 
+    /**
+     * The same claim on both axes at once, between boxes away from the origin and of odd size, whose
+     * half pixel each centre drops. The sweep above holds every centre at the origin and reads only x,
+     * so a builder that blended y differently, or ignored a centre, would pass it.
+     */
+    @Test
+    public void shouldReportTheDrawnPointOnBothAxes_betweenOddSizedBoxesAwayFromTheOrigin() {
+        int[] source = {137, -89, 121, 55};
+        int[] target = {-613, 241, 87, 33};
+        long compared = 0;
+        long apart = 0;
+        List<String> failures = new ArrayList<>();
+        for (int count = 1; count <= 8; count++) {
+            for (int fromSource = -300; fromSource <= 300; fromSource += 7) {
+                for (int fromTarget = -300; fromTarget <= 300; fromTarget += 11) {
+                    // y is given other offsets than x, so an axis read for the other is seen
+                    int ySource = 40 - fromSource;
+                    int yTarget = fromTarget + 25;
+                    List<BendpointDto> stored = new ArrayList<>();
+                    for (int i = 0; i < count; i++) {
+                        stored.add(new BendpointDto(fromSource, ySource, fromTarget, yTarget));
+                    }
+                    List<AbsoluteBendpointDto> reported = ConnectionResponseBuilder.convertRelativeToAbsolute(
+                            stored, source[0] + source[2] / 2, source[1] + source[3] / 2,
+                            target[0] + target[2] / 2, target[1] + target[3] / 2);
+                    for (int i = 0; i < count; i++) {
+                        compared++;
+                        int x = GeometryUtils.drawnBendpointCoordinate(fromSource, fromTarget,
+                                source[0], source[2], target[0], target[2], i, count);
+                        int y = GeometryUtils.drawnBendpointCoordinate(ySource, yTarget,
+                                source[1], source[3], target[1], target[3], i, count);
+                        AbsoluteBendpointDto point = reported.get(i);
+                        if ((point.x() != x || point.y() != y) && ++apart <= 5) {
+                            failures.add("bendpoint " + i + " of " + count + ": reported (" + point.x() + ","
+                                    + point.y() + ") but drawn at (" + x + "," + y + ")");
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(170_280L, compared);
+        assertEquals(apart + " points apart, the first of them", List.of(), failures);
+    }
+
     private static void check(List<String> failures, String what, long expected, long actual) {
         if (expected != actual) {
             failures.add(what + ": expected " + expected + " but was " + actual);

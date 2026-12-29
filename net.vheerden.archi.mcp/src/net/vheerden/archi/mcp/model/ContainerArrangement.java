@@ -2,15 +2,15 @@ package net.vheerden.archi.mcp.model;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
-import com.archimatetool.model.IBounds;
 import com.archimatetool.model.IDiagramModelObject;
 
 /**
  * Where a run of containers goes when they are laid out in a row, a column or a grid.
  *
- * <p>Pure geometry over the containers' current sizes: no model is read beyond each container's
- * bounds and nothing is written, so the same computation can be run against the view's coordinate
+ * <p>Pure geometry over the containers' sizes, each the one the open batch queued where there is one: no
+ * model is read beyond each container's bounds and nothing is written, so the same computation can be run against the view's coordinate
  * space or against a container's own without either knowing which it is. That is the whole reason
  * it lives apart from its caller — {@code arrange-groups} lays out the view's own containers in
  * canvas coordinates and the containers inside a host in coordinates relative to that host, and
@@ -42,6 +42,12 @@ final class ContainerArrangement {
     record Placement(List<int[]> positions, int layoutWidth, int layoutHeight,
             Integer columnsUsed) {}
 
+    /** {@link #compute(List, String, Integer, int, List, int, int, Map)} at the sizes the model holds. */
+    static Placement compute(List<IDiagramModelObject> containers, String arrangement,
+            Integer columns, int spacing, List<Integer> laneSizes, int originX, int originY) {
+        return compute(containers, arrangement, columns, spacing, laneSizes, originX, originY, null);
+    }
+
     /**
      * Lays {@code containers} out from {@code (originX, originY)} in the requested arrangement.
      *
@@ -50,10 +56,12 @@ final class ContainerArrangement {
      * @param spacing the gap between adjacent containers
      * @param laneSizes per-gap widths that override {@code spacing} where the standalone lane has
      *     something to place; empty when the lane did not run, which is the ordinary case
+     * @param pending the rectangles the open batch has queued, by object id; null or empty outside a batch
      * @throws IllegalArgumentException if {@code arrangement} is none of the three
      */
     static Placement compute(List<IDiagramModelObject> containers, String arrangement,
-            Integer columns, int spacing, List<Integer> laneSizes, int originX, int originY) {
+            Integer columns, int spacing, List<Integer> laneSizes, int originX, int originY,
+            Map<String, int[]> pending) {
         if (containers.isEmpty()) {
             // Nothing to lay out. Answered here rather than inside each arrangement because the
             // grid's automatic column count divides by the widest container, which is zero when
@@ -63,91 +71,96 @@ final class ContainerArrangement {
             // already returned exactly these bounds for an empty list, so this changes neither.
             return new Placement(List.of(), originX, originY, null);
         }
+        List<int[]> sizes = new ArrayList<>(); // [width, height] per container
+        for (IDiagramModelObject container : containers) {
+            int[] rect = AnchorResolver.effectiveRect(container, pending);
+            sizes.add(new int[]{rect[2], rect[3]});
+        }
         switch (arrangement) {
         case "row":
-            return row(containers, spacing, laneSizes, originX, originY);
+            return row(sizes, spacing, laneSizes, originX, originY);
         case "column":
-            return column(containers, spacing, laneSizes, originX, originY);
+            return column(sizes, spacing, laneSizes, originX, originY);
         case "grid":
-            return grid(containers, columns, spacing, originX, originY);
+            return grid(sizes, columns, spacing, originX, originY);
         default:
             throw new IllegalArgumentException("Unexpected arrangement: " + arrangement);
         }
     }
 
-    private static Placement row(List<IDiagramModelObject> containers, int spacing,
+    private static Placement row(List<int[]> sizes, int spacing,
             List<Integer> laneSizes, int originX, int originY) {
         List<int[]> positions = new ArrayList<>();
         int curX = originX;
         int maxH = 0;
-        int n = containers.size();
+        int n = sizes.size();
         for (int i = 0; i < n; i++) {
-            IBounds b = containers.get(i).getBounds();
+            int[] size = sizes.get(i);
             positions.add(new int[]{curX, originY});
-            curX += b.getWidth();
+            curX += size[0];
             if (i < n - 1) {
                 curX += gapAfter(i, spacing, laneSizes);
             }
-            maxH = Math.max(maxH, b.getHeight());
+            maxH = Math.max(maxH, size[1]);
         }
         return new Placement(positions, curX, originY + maxH, null);
     }
 
-    private static Placement column(List<IDiagramModelObject> containers, int spacing,
+    private static Placement column(List<int[]> sizes, int spacing,
             List<Integer> laneSizes, int originX, int originY) {
         List<int[]> positions = new ArrayList<>();
         int curY = originY;
         int maxW = 0;
-        int n = containers.size();
+        int n = sizes.size();
         for (int i = 0; i < n; i++) {
-            IBounds b = containers.get(i).getBounds();
+            int[] size = sizes.get(i);
             positions.add(new int[]{originX, curY});
-            curY += b.getHeight();
+            curY += size[1];
             if (i < n - 1) {
                 curY += gapAfter(i, spacing, laneSizes);
             }
-            maxW = Math.max(maxW, b.getWidth());
+            maxW = Math.max(maxW, size[0]);
         }
         return new Placement(positions, originX + maxW, curY, null);
     }
 
-    private static Placement grid(List<IDiagramModelObject> containers, Integer columns,
+    private static Placement grid(List<int[]> sizes, Integer columns,
             int spacing, int originX, int originY) {
         List<int[]> positions = new ArrayList<>();
         // Never more columns than there are containers, so the count reported is the count used.
-        int cols = (columns != null) ? Math.min(columns, containers.size()) : estimateColumns(containers, spacing);
+        int cols = (columns != null) ? Math.min(columns, sizes.size()) : estimateColumns(sizes, spacing);
         int curX = originX;
         int curY = originY;
         int colIdx = 0;
         int rowMaxH = 0;
         int layoutWidth = 0;
-        for (int i = 0; i < containers.size(); i++) {
-            IBounds b = containers.get(i).getBounds();
+        for (int i = 0; i < sizes.size(); i++) {
+            int[] size = sizes.get(i);
             positions.add(new int[]{curX, curY});
-            rowMaxH = Math.max(rowMaxH, b.getHeight());
-            layoutWidth = Math.max(layoutWidth, curX + b.getWidth());
+            rowMaxH = Math.max(rowMaxH, size[1]);
+            layoutWidth = Math.max(layoutWidth, curX + size[0]);
             colIdx++;
-            if (colIdx >= cols && i < containers.size() - 1) {
+            if (colIdx >= cols && i < sizes.size() - 1) {
                 curX = originX;
                 curY += rowMaxH + spacing;
                 colIdx = 0;
                 rowMaxH = 0;
             } else {
-                curX += b.getWidth() + spacing;
+                curX += size[0] + spacing;
             }
         }
         return new Placement(positions, layoutWidth, curY + rowMaxH, cols);
     }
 
     /** How many columns the widest container allows across an estimated canvas, at least one. */
-    private static int estimateColumns(List<IDiagramModelObject> containers, int spacing) {
+    private static int estimateColumns(List<int[]> sizes, int spacing) {
         int widest = 0;
-        for (IDiagramModelObject container : containers) {
-            widest = Math.max(widest, container.getBounds().getWidth());
+        for (int[] size : sizes) {
+            widest = Math.max(widest, size[0]);
         }
         int cols = Math.max(1, (ESTIMATED_CANVAS_WIDTH + spacing) / (widest + spacing));
         // Never more columns than there are containers to put in them.
-        return Math.min(cols, containers.size());
+        return Math.min(cols, sizes.size());
     }
 
     /**

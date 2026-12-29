@@ -285,12 +285,14 @@ final class ArrangeGroupsStandaloneLane {
      *
      * @param horizontalAxis {@code true} for row layout (lane width along X);
      *     {@code false} for column layout (lane height along Y)
+     * @param pending the rectangles the open batch has queued, by object id; null or empty outside a batch
      */
     static List<Integer> computeLaneSizes(
             Map<Integer, List<QualifyingStandaloneElement>> gapAssignments,
             int numGroups,
             int resolvedSpacing,
-            boolean horizontalAxis) {
+            boolean horizontalAxis,
+            Map<String, int[]> pending) {
         List<Integer> laneSizes = new ArrayList<>();
         for (int gapIdx = 0; gapIdx < Math.max(0, numGroups - 1); gapIdx++) {
             List<QualifyingStandaloneElement> qsInGap = gapAssignments.get(gapIdx);
@@ -300,16 +302,121 @@ final class ArrangeGroupsStandaloneLane {
             }
             int sizeAlongAxis = 0;
             for (int i = 0; i < qsInGap.size(); i++) {
-                IDiagramModelObject el = qsInGap.get(i).element();
-                int dim = horizontalAxis
-                        ? el.getBounds().getWidth()
-                        : el.getBounds().getHeight();
+                int[] rect = AnchorResolver.effectiveRect(qsInGap.get(i).element(), pending);
+                int dim = horizontalAxis ? rect[2] : rect[3];
                 sizeAlongAxis += dim;
                 if (i > 0) sizeAlongAxis += resolvedSpacing;
             }
             laneSizes.add(sizeAlongAxis + 2 * resolvedSpacing);
         }
         return laneSizes;
+    }
+
+    /** {@link #computeLaneSizes(Map, int, int, boolean, Map)} at the sizes the model holds. */
+    static List<Integer> computeLaneSizes(Map<Integer, List<QualifyingStandaloneElement>> gapAssignments,
+            int numGroups, int resolvedSpacing, boolean horizontalAxis) {
+        return computeLaneSizes(gapAssignments, numGroups, resolvedSpacing, horizontalAxis, null);
+    }
+
+    /**
+     * Grouped auto-layout only: {@code qualifiers} and, after them, each other loose element the arranged
+     * groups would otherwise cover, when its connections reach at least two of them. Of any ArchiMate type:
+     * the type filter of {@link #classify} is about which elements {@code arrange-groups} moves, while here
+     * the question is whether the layout would draw a group over one.
+     *
+     * <p>The test is each element's current box against the group rectangles that {@code qualifiers}
+     * produce. When nothing is covered the answer is {@code qualifiers} itself, so the layout is the one it
+     * was. When something is, it joins the lane and the rectangles are worked out again, since a new lane
+     * moves the groups after it; this repeats until no other element is covered, and ends because each
+     * round adds one element or more.</p>
+     *
+     * @param groupDims per-group {@code [width, height]}, in the order of {@code orderedTargetGroups}
+     * @param pending   the rectangles the open batch has queued, by object id; null or empty outside a batch
+     */
+    static List<QualifyingStandaloneElement> withCoveredLooseElements(
+            List<QualifyingStandaloneElement> qualifiers,
+            List<IDiagramModelObject> viewChildren,
+            List<IDiagramModelObject> orderedTargetGroups,
+            List<int[]> groupDims,
+            int resolvedSpacing,
+            boolean horizontalAxis,
+            Map<String, int[]> pending) {
+        Set<String> targetGroupIds = new HashSet<>();
+        for (IDiagramModelObject g : orderedTargetGroups) {
+            targetGroupIds.add(g.getId());
+        }
+        List<QualifyingStandaloneElement> all = new ArrayList<>(qualifiers);
+        while (true) {
+            List<int[]> positions = linearPositions(groupDims,
+                    computeLaneSizes(assignToGaps(all, orderedTargetGroups), orderedTargetGroups.size(),
+                            resolvedSpacing, horizontalAxis, pending),
+                    resolvedSpacing, horizontalAxis);
+            Set<IDiagramModelObject> placed = new HashSet<>();
+            for (QualifyingStandaloneElement q : all) {
+                placed.add(q.element());
+            }
+            List<QualifyingStandaloneElement> covered = new ArrayList<>();
+            for (IDiagramModelObject child : viewChildren) {
+                if (!(child instanceof IDiagramModelArchimateObject) || placed.contains(child)
+                        || TopLevelGroupTargets.isTarget(child) || targetGroupIds.contains(child.getId())
+                        || !coveredByAny(child, positions, groupDims, pending)) {
+                    continue;
+                }
+                LinkedHashSet<String> connected = collectConnectedTargetGroupIds(child, targetGroupIds);
+                if (connected.size() >= 2) {
+                    covered.add(new QualifyingStandaloneElement(child, connected));
+                }
+            }
+            if (covered.isEmpty()) {
+                return all.size() == qualifiers.size() ? qualifiers : List.copyOf(all);
+            }
+            all.addAll(covered);
+        }
+    }
+
+    private static boolean coveredByAny(IDiagramModelObject element, List<int[]> positions,
+            List<int[]> groupDims, Map<String, int[]> pending) {
+        int[] box = AnchorResolver.effectiveRect(element, pending);
+        // A box drawn at Archi's default size stores -1 for the dimension; it is drawn at the palette size.
+        Object concept = element instanceof IDiagramModelArchimateObject a ? a.getArchimateElement() : null;
+        int w = box[2] > 0 ? box[2] : PaletteDefaultSize.width(concept);
+        int h = box[3] > 0 ? box[3] : PaletteDefaultSize.height(concept);
+        for (int i = 0; i < positions.size(); i++) {
+            int[] at = positions.get(i);
+            int[] dim = groupDims.get(i);
+            if (box[0] < at[0] + dim[0] && at[0] < box[0] + w
+                    && box[1] < at[1] + dim[1] && at[1] < box[1] + h) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The groups' {@code [x, y]} in one row or column from {@link ContainerArrangement#ORIGIN}: each gap is
+     * its lane, where {@code laneSizes} reserves one, and {@code resolvedSpacing} otherwise.
+     */
+    static List<int[]> linearPositions(List<int[]> groupDims, List<Integer> laneSizes, int resolvedSpacing,
+            boolean horizontalAxis) {
+        List<int[]> positions = new ArrayList<>();
+        int cursor = ContainerArrangement.ORIGIN;
+        for (int i = 0; i < groupDims.size(); i++) {
+            positions.add(horizontalAxis ? new int[] {cursor, ContainerArrangement.ORIGIN}
+                    : new int[] {ContainerArrangement.ORIGIN, cursor});
+            cursor += groupDims.get(i)[horizontalAxis ? 0 : 1];
+            if (i < groupDims.size() - 1) {
+                int lane = i < laneSizes.size() ? laneSizes.get(i) : 0;
+                cursor += lane > 0 ? lane : resolvedSpacing;
+            }
+        }
+        return positions;
+    }
+
+    /** {@link #placeQualifiers(Map, int, List, List, int, boolean, Map)} at the sizes the model holds. */
+    static List<QualifierPlacement> placeQualifiers(
+            Map<Integer, List<QualifyingStandaloneElement>> gapAssignments, int numGroups, List<int[]> positions,
+            List<int[]> groupDims, int resolvedSpacing, boolean horizontalAxis) {
+        return placeQualifiers(gapAssignments, numGroups, positions, groupDims, resolvedSpacing, horizontalAxis, null);
     }
 
     /** Final per-qualifier placement (element + bounds) emitted by {@link #placeQualifiers}. */
@@ -325,7 +432,7 @@ final class ArrangeGroupsStandaloneLane {
      * Vertical axis (column layout): transposed.</p>
      *
      * <p>{@code groupDims.get(i)} = {@code [width, height]} of group i AS LAID OUT BY
-     * THE CALLER — for {@code arrangeGroups} primary site this is {@code group.getBounds()};
+     * THE CALLER — for {@code arrangeGroups} primary site this is the group's own size;
      * for {@code computeGroupedLayoutPass} this is the virtual post-resize dimensions.</p>
      *
      * @param gapAssignments output of {@link #assignToGaps}
@@ -334,6 +441,7 @@ final class ArrangeGroupsStandaloneLane {
      * @param groupDims per-group {@code [width, height]} for the arrangement (size = numGroups)
      * @param resolvedSpacing layout spacing (used for the lane-internal clearance)
      * @param horizontalAxis true for row layout, false for column layout
+     * @param pending the rectangles the open batch has queued, by object id; null or empty outside a batch
      */
     static List<QualifierPlacement> placeQualifiers(
             Map<Integer, List<QualifyingStandaloneElement>> gapAssignments,
@@ -341,7 +449,8 @@ final class ArrangeGroupsStandaloneLane {
             List<int[]> positions,
             List<int[]> groupDims,
             int resolvedSpacing,
-            boolean horizontalAxis) {
+            boolean horizontalAxis,
+            Map<String, int[]> pending) {
         List<QualifierPlacement> placements = new ArrayList<>();
         for (int gapIdx = 0; gapIdx < Math.max(0, numGroups - 1); gapIdx++) {
             List<QualifyingStandaloneElement> qs = gapAssignments.get(gapIdx);
@@ -359,8 +468,9 @@ final class ArrangeGroupsStandaloneLane {
                 int unionMidY = (unionTop + unionBottom) / 2;
                 int cursorX = laneLeft;
                 for (QualifyingStandaloneElement q : qs) {
-                    int w = q.element().getBounds().getWidth();
-                    int h = q.element().getBounds().getHeight();
+                    int[] rect = AnchorResolver.effectiveRect(q.element(), pending);
+                    int w = rect[2];
+                    int h = rect[3];
                     placements.add(new QualifierPlacement(q.element(),
                             cursorX, unionMidY - h / 2, w, h));
                     cursorX += w + resolvedSpacing;
@@ -374,8 +484,9 @@ final class ArrangeGroupsStandaloneLane {
                 int unionMidX = (unionLeft + unionRight) / 2;
                 int cursorY = laneTop;
                 for (QualifyingStandaloneElement q : qs) {
-                    int w = q.element().getBounds().getWidth();
-                    int h = q.element().getBounds().getHeight();
+                    int[] rect = AnchorResolver.effectiveRect(q.element(), pending);
+                    int w = rect[2];
+                    int h = rect[3];
                     placements.add(new QualifierPlacement(q.element(),
                             unionMidX - w / 2, cursorY, w, h));
                     cursorY += h + resolvedSpacing;

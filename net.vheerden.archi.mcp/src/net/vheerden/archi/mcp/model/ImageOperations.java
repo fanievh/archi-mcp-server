@@ -259,6 +259,14 @@ final class ImageOperations {
                     null);
         }
         String imagePath = archiveManager.addImageFromFile(file);
+        // Report the image the archive now holds under that path: the archive may answer with an
+        // entry it already held for the same bytes, so the file's own size is a request, not state.
+        byte[] stored = archiveManager.getBytesFromEntry(imagePath);
+        if (stored != null) {
+            ImageData held = new ImageData(new java.io.ByteArrayInputStream(stored));
+            width = held.width;
+            height = held.height;
+        }
 
         logger.info("Image added to model: path={}, size={}x{}, format={}", CallerText.logged(imagePath), width, height, formatDetected);
         return new AddImageResultDto(imagePath, width, height, formatDetected);

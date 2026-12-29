@@ -74,17 +74,16 @@ public class AutoRouteCrossingsAfterReadBackTest {
 
     @Test
     public void shouldWarnOfInflation_whenTheRoutesAsReadExceedTheStraightLineThreshold() throws Exception {
-        // 79 straight-line crossings put the inflation threshold at 118.5. The committed routes read back as 124
-        // (123 until the self-hug correction stopped writing a corner into a connection's own target: the target-side
-        // correction it then makes on that connection runs one more segment across the view).
+        // 79 straight-line crossings put the inflation threshold at 118.5. The committed routes read back as 123,
+        // counted on the drawn lines and routed in an order that ids do not decide (124 before both).
         Ctx c = load("estate-interaction-topology");
 
         AutoRouteResultDto dto = CapturedViewHarness.route(c);
 
         assertEquals(79, dto.straightLineCrossings());
-        assertEquals(124, dto.crossingsAfter());
+        assertEquals(123, dto.crossingsAfter());
         assertTrue("the inflation warning names the figure the view holds: " + dto.warnings(),
-                dto.warnings().stream().anyMatch(w -> w.startsWith("Routing produced 124 crossings vs 79")));
+                dto.warnings().stream().anyMatch(w -> w.startsWith("Routing produced 123 crossings vs 79")));
     }
 
     private static List<String> codes(AutoRouteResultDto dto) {

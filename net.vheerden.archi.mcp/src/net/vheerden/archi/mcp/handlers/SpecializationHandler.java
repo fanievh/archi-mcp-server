@@ -117,25 +117,20 @@ public class SpecializationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("create-specialization")
-                .description("[Mutation] Define a new specialization (profile) in the model's "
-                        + "vocabulary. Idempotent: if a specialization with the same name and "
-                        + "conceptType already exists (case-insensitive), it is returned with "
-                        + "'created: false' and no model change occurs. "
-                        + "Use this to pre-register a vocabulary at the start of a modeling "
-                        + "session, or to enforce a style guide. For one-shot creation of an "
-                        + "element with a specialization, use create-element with the inline "
-                        + "'specialization' parameter — that auto-creates the profile and the "
-                        + "element in a single undoable operation. "
-                        + "Required: name, conceptType. "
-                        + "Optionally accepts imagePath to set the specialization's icon "
-                        + "(must be an archive path from add-image-to-model or "
-                        + "list-model-images). Idempotent re-creation by name+conceptType "
-                        + "STILL returns 'created: false' even if the supplied imagePath "
-                        + "differs from the existing one — use update-specialization to "
-                        + "change the icon on an existing specialization. "
-                        + "Related: list-specializations (browse), get-specialization-usage "
-                        + "(audit), update-specialization (rename / set icon), "
-                        + "delete-specialization (remove), create-element/create-relationship "
+                .description("[Mutation] Define a new specialization (profile) in the model's vocabulary."
+                        + ResourceHandler.toolTopicPointer("create-specialization")
+                        + " Idempotent: if a specialization with the same name and conceptType already exists "
+                        + "(case-insensitive), it is returned with 'created: false' and no model change occurs. Use "
+                        + "this to pre-register a vocabulary at the start of a modeling session, or to enforce a style "
+                        + "guide. For one-shot creation of an element with a specialization, use create-element with "
+                        + "the inline 'specialization' parameter — that auto-creates the profile and the element in a "
+                        + "single undoable operation. Required: name, conceptType. Optionally accepts imagePath to set "
+                        + "the specialization's icon (must be an archive path from add-image-to-model or "
+                        + "list-model-images). Idempotent re-creation by name+conceptType STILL returns 'created: "
+                        + "false' even if the supplied imagePath differs from the existing one — use "
+                        + "update-specialization to change the icon on an existing specialization. Related: "
+                        + "list-specializations (browse), get-specialization-usage (audit), update-specialization "
+                        + "(rename / set icon), delete-specialization (remove), create-element/create-relationship "
                         + "(inline auto-create).")
                 .inputSchema(inputSchema)
                 .build();
@@ -317,25 +312,19 @@ public class SpecializationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("update-specialization")
-                .description("[Mutation] Update an existing specialization (profile) — rename "
-                        + "and/or change its icon. Updates the profile *definition*; every "
-                        + "element and relationship that references this specialization "
-                        + "automatically reflects the changes. "
-                        + "Refuses to merge: if a specialization named '<newName>' already "
-                        + "exists for this conceptType, the operation fails with "
-                        + "INVALID_PARAMETER. To merge two specializations, manually re-assign "
-                        + "the affected elements via update-element first, then delete the "
-                        + "now-empty profile. "
-                        + "Required: name, conceptType. At least one of newName, imagePath, "
-                        + "or clearImagePath=true must be supplied. "
-                        + "imagePath sets/changes the icon; clearImagePath=true explicitly "
-                        + "clears it. Mutually exclusive — providing both is rejected with "
-                        + "INVALID_PARAMETER. Omit both to leave the icon unchanged. "
-                        + "Returns the effective post-update name and conceptType, plus "
-                        + "imagePath only while an icon is set — its absence after "
-                        + "clearImagePath confirms removal. "
-                        + "Related: get-specialization-usage (preview impact), "
-                        + "list-specializations (now surfaces imagePath), "
+                .description("[Mutation] Update an existing specialization (profile) — rename and/or change its icon."
+                        + ResourceHandler.toolTopicPointer("update-specialization")
+                        + " Updates the profile *definition*; every element and relationship that references this "
+                        + "specialization automatically reflects the changes. Refuses to merge: if a specialization "
+                        + "named '<newName>' already exists for this conceptType, the operation fails with "
+                        + "INVALID_PARAMETER. To merge two specializations, manually re-assign the affected elements "
+                        + "via update-element first, then delete the now-empty profile. Required: name, conceptType. "
+                        + "At least one of newName, imagePath, or clearImagePath=true must be supplied. imagePath "
+                        + "sets/changes the icon; clearImagePath=true explicitly clears it. Mutually exclusive — "
+                        + "providing both is rejected with INVALID_PARAMETER. Omit both to leave the icon unchanged. "
+                        + "Returns the effective post-update name and conceptType, plus imagePath only while an icon "
+                        + "is set — its absence after clearImagePath confirms removal. Related: "
+                        + "get-specialization-usage (preview impact), list-specializations (now surfaces imagePath), "
                         + "delete-specialization, add-image-to-model (import an icon first).")
                 .inputSchema(inputSchema)
                 .build();
@@ -422,21 +411,18 @@ public class SpecializationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("delete-specialization")
-                .description("[Mutation] Remove a specialization (profile) definition from the "
-                        + "model. By default refuses if the specialization is in use, returning "
-                        + "the usageCount so you can decide. Pass force=true to clear the "
-                        + "specialization from every referencing concept and delete it in one "
-                        + "atomic, undoable operation. "
-                        + "Force-delete is refused if any referenced concept holds more than one "
-                        + "specialization (safety guard) — detach the others manually first. "
-                        + "Required: name, conceptType. Optional: force (default false). "
-                        + "Recommended workflow: call get-specialization-usage first to inspect "
-                        + "impact before force-deleting. "
-                        + "On success returns name, conceptType, deleted: true and "
-                        + "clearedFromConcepts (concepts detached). usageCount is NOT in that "
-                        + "success result — a refusal returns it in the error details. "
-                        + "Related: get-specialization-usage (preview), update-specialization "
-                        + "(rename instead of delete), list-specializations.")
+                .description("[Mutation] Remove a specialization (profile) definition from the model."
+                        + ResourceHandler.toolTopicPointer("delete-specialization")
+                        + " By default refuses if the specialization is in use, returning the usageCount so you can "
+                        + "decide. Pass force=true to clear the specialization from every referencing concept and "
+                        + "delete it in one atomic, undoable operation. Force-delete is refused if any referenced "
+                        + "concept holds more than one specialization (safety guard) — detach the others manually "
+                        + "first. Required: name, conceptType. Optional: force (default false). Recommended workflow: "
+                        + "call get-specialization-usage first to inspect impact before force-deleting. On success "
+                        + "returns name, conceptType, deleted: true and clearedFromConcepts (concepts detached). "
+                        + "usageCount is NOT in that success result — a refusal returns it in the error details. "
+                        + "Related: get-specialization-usage (preview), update-specialization (rename instead of "
+                        + "delete), list-specializations.")
                 .inputSchema(inputSchema)
                 .build();
 

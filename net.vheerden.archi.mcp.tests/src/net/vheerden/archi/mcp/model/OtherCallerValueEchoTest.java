@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.ElementCreationHandler;
 import net.vheerden.archi.mcp.handlers.FolderHandler;
 import net.vheerden.archi.mcp.handlers.ModelQueryHandler;
@@ -185,6 +186,17 @@ public class OtherCallerValueEchoTest {
             + "folderPath, groups, images, layer, nonArchimateConnections, notes, properties, specialization, "
             + "type, viewReferences, viewpointType, visualMetadata";
     private static final String EXCLUDE_FIELDS = "Valid exclude fields: " + EXCLUDE_FIELDS_LIST;
+    /** Each tool lists only the fields its own results carry. */
+    private static final String ELEMENT_FIELDS = "Valid exclude fields: documentation, layer, properties, "
+            + "specialization, type";
+    private static final String RELATIONSHIP_FIELDS = "Valid exclude fields: documentation, properties, "
+            + "specialization, type";
+    private static final String VIEW_FIELDS = "Valid exclude fields: connectionRouterType, documentation, "
+            + "folderPath, properties, viewpointType";
+    private static final String VIEW_CONTENTS_FIELDS = "Valid exclude fields: connections, documentation, "
+            + "groups, images, layer, nonArchimateConnections, notes, properties, specialization, type, "
+            + "viewReferences, visualMetadata";
+    private static final String FOLDER_FIELDS = "Valid exclude fields: type";
     private static final String FORMATS = "Valid formats: json, graph, summary";
     private static final String VIEW_FORMATS = "Valid formats: json, graph, summary, tree";
     private static final String RELATIONSHIP_TYPES = "AccessRelationship, AggregationRelationship, "
@@ -206,7 +218,7 @@ public class OtherCallerValueEchoTest {
         expect(wrong, "search-elements layer", ownError("search-elements", "layer", "Bogus"),
                 "Invalid layer: 'Bogus'", "The 'layer' parameter must be a valid ArchiMate layer name", LAYERS);
         expect(wrong, "search-elements exclude", ownError("search-elements", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, ELEMENT_FIELDS);
         expect(wrong, "search-elements format", ownError("search-elements", "format", "xml"),
                 "Invalid format: 'xml'", NONE, FORMATS);
         expect(wrong, "search-relationships type", ownError("search-relationships", "type", "Bogus"),
@@ -221,13 +233,13 @@ public class OtherCallerValueEchoTest {
                 LAYERS);
         expect(wrong, "search-relationships exclude",
                 ownError("search-relationships", "exclude", List.of("bogus")), "Invalid exclude field: 'bogus'",
-                NONE, EXCLUDE_FIELDS);
+                NONE, RELATIONSHIP_FIELDS);
         expect(wrong, "search-relationships format", ownError("search-relationships", "format", "xml"),
                 "Invalid format: 'xml'", NONE, FORMATS);
         expect(wrong, "get-relationships format", ownError("get-relationships", "format", "xml"),
                 "Invalid format: 'xml'", NONE, FORMATS);
         expect(wrong, "get-relationships exclude", ownError("get-relationships", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, ELEMENT_FIELDS);
         expect(wrong, "get-relationships excludeTypes",
                 ownError("get-relationships", "excludeTypes", List.of("Bogus")),
                 "Invalid relationship type: 'Bogus'", NONE, "Valid relationship types: " + RELATIONSHIP_TYPES);
@@ -237,19 +249,19 @@ public class OtherCallerValueEchoTest {
         expect(wrong, "get-relationships filterLayer", ownError("get-relationships", "filterLayer", "Bogus"),
                 "Invalid layer: 'Bogus'", NONE, LAYERS);
         expect(wrong, "get-views exclude", servedError("get-views", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, VIEW_FIELDS);
         expect(wrong, "get-views format", servedError("get-views", "format", "xml"),
                 "Invalid format: 'xml'", NONE, VIEW_FORMATS);
         expect(wrong, "get-view-contents format", servedError("get-view-contents", "format", "xml"),
                 "Invalid format: 'xml'", NONE, VIEW_FORMATS);
         expect(wrong, "get-view-contents exclude", servedError("get-view-contents", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, VIEW_CONTENTS_FIELDS);
         expect(wrong, "get-element exclude", ownError("get-element", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, ELEMENT_FIELDS);
         expect(wrong, "get-folders exclude", ownError("get-folders", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, FOLDER_FIELDS);
         expect(wrong, "get-folder-tree exclude", ownError("get-folder-tree", "exclude", List.of("bogus")),
-                "Invalid exclude field: 'bogus'", NONE, EXCLUDE_FIELDS);
+                "Invalid exclude field: 'bogus'", NONE, FOLDER_FIELDS);
         expect(wrong, "set-session-filter type", ownError("set-session-filter", "type", "Bogus"),
                 "Invalid element type: 'Bogus'", NONE,
                 "Valid types: ApplicationComponent, BusinessProcess, Node, Device, Capability, Stakeholder, "
@@ -528,14 +540,7 @@ public class OtherCallerValueEchoTest {
 
     /** A repo-relative directory, found by walking up from the working directory. */
     private static Path locateRepoDirectory(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.isDirectory(dir.resolve(relative))) {
-                return dir.resolve(relative);
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " from " + Path.of("").toAbsolutePath());
+        return RepoFiles.path(relative);
     }
 
     // ---- harness -------------------------------------------------------------------------------

@@ -78,7 +78,16 @@ A read-only server offers only the 20 tools that read the model (`get-model-info
 
 An agent can tell it is talking to a read-only server in two ways: the `initialize` reply carries instructions that say so, and `get-model-info` reports `readOnly: true`. A client that calls a tool the server does not offer gets a JSON-RPC error (code `-32602`) with the message `Unknown tool: invalid_tool_name` and `Tool not found: <name>` in its `data`. It does not mention read-only mode, because the server has no such tool to answer for. The `nextSteps` in each successful response leave out any suggestion that names a tool the server does not offer. Tool descriptions, and other text in a response, can still name such tools; the instructions say so.
 
-Without read-only mode, turning approval mode off (`mcp.server.approvalMode=false`) makes changes apply directly; do that only when every client holding the token is trusted to change the model.
+Without read-only mode, turning approval mode off (`mcp.server.approvalMode=false`) makes changes to an open model apply directly; do that only when every client holding the token is trusted to change the model.
+
+**Turning approval mode off does not let a save through.** `save-model` still waits for approval, which nobody at a headless Archi can give, so the changes stay in memory and are lost when the container stops. To let agents save, set both of these as well:
+
+```properties
+net.vheerden.archi.mcp/mcp.server.askBeforeSaving=false
+net.vheerden.archi.mcp/mcp.server.modelsFolder=/path/to/models
+```
+
+A container binds to `0.0.0.0`, so `save-model` writes only inside the models folder, a model that already has a file included: serve the model from that folder. Every client holding the token can then overwrite any open model whose file is there. The copies the server keeps of replaced versions are in Archi's workspace folder, so they last only as long as that folder does. These two settings have not been part of the tested container run described here.
 
 ### Images on a server other machines can reach
 
@@ -86,7 +95,7 @@ The container binds `0.0.0.0`, so the server counts as reachable from other mach
 
 ### Keeping the model current
 
-The server serves the model Archi opened at startup and never reloads it. To serve a new version, replace the `.archimate` file and restart the container. That is the operator's process, and the plugin plays no part in it.
+The server serves the model Archi opened at startup and never reloads it. To serve a new version, replace the `.archimate` file and restart the container. That is the operator's process, and the plugin plays no part in it. If agents may save (see above), stop the container before replacing the file: a save writes the model held in memory over whatever file is there, and keeps a copy of what it replaced.
 
 ## The recipe
 
@@ -96,7 +105,7 @@ Set up a build folder:
 archi-headless/
   Dockerfile
   Archi/                                       extracted Archi-Linux64-5.10.0.tgz
-  net.vheerden.archi.mcp_1.10.0.archiplugin    the release asset, not unzipped
+  net.vheerden.archi.mcp_<version>.archiplugin the release asset, not unzipped
   mcp-defaults.ini                             the customization file above
   model.archimate                              the model to serve
   storage_pw.txt                               secure-storage password, mounted at run time
@@ -120,7 +129,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY Archi /opt/Archi
 
 # Install the plugin as Archi's "Install Plugin" does: unpack it into the user dropins folder.
-COPY net.vheerden.archi.mcp_1.10.0.archiplugin /tmp/plugin.zip
+COPY net.vheerden.archi.mcp_*.archiplugin /tmp/plugin.zip
 RUN mkdir -p /root/.archi/dropins \
     && unzip -q /tmp/plugin.zip -d /root/.archi/dropins \
     && rm -f /root/.archi/dropins/archi-plugin /tmp/plugin.zip

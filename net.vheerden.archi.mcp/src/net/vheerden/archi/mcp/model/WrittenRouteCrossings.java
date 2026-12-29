@@ -20,7 +20,7 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
  * ({@link AssessmentCollector#readBackPath}). The two frames differ by up to half a pixel on an odd width or height,
  * and the blend makes that shift differ from one bendpoint to the next. Routes that share a track or a port slot touch
  * at a whole-pixel coordinate, and a crossing is counted only where two segments properly cross, so the shift turns
- * touches into crossings and back. A count taken in the router's frame is therefore not the count the next call
+ * touches into crossings and back. Both counts take each line from box edge to box edge, as Archi draws it. A count taken in the router's frame is therefore not the count the next call
  * publishes as {@code crossingsBefore} for the same untouched view. This class counts in the read's frame.</p>
  */
 final class WrittenRouteCrossings {
@@ -50,15 +50,14 @@ final class WrittenRouteCrossings {
                 continue;
             }
             List<AbsoluteBendpointDto> written = routedPaths.get(conn.id());
-            if (written == null) {
-                paths.add(conn.pathPoints());
-                continue;
-            }
             AssessmentNode source = nodeById.get(conn.sourceNodeId());
             AssessmentNode target = nodeById.get(conn.targetNodeId());
-            paths.add(AssessmentCollector.readBackPath(ConnectionResponseBuilder.convertAbsoluteToRelative(written,
-                    intCentre(source.x(), source.width()), intCentre(source.y(), source.height()),
-                    intCentre(target.x(), target.width()), intCentre(target.y(), target.height())), source, target));
+            List<double[]> read = written == null ? conn.pathPoints()
+                    : AssessmentCollector.readBackPath(ConnectionResponseBuilder.convertAbsoluteToRelative(written,
+                            intCentre(source.x(), source.width()), intCentre(source.y(), source.height()),
+                            intCentre(target.x(), target.width()), intCentre(target.y(), target.height())),
+                            source, target);
+            paths.add(LayoutQualityAssessor.clipPathToVisualEdges(read, source, target));
         }
         return LayoutQualityAssessor.countPathCrossings(paths);
     }

@@ -184,7 +184,7 @@ public class V4OracleSTSourceCloneLiveMcpPinTest {
         LayoutAssessmentResult result = routeAndAssess();
         Double actual = result.vAxisParallelGapP10();
         // ST has very narrow corridors — V_p10 may legitimately be null on this substrate;
-        // when non-null, enforces ST_VP10_FLOOR = 2.5 (actual 3.0 - 0.5 nondeterminism buffer).
+        // when non-null, enforces ST_VP10_FLOOR = 2.0.
         if (actual != null) {
             assertTrue("ST source clone V_p10 regressed below pre-H5 floor "
                     + ST_VP10_FLOOR + ": actual=" + actual

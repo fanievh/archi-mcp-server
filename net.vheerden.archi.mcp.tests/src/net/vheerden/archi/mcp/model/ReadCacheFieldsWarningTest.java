@@ -94,6 +94,34 @@ public class ReadCacheFieldsWarningTest {
         assertEquals("each answer carries its own call's warning", List.of(), wrong);
     }
 
+    /**
+     * Compact replies, through the real producer: an unknown preset's warning moves from {@code _meta.warning}
+     * to the top-level {@code warnings} array, and the reply carries no {@code nextSteps}.
+     */
+    @Test
+    public void shouldPutTheInvalidPresetWarningInWarnings_whenRepliesAreCompact() {
+        h.registry().setFullReplies(false);
+        List<String> wrong = new ArrayList<>();
+        cachingReads().forEach((site, base) -> {
+            JsonNode root = h.call(tool(base), with(base, "bogus"));
+            if (root.path("isError").asBoolean()) {
+                wrong.add(site + ": refused");
+                return;
+            }
+            JsonNode warnings = root.path("warnings");
+            if (!warnings.isArray() || warnings.size() != 1 || !WARNING.equals(warnings.get(0).asText())) {
+                wrong.add(site + ": warnings " + warnings);
+            }
+            if (!root.path("_meta").path("warning").isMissingNode()) {
+                wrong.add(site + ": _meta.warning still present");
+            }
+            if (!root.path("nextSteps").isMissingNode()) {
+                wrong.add(site + ": nextSteps present");
+            }
+        });
+        assertEquals("the preset warning is the compact reply's warning", List.of(), wrong);
+    }
+
     private static String tool(Map<String, Object> base) {
         return (String) base.get("tool");
     }

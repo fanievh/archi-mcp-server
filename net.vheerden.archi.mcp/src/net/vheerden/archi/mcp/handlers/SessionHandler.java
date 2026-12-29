@@ -105,10 +105,7 @@ public class SessionHandler {
         Map<String, Object> excludeItems = new LinkedHashMap<>();
         excludeItems.put("type", "string");
         excludeProp.put("items", excludeItems);
-        excludeProp.put("description", "Fields to exclude from element/view data in subsequent queries. "
-                + "Applied after fields preset. "
-                + "Valid values: documentation, properties, layer, type, viewpointType, folderPath, visualMetadata. "
-                + "Note: id and name cannot be excluded.");
+        excludeProp.put("description", FieldSelector.excludeDescription("element/view data in subsequent queries", FieldSelector.VALID_EXCLUDE_FIELDS));
         properties.put("exclude", excludeProp);
 
         McpSchema.JsonSchema inputSchema = new McpSchema.JsonSchema(
@@ -117,12 +114,12 @@ public class SessionHandler {
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("set-session-filter")
                 .description("[Session] Set persistent filters and field selection that apply to all subsequent queries "
-                        + "in this session. Essential for large models — scope analysis to a specific "
-                        + "layer or element type to reduce noise and token usage. "
-                        + "Field selection controls response verbosity across all tools. "
-                        + "Use clear=true to remove all session filters and field selection. "
-                        + "Filters apply to: search-elements, get-element, get-views, "
-                        + "get-view-contents, get-relationships.")
+                        + "in this session."
+                        + ResourceHandler.toolTopicPointer("set-session-filter")
+                        + " Essential for large models — scope analysis to a specific layer or element type to reduce "
+                        + "noise and token usage. Field selection controls response verbosity across all tools. Use "
+                        + "clear=true to remove all session filters and field selection. Filters apply to: "
+                        + "search-elements, get-element, get-views, get-view-contents, get-relationships.")
                 .inputSchema(inputSchema)
                 .build();
 

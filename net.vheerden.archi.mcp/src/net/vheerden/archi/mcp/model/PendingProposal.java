@@ -61,6 +61,9 @@ import org.eclipse.gef.commands.Command;
  * @param modelAddressed    whether the call that proposed it named its model (or resolved it as a
  *                          tool call), rather than following the model active in Archi: an addressed
  *                          proposal is approved into its own instance whichever model is active
+ * @param direct            the work to run instead of a rebuilt command, or null for a model change
+ * @param noModel           whether the card concerns no open model (it creates one), so it is never bound
+ *                          to the model that happens to be active
  */
 record PendingProposal(
     String proposalId,
@@ -78,8 +81,47 @@ record PendingProposal(
     String modelId,
     String modelName,
     long modelEpoch,
-    boolean modelAddressed
+    boolean modelAddressed,
+    DirectAction direct,
+    boolean noModel
 ) {
+    /** Constructor at the prior canonical arity: a model change, rebuilt as a command. */
+    PendingProposal(
+        String proposalId,
+        String tool,
+        String description,
+        Supplier<PreparedMutation<?>> rebuild,
+        StalenessCapture capture,
+        Object entity,
+        Map<String, Object> currentState,
+        Map<String, Object> proposedChanges,
+        String validationSummary,
+        Instant createdAt,
+        String effectDescription,
+        String intent,
+        String modelId,
+        String modelName,
+        long modelEpoch,
+        boolean modelAddressed
+    ) {
+        this(proposalId, tool, description, rebuild, capture, entity, currentState,
+                proposedChanges, validationSummary, createdAt, effectDescription, intent,
+                modelId, modelName, modelEpoch, modelAddressed, null, false);
+    }
+
+    /**
+     * A card for work that is not a command on a model's undo history.
+     *
+     * @param noModel whether the card concerns no open model, so storing it binds it to none
+     */
+    static PendingProposal direct(String tool, String description, DirectAction action, boolean noModel,
+            Object entity, Map<String, Object> currentState, Map<String, Object> proposedChanges,
+            String validationSummary, Instant createdAt, String effectDescription) {
+        return new PendingProposal(null, tool, description, null, StalenessCapture.EMPTY, entity, currentState,
+                proposedChanges, validationSummary, createdAt, effectDescription, null, null, null, 0L, false,
+                java.util.Objects.requireNonNull(action, "action must not be null"), noModel);
+    }
+
     /** Constructor at the prior canonical arity: following the model active in Archi. */
     PendingProposal(
         String proposalId,
@@ -156,7 +198,7 @@ record PendingProposal(
     PendingProposal withProposalId(String id) {
         return new PendingProposal(id, tool, description, rebuild, capture, entity,
                 currentState, proposedChanges, validationSummary, createdAt, effectDescription, intent,
-                modelId, modelName, modelEpoch, modelAddressed);
+                modelId, modelName, modelEpoch, modelAddressed, direct, noModel);
     }
 
     /**
@@ -177,7 +219,7 @@ record PendingProposal(
             boolean addressed) {
         return new PendingProposal(proposalId, tool, description, rebuild, capture, entity,
                 currentState, proposedChanges, validationSummary, createdAt, effectDescription, intent,
-                boundModelId, boundModelName, boundModelEpoch, addressed);
+                boundModelId, boundModelName, boundModelEpoch, addressed, direct, noModel);
     }
 
     /**

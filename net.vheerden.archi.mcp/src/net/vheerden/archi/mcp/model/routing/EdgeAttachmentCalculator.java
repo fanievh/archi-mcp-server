@@ -2,6 +2,7 @@ package net.vheerden.archi.mcp.model.routing;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -648,7 +649,7 @@ public class EdgeAttachmentCalculator {
             Face[] sourceFaces, Face[] targetFaces) {
 
         // Count connections per element (both as source and target)
-        Map<String, List<int[]>> elementConnections = new HashMap<>();
+        Map<String, List<int[]>> elementConnections = new LinkedHashMap<>(); // hubs in view order, not by id hash
         // Each int[] = {connectionIndex, 0=source/1=target}
 
         for (int i = 0; i < connectionIds.size(); i++) {

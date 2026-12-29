@@ -1,6 +1,8 @@
 package net.vheerden.archi.mcp.ui;
 
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.jface.dialogs.IMessageProvider;
@@ -9,10 +11,12 @@ import org.eclipse.jface.fieldassist.FieldDecoration;
 import org.eclipse.jface.fieldassist.FieldDecorationRegistry;
 import org.eclipse.jface.preference.BooleanFieldEditor;
 import org.eclipse.jface.preference.ComboFieldEditor;
+import org.eclipse.jface.preference.DirectoryFieldEditor;
 import org.eclipse.jface.preference.FieldEditorPreferencePage;
 import org.eclipse.jface.preference.FileFieldEditor;
 import org.eclipse.jface.preference.IntegerFieldEditor;
 import org.eclipse.jface.preference.IPersistentPreferenceStore;
+import org.eclipse.jface.preference.IPreferenceStore;
 import org.eclipse.swt.SWT;
 import org.eclipse.jface.util.PropertyChangeEvent;
 import org.eclipse.swt.dnd.Clipboard;
@@ -62,6 +66,25 @@ public class McpPreferencePage extends FieldEditorPreferencePage
     /** The read-only checkbox's label. The server reads the setting once as it starts. */
     static final String READ_ONLY_LABEL =
             "&Read-only: offer only tools that cannot change the model (applies when the server next starts)";
+
+    /** The full-replies checkbox's label. The server reads the setting once as it starts. */
+    static final String FULL_REPLIES_LABEL =
+            "F&ull replies: keep next steps, timing and unchanged fields in every reply (applies when the "
+                    + "server next starts)";
+
+    /** The checkbox that makes every save an agent asks for wait for approval. The server reads it at every save. */
+    static final String ASK_BEFORE_SAVING_LABEL =
+            "Always ask before sa&ving a model to disk, even with approval mode off";
+
+    /** The folder field's label. Refusals to save name it, so an agent can tell its user what to set. */
+    static final String MODELS_FOLDER_LABEL = "Mo&dels folder (where agents may save new models):";
+
+    static final String STOP_ASKING_TITLE = "Stop asking before saves?";
+
+    static final String STOP_ASKING_TEXT =
+            "While approval mode is off, an agent will then be able to save a model to disk without asking you. "
+                    + "A save replaces the model's file, includes every unsaved change in the model, yours too, "
+                    + "and cannot be undone.\n\nStop asking?";
 
     /** The image-sources checkbox's label. The server reads the setting once as it starts. */
     static final String ALLOW_SERVER_IMAGE_SOURCES_LABEL =
@@ -124,7 +147,11 @@ public class McpPreferencePage extends FieldEditorPreferencePage
     /** The Read-only checkbox: the amber warning says what a read-only server offers. */
     private BooleanFieldEditor readOnlyEditor;
 
+    private AskBeforeSavingEditor askBeforeSavingEditor;
+
     private IpAddressFieldEditor bindAddressEditor;
+
+    private IntegerFieldEditor portEditor;
     /** Offered only while the bind address is a valid one reachable from other machines. */
     private BooleanFieldEditor allowServerImageSourcesEditor;
     private ControlDecoration bindExposureDecoration;
@@ -171,6 +198,7 @@ public class McpPreferencePage extends FieldEditorPreferencePage
                 McpPlugin.PREF_PORT, "&Port:", parent, 5);
         port.setValidRange(1, 65535);
         addField(port);
+        portEditor = port;
 
         bindAddressEditor = new IpAddressFieldEditor(
                 McpPlugin.PREF_BIND_ADDRESS, "&Bind address:", parent);
@@ -200,6 +228,13 @@ public class McpPreferencePage extends FieldEditorPreferencePage
 
         readOnlyEditor = new BooleanFieldEditor(McpPlugin.PREF_READ_ONLY, READ_ONLY_LABEL, parent);
         addField(readOnlyEditor);
+
+        addField(new BooleanFieldEditor(McpPlugin.PREF_FULL_REPLIES, FULL_REPLIES_LABEL, parent));
+
+        askBeforeSavingEditor = new AskBeforeSavingEditor(parent);
+        addField(askBeforeSavingEditor);
+
+        addField(new DirectoryFieldEditor(McpPlugin.PREF_MODELS_FOLDER, MODELS_FOLDER_LABEL, parent));
 
         // --- TLS Section separator ---
         Label separator = new Label(parent, SWT.SEPARATOR | SWT.HORIZONTAL);
@@ -307,12 +342,34 @@ public class McpPreferencePage extends FieldEditorPreferencePage
     @Override
     protected void initialize() {
         super.initialize();
+        if (McpPlugin.getDefault() != null) { // the port the server uses, where the stored text is not one
+            portEditor.setStringValue(portShown(portEditor.getStringValue(), McpPlugin.getDefault().getServerPort()));
+        }
+        if (asksBeforeSaving()) { // the setting the server uses, where the stored text is not one
+            askBeforeSavingEditor.tick();
+        }
         updateTlsFieldsEnabled();
         updateAuthFieldsEnabled();
         // Reflect the stored bind value on page open (warning present immediately if the
         // stored bind is already non-loopback; absent for the default 127.0.0.1).
         updateExposureWarning();
         updateImageSourcesEnabled();
+    }
+
+    /**
+     * What the port field shows: the stored text when it is a port, else the port the server falls
+     * back to and listens on, so the page never shows a value the server is not using.
+     */
+    static String portShown(String stored, int effective) {
+        try {
+            int port = Integer.parseInt(stored == null ? "" : stored.trim());
+            if (port >= 1 && port <= 65535) {
+                return stored.trim();
+            }
+        } catch (NumberFormatException e) {
+            // not a number: the server uses its fallback
+        }
+        return String.valueOf(effective);
     }
 
     @Override
@@ -354,6 +411,14 @@ public class McpPreferencePage extends FieldEditorPreferencePage
 
     @Override
     public boolean performOk() {
+        // Asked here rather than when the box is unticked: Restore Defaults can untick it too, where an
+        // administrator preset it off, and nothing changes until the page is applied.
+        if (askBeforeSavingEditor != null && !mayStore(asksBeforeSaving(), askBeforeSavingEditor.getBooleanValue(),
+                () -> org.eclipse.jface.dialogs.MessageDialog.openConfirm(getShell(), STOP_ASKING_TITLE,
+                        STOP_ASKING_TEXT))) {
+            askBeforeSavingEditor.tick();
+            return false; // the page stays open with the box ticked again, and nothing was stored
+        }
         boolean ok = super.performOk();
         // Persist the keystore password to secure storage (never the plain store). super.performOk()
         // has already stored every FIELD EDITOR (port, path, TLS flag …); the password is not one of
@@ -362,6 +427,38 @@ public class McpPreferencePage extends FieldEditorPreferencePage
         // thinking the password saved — they can Cancel to discard, or fix secure storage and retry.
         boolean passwordSaved = persistKeystorePassword();
         return ok && passwordSaved;
+    }
+
+    /**
+     * Whether the page may store its value of the ask-before-saving setting: always, unless that turns the
+     * setting off, which a person must confirm.
+     */
+    static boolean mayStore(boolean asksNow, boolean asksAfterwards, BooleanSupplier confirm) {
+        return !asksNow || asksAfterwards || confirm.getAsBoolean();
+    }
+
+    /** The setting as the server reads it, which for an unusable stored value is on. */
+    private static boolean asksBeforeSaving() {
+        McpPlugin plugin = McpPlugin.getDefault();
+        return plugin == null || plugin.isAskBeforeSaving();
+    }
+
+    /** The ask-before-saving checkbox, which the page can tick again. */
+    static final class AskBeforeSavingEditor extends BooleanFieldEditor {
+
+        private final Composite parent;
+
+        AskBeforeSavingEditor(Composite parent) {
+            super(McpPlugin.PREF_ASK_BEFORE_SAVING, ASK_BEFORE_SAVING_LABEL, parent);
+            this.parent = parent;
+        }
+
+        void tick() {
+            if (!getBooleanValue()) {
+                setPresentsDefaultValue(false); // or the page would store a preset "off" in its place
+                getChangeControl(parent).setSelection(true);
+            }
+        }
     }
 
     /**
@@ -683,24 +780,73 @@ public class McpPreferencePage extends FieldEditorPreferencePage
         }
     }
 
+    /** Produces a certificate; {@link CertificateGenerator#generate(CertificateGenerator.Keeper)} in production. */
+    @FunctionalInterface
+    interface CertificateSource {
+        CertificateGenerator.Result generate(CertificateGenerator.Keeper keeper)
+                throws IOException, InterruptedException;
+    }
+
+    /**
+     * Runs {@code source} with {@code keeper}, turning an interrupt into a generation failure. The interrupt status the
+     * throw cleared is set again, so the UI thread's owner still sees it.
+     *
+     * @throws IOException if generation fails or is interrupted (the interrupt is the cause)
+     */
+    static CertificateGenerator.Result generateCertificate(CertificateSource source,
+            CertificateGenerator.Keeper keeper) throws IOException {
+        try {
+            return source.generate(keeper);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Certificate generation was interrupted", e);
+        }
+    }
+
+    /**
+     * Saves a new keystore's path in {@code store} and its password through {@code passwordStore}, so the
+     * two always belong to one keystore: neither waits for the page's OK, and Cancel undoes neither. The
+     * password goes last, because putting back a preference is surer than a second write to secure storage.
+     * When either cannot be saved, the path is put back to {@code pathBefore} and the failure thrown.
+     */
+    static void saveKeystore(CertificateGenerator.Result result, IPreferenceStore store, String pathBefore,
+            Consumer<String> passwordStore) throws IOException {
+        try {
+            savePath(store, result.keystorePath());
+            passwordStore.accept(result.password());
+        } catch (IOException | RuntimeException failure) {
+            try {
+                savePath(store, pathBefore);
+            } catch (IOException e) {
+                IOException stuck = new IOException("The new keystore could not be saved, and the previous "
+                        + "keystore path could not be written back to the preferences", failure);
+                stuck.addSuppressed(e);
+                throw stuck;
+            }
+            throw failure;
+        }
+    }
+
+    private static void savePath(IPreferenceStore store, String path) throws IOException {
+        store.setValue(McpPlugin.PREF_KEYSTORE_PATH, path);
+        if (store instanceof IPersistentPreferenceStore persistent && persistent.needsSaving()) {
+            persistent.save();
+        }
+    }
+
     private void generateSelfSignedCertificate() {
         Display display = Display.getCurrent();
+        String pathBefore = McpPlugin.getDefault().getKeystorePath();
         try {
-            CertificateGenerator.Result result = CertificateGenerator.generate();
-
-            // Auto-populate the keystore path (a field editor) and the masked password field.
+            // Everything that can fail runs before the fields change: on a failure the previous keystore,
+            // its path and its password are all still in place, and the page still shows them.
+            CertificateGenerator.Result result = generateCertificate(CertificateGenerator::generate,
+                    generated -> saveKeystore(generated, getPreferenceStore(), pathBefore,
+                            KeystorePasswordStore::set));
+            // The secret is in secure storage now, so a legacy plain value must not stay in cleartext.
+            clearLegacyPlainKeystorePassword();
             keystorePathEditor.setStringValue(result.keystorePath());
             setKeystorePasswordField(result.password());
-            // Cert-gen is a deliberate one-shot action: persist the generated password to
-            // secure storage immediately so a subsequent TLS start finds it, and clear any
-            // legacy plain value so the secret is never in cleartext. A storage failure surfaces
-            // a value-free dialog; the path/field stay set so the user can retry OK.
-            try {
-                KeystorePasswordStore.set(result.password());
-                clearLegacyPlainKeystorePassword();
-            } catch (RuntimeException storageEx) {
-                showKeystoreStorageError(storageEx);
-            }
 
             org.eclipse.jface.dialogs.MessageDialog.openInformation(
                     display.getActiveShell(),
@@ -711,6 +857,8 @@ public class McpPreferencePage extends FieldEditorPreferencePage
                     + "Enable TLS and restart the server to use HTTPS.");
 
             logger.info("Self-signed certificate generated at {}", result.keystorePath());
+        } catch (KeystorePasswordStore.KeystorePasswordStoreException storageEx) {
+            showKeystoreStorageError(storageEx);
         } catch (Exception ex) {
             // Do NOT echo ex.getMessage() into the dialog: the message can carry values this code
             // does not control. A keytool failure folds the child process's own output into the

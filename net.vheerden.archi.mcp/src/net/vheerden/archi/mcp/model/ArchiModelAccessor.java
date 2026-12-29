@@ -3,6 +3,7 @@ package net.vheerden.archi.mcp.model;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 import net.vheerden.archi.mcp.response.dto.AddImageResultDto;
@@ -667,6 +668,10 @@ public interface ArchiModelAccessor {
      * @param height             height (null for default 55)
      * @param autoConnect        true to auto-create connections to the other view objects
      * @param parentViewObjectId optional group viewObjectId to nest element inside (null for top-level)
+     * @param labelExpression    the new object's label expression, or null for none; validated and stored
+     *                           as update-view-object stores one
+     * @param sizedFromName      true when width and height were measured from the element's name (autoSize),
+     *                           so a label expression that draws other text is warned of
      * @return MutationResult containing the AddToViewResultDto
      * @throws NoModelLoadedException if no model is loaded
      * @throws ModelAccessException if view/element not found, already on view, or parent is not a group
@@ -674,7 +679,25 @@ public interface ArchiModelAccessor {
     MutationResult<AddToViewResultDto> addToView(String sessionId, String viewId,
             String elementId, Integer x, Integer y, Integer width, Integer height,
             boolean autoConnect, String parentViewObjectId, StylingParams styling,
-            ImageParams imageParams);
+            ImageParams imageParams, String labelExpression, boolean sizedFromName);
+
+    /** As above with a size not measured from the name. */
+    default MutationResult<AddToViewResultDto> addToView(String sessionId, String viewId,
+            String elementId, Integer x, Integer y, Integer width, Integer height,
+            boolean autoConnect, String parentViewObjectId, StylingParams styling,
+            ImageParams imageParams, String labelExpression) {
+        return addToView(sessionId, viewId, elementId, x, y, width, height, autoConnect, parentViewObjectId,
+                styling, imageParams, labelExpression, false);
+    }
+
+    /** As above with no label expression. */
+    default MutationResult<AddToViewResultDto> addToView(String sessionId, String viewId,
+            String elementId, Integer x, Integer y, Integer width, Integer height,
+            boolean autoConnect, String parentViewObjectId, StylingParams styling,
+            ImageParams imageParams) {
+        return addToView(sessionId, viewId, elementId, x, y, width, height, autoConnect, parentViewObjectId,
+                styling, imageParams, null);
+    }
 
     /**
      * Creates a visual grouping rectangle on a view diagram.
@@ -880,6 +903,9 @@ public interface ArchiModelAccessor {
      *                        or null to default to {@code below} when setting an anchor
      * @param anchorDx        offset along/against the anchor edge (x), or null for 0
      * @param anchorDy        gap from the anchor edge (y), or null for 0
+     * @param parentViewObjectId the container to move the object into, keeping its absolute position
+     *                        unless x/y are given (then relative to the new parent); the view's own id
+     *                        moves it onto the view. Null leaves the parent unchanged
      * @return MutationResult containing the updated ViewObjectDto
      * @throws NoModelLoadedException if no model is loaded
      * @throws ModelAccessException if view object not found, no fields to update, or text on element
@@ -888,7 +914,17 @@ public interface ArchiModelAccessor {
             String viewObjectId, Integer x, Integer y, Integer width, Integer height,
             String text, StylingParams styling, ImageParams imageParams,
             String labelExpression, String anchorTarget, String anchorEdge,
-            Integer anchorDx, Integer anchorDy);
+            Integer anchorDx, Integer anchorDy, String parentViewObjectId);
+
+    /** As above, leaving the parent unchanged. */
+    default MutationResult<ViewObjectDto> updateViewObject(String sessionId,
+            String viewObjectId, Integer x, Integer y, Integer width, Integer height,
+            String text, StylingParams styling, ImageParams imageParams,
+            String labelExpression, String anchorTarget, String anchorEdge,
+            Integer anchorDx, Integer anchorDy) {
+        return updateViewObject(sessionId, viewObjectId, x, y, width, height, text, styling, imageParams,
+                labelExpression, anchorTarget, anchorEdge, anchorDx, anchorDy, null);
+    }
 
     /**
      * Backward-compatible overload without anchor parameters — forwards with a null anchor
@@ -1092,13 +1128,18 @@ public interface ArchiModelAccessor {
      *                     lever the worst metric calls for, and stops on any of: target reached,
      *                     all metrics passing, a limiting factor no iteration can move, or the
      *                     budget being spent. The result's {@code terminationReason} says which.
+     * @param labelPolicy  what may happen to a label that fits nowhere; null keeps every label
+     * @param keepArrangements true leaves a row a row and a column a column, in the order they have
+     *                     now, at every nesting level; null or false chooses each arrangement afresh.
+     *                     Anything but null is refused outside grouped mode
      * @return MutationResult containing AutoLayoutAndRouteResultDto
      * @throws NoModelLoadedException if no model is loaded
      * @throws ModelAccessException if view not found or invalid parameters
      */
     MutationResult<AutoLayoutAndRouteResultDto> autoLayoutAndRoute(
             String sessionId, String viewId, String mode,
-            String direction, int spacing, String targetRating, String labelPolicy);
+            String direction, int spacing, String targetRating, String labelPolicy,
+            Boolean keepArrangements);
 
     // ---- Adjust view spacing ----
 
@@ -1455,6 +1496,8 @@ public interface ArchiModelAccessor {
      *                          ID that is simply not drawable on this view is skipped, not an error.
      * @param showLabel         optional: set to false to suppress labels on all created connections,
      *                          true to show labels explicitly, or null to use Archi default (shown)
+     * @param direction         with elementIds: "outgoing" keeps relationships whose source is one of
+     *                          them, "incoming" those whose target is, "both" or null either end
      * @return MutationResult containing AutoConnectResultDto with connection counts
      * @throws NoModelLoadedException if no model is loaded
      * @throws ModelAccessException if view not found, element/relationship not found, or invalid type
@@ -1463,7 +1506,17 @@ public interface ArchiModelAccessor {
             String sessionId, String viewId,
             List<String> elementIds, List<String> relationshipTypes,
             List<String> relationshipIds,
-            Boolean showLabel, StylingParams styling);
+            Boolean showLabel, StylingParams styling, String direction);
+
+    /** As above, keeping a relationship with either end among {@code elementIds}. */
+    default MutationResult<AutoConnectResultDto> autoConnectView(
+            String sessionId, String viewId,
+            List<String> elementIds, List<String> relationshipTypes,
+            List<String> relationshipIds,
+            Boolean showLabel, StylingParams styling) {
+        return autoConnectView(sessionId, viewId, elementIds, relationshipTypes, relationshipIds, showLabel, styling,
+                null);
+    }
 
     // ---- Layout within group ----
 
@@ -1930,12 +1983,22 @@ public interface ArchiModelAccessor {
      *                        {@code format} is "jpg"; silently ignored for other formats
      * @param inline          true to return image bytes, false to write to file
      * @param outputDirectory custom output directory path (null to use temp dir)
+     * @param rasterBoundsCheck for PNG and JPG, run on the view's content bounds on the UI thread
+     *                        immediately before the bitmap is allocated, so it judges the state that is
+     *                        rendered; a {@link ModelAccessException} it throws refuses the export as it
+     *                        is. Null for none; the vector formats never run it
      * @return ExportResult containing metadata + optional image bytes/SVG content
      * @throws NoModelLoadedException if no model is loaded
      * @throws ModelAccessException if view not found or format not available
      */
     ExportResult exportView(String viewId, String format, double scale, int quality,
-            boolean inline, String outputDirectory);
+            boolean inline, String outputDirectory, Consumer<ContentBounds> rasterBoundsCheck);
+
+    /** As {@link #exportView(String, String, double, int, boolean, String, Consumer)} with no bounds check. */
+    default ExportResult exportView(String viewId, String format, double scale, int quality,
+            boolean inline, String outputDirectory) {
+        return exportView(viewId, format, scale, quality, inline, outputDirectory, null);
+    }
 
     // ---- Command stack undo/redo ----
 

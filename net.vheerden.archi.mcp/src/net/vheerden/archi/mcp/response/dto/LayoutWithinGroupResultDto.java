@@ -71,6 +71,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  *                             observation — a child re-written to the size it already had does not
  *                             appear — and, like both, it reports SIZE alone: a child that only
  *                             moved and kept its size is not in it. Omitted from JSON when empty.
+ * @param movedObjects         each object ANCHORED to something this call moved or re-sized, with the
+ *                             rectangle it ended at. The layout did not arrange it: it kept its offset
+ *                             from the object it is anchored to. Omitted from JSON when empty.
  */
 public record LayoutWithinGroupResultDto(
 		String viewId,
@@ -95,7 +98,23 @@ public record LayoutWithinGroupResultDto(
 		// A container this call grew now overlaps a sibling it did not overlap before (appended);
 		// see StructuredWarningCodes.CASCADE_GROWN_INTO_SIBLING. Omitted when empty.
 		@JsonInclude(JsonInclude.Include.NON_EMPTY)
-		List<StructuredWarningDto> structuredWarnings) {
+		List<StructuredWarningDto> structuredWarnings,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY)
+		List<MovedViewObjectDto> movedObjects) {
+
+	/** The shape before anchored objects were reported: delegates with none. */
+	public LayoutWithinGroupResultDto(String viewId, String groupViewObjectId, String arrangement,
+			int elementsRepositioned, boolean groupResized, Integer newGroupWidth,
+			Integer newGroupHeight, boolean overflow, boolean autoWidth, Integer columnsUsed,
+			int ancestorsResized, int nestedContainersArranged, int maxDepthReached,
+			List<MovedViewObjectDto> resizedAncestors, List<MovedViewObjectDto> nestedContainersFitted,
+			String ancestorPropagation, List<MovedViewObjectDto> resizedElements,
+			List<StructuredWarningDto> structuredWarnings) {
+		this(viewId, groupViewObjectId, arrangement, elementsRepositioned, groupResized,
+				newGroupWidth, newGroupHeight, overflow, autoWidth, columnsUsed, ancestorsResized,
+				nestedContainersArranged, maxDepthReached, resizedAncestors, nestedContainersFitted,
+				ancestorPropagation, resizedElements, structuredWarnings, List.of());
+	}
 
 	/** The shape before the cascade overlap warning: delegates with none. */
 	public LayoutWithinGroupResultDto(String viewId, String groupViewObjectId, String arrangement,
@@ -260,5 +279,6 @@ public record LayoutWithinGroupResultDto(
 		ancestorPropagation = ancestorPropagation != null
 				? ancestorPropagation : PROPAGATION_NOT_REQUESTED;
 		resizedElements = resizedElements != null ? resizedElements : List.of();
+		movedObjects = movedObjects != null ? movedObjects : List.of();
 	}
 }

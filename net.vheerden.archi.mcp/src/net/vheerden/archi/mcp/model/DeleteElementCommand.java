@@ -3,6 +3,7 @@ package net.vheerden.archi.mcp.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.gef.commands.Command;
@@ -130,9 +131,7 @@ public class DeleteElementCommand extends Command implements NameCapturingComman
         }
 
         // 1. Reconnect all view connections
-        for (IDiagramModelConnection conn : removal.cascade.viewConnections()) {
-            conn.reconnect();
-        }
+        ViewRemoval.reconnectInPlace(removal.connectionSlots);
     }
 
     // Default redo() calls execute(), which replays the first run's removal.
@@ -233,14 +232,16 @@ public class DeleteElementCommand extends Command implements NameCapturingComman
      *
      * @param folder {@code null} when the element was in no folder when the command ran: an
      *               earlier operation already removed it, and there is nothing to remove or restore
+     * @param connectionSlots the place each view connection held in both of its ends' lists
      */
     private record Removal(IFolder folder, int index, EObject successor, DeleteCascade.OfElement cascade,
-            List<EObject> relationshipSuccessors, List<IDiagramModelObject> viewObjectSuccessors) {
+            List<EObject> relationshipSuccessors, List<IDiagramModelObject> viewObjectSuccessors,
+            Map<IDiagramModelConnection, int[]> connectionSlots) {
 
         static Removal of(IArchimateElement element) {
             if (!(element.eContainer() instanceof IFolder folder)) {
-                return new Removal(null, -1, null, new DeleteCascade.OfElement(List.of(), List.of(), List.of(), 0),
-                        List.of(), List.of());
+                return new Removal(null, -1, null, new DeleteCascade.OfElement(List.of(), List.of(), List.of(), List.of()),
+                        List.of(), List.of(), Map.of());
             }
             DeleteCascade.OfElement cascade = DeleteCascade.ofElement(element);
             // A removed item that was last in its container has no successor, so these lists can
@@ -256,7 +257,8 @@ public class DeleteElementCommand extends Command implements NameCapturingComman
             return new Removal(folder, folder.getElements().indexOf(element),
                     successorOf(folder.getElements(), element), cascade,
                     Collections.unmodifiableList(relationshipSuccessors),
-                    Collections.unmodifiableList(viewObjectSuccessors));
+                    Collections.unmodifiableList(viewObjectSuccessors),
+                    ViewRemoval.slots(cascade.viewConnections()));
         }
     }
 

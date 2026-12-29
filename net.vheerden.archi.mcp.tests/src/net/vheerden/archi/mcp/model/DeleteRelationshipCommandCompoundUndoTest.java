@@ -80,7 +80,7 @@ public class DeleteRelationshipCommandCompoundUndoTest {
 
     private DeleteRelationshipCommand deleteOf(IArchimateRelationship rel) {
         // The command takes its index and anchor when it runs, against the folder as it meets it.
-        return new DeleteRelationshipCommand(rel, new DeleteCascade.OfRelationship(List.of(), List.of(), 0));
+        return new DeleteRelationshipCommand(rel, new DeleteCascade.OfRelationship(List.of(), List.of(), List.of()));
     }
 
     private List<String> relationIds() {

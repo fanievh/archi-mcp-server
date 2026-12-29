@@ -293,11 +293,11 @@ public class ChannelNudgingPassTest {
     }
 
     // =====================================================================
-    // T6 — deterministic tie-break by connection ID
+    // T6 — deterministic tie-break by connection order, never by ID
     // =====================================================================
 
     @Test
-    public void nudge_shouldBreakTiesByConnectionId_whenTwoRoutesPreferSameTrack() {
+    public void nudge_shouldBreakTiesByConnectionOrder_whenTwoRoutesPreferSameTrack() {
         // Two routes in the same corridor, same initial y. Sources placed BELOW the
         // corridor so their y-range doesn't affect the gap computation. Both paths
         // have BPs X-aligned to source/target centres (terminal segments vertical),
@@ -330,12 +330,13 @@ public class ChannelNudgingPassTest {
         assertEquals("Two nudges expected", 2, pass.getNudgeCount());
         assertEquals("No rollbacks expected", 0, pass.getRollbackCount());
 
-        // Deterministic tie-break: "alpha" (conn index 1) sorted before "zebra" (conn index 0)
-        // lexicographically → alpha gets i=0 track (y=185), zebra gets i=1 track (y=215).
+        // The two runs are identical, so the order of the connections decides: zebra (index 0) gets the
+        // i=0 track (y=185), alpha the i=1 track (y=215). By ID it would be the other way round, and
+        // Archi's IDs are random, so equal views would be routed differently.
         int alphaY = paths.get(1).get(0).y();
         int zebraY = paths.get(0).get(0).y();
-        assertEquals("alpha should land on track 0 (y=185)", 185, alphaY);
-        assertEquals("zebra should land on track 1 (y=215)", 215, zebraY);
+        assertEquals("zebra should land on track 0 (y=185)", 185, zebraY);
+        assertEquals("alpha should land on track 1 (y=215)", 215, alphaY);
         assertEquals("alpha BP[1] y matches BP[0] (horizontal run)",
                 alphaY, paths.get(1).get(1).y());
         assertEquals("zebra BP[1] y matches BP[0] (horizontal run)",
@@ -980,5 +981,49 @@ public class ChannelNudgingPassTest {
 
         assertEquals("Vertical segment: gapLow tightened to G1.maxX=200", 200, vResult[0]);
         assertEquals("Vertical segment: gapHigh tightened to G2.minX=320", 320, vResult[1]);
+    }
+
+    // =====================================================================
+    // Tracks by the side each run leaves to
+    // =====================================================================
+
+    /** A run at y=200 from x1 to x2; each end goes up to the low side (-1) or down to the high side (1). */
+    private static void run(String id, int x1, int side1, int x2, int side2, List<RoutingRect> walls,
+            List<RoutingRect> boxes, List<RoutingPipeline.ConnectionEndpoints> connections,
+            List<List<AbsoluteBendpointDto>> paths) {
+        RoutingRect source = new RoutingRect(x1 - 5, side1 < 0 ? 20 : 370, 10, 10, "s-" + id);
+        RoutingRect target = new RoutingRect(x2 - 5, side2 < 0 ? 20 : 370, 10, 10, "t-" + id);
+        boxes.add(source);
+        boxes.add(target);
+        connections.add(conn(id, source, target, walls));
+        paths.add(new ArrayList<>(List.of(bp(x1, 200), bp(x2, 200))));
+    }
+
+    @Test
+    public void nudge_shouldGiveTracksByTheSideEachRunLeavesTo_whateverTheOrderOfTheConnections() {
+        // A corridor from y=50 to y=350, open where the ends go through its walls.
+        List<RoutingRect> walls = List.of(new RoutingRect(440, 0, 20, 50, "top"),
+                new RoutingRect(440, 350, 20, 50, "bottom"));
+        List<RoutingRect> boxes = new ArrayList<>(walls);
+        List<RoutingPipeline.ConnectionEndpoints> connections = new ArrayList<>();
+        List<List<AbsoluteBendpointDto>> paths = new ArrayList<>();
+        // Listed from the highest track to the lowest, so the order of the connections would turn them round.
+        run("high-short", 400, 1, 560, 1, walls, boxes, connections, paths);
+        run("high-long", 320, 1, 640, 1, walls, boxes, connections, paths);
+        run("across-left", 280, -1, 580, 1, walls, boxes, connections, paths);
+        run("across-right", 380, -1, 680, 1, walls, boxes, connections, paths);
+        run("low-long", 300, -1, 660, -1, walls, boxes, connections, paths);
+        run("low-short", 420, -1, 540, -1, walls, boxes, connections, paths);
+
+        ChannelNudgingPass pass = new ChannelNudgingPass();
+        pass.run(connections, paths, boxes);
+
+        assertEquals("fixture: no run was put back", 0, pass.getRollbackCount());
+        List<String> byTrack = java.util.stream.IntStream.range(0, paths.size()).boxed()
+                .sorted(java.util.Comparator.comparingInt(i -> paths.get(i).get(0).y()))
+                .map(i -> connections.get(i).connectionId()).toList();
+        assertEquals("fixture: six tracks", 6, paths.stream().map(p -> p.get(0).y()).distinct().count());
+        assertEquals(List.of("low-short", "low-long", "across-right", "across-left", "high-long", "high-short"),
+                byTrack);
     }
 }

@@ -88,7 +88,7 @@ public class RouteNormalizedBaselineProbeTest {
      *   <li>3 tool descriptions in {@code ViewPlacementHandler.java} (the (i)
      *       clause in each full enumeration + the abridged iterationBudget
      *       summaries)</li>
-     *   <li>{@link SpacingTerminationReasonDocSyncTest#CANONICAL_REASON_NAMES}</li>
+     *   <li>{@link SpacingTerminationReasonDocSyncTest}</li>
      * </ul>
      */
     @Test
@@ -156,6 +156,21 @@ public class RouteNormalizedBaselineProbeTest {
     }
 
     /**
+     * A view that fails the density test but rates well routed has its own reason: a caller that
+     * switches on the reason must not read it as the one that asks for a re-layout.
+     */
+    @Test
+    public void viewAlreadyGood_shouldBeDistinctFromTheReasonsThatAskForAChange() {
+        String alreadyGood = SpacingPreconditionInfeasibilityCertificate
+                .REASON_DENSITY_PRECONDITION_VIEW_ALREADY_GOOD;
+        assertEquals("density_precondition_view_already_good", alreadyGood);
+        assertNotEquals(alreadyGood, SpacingControlLoop.REASON_DENSITY_FLOOR_REFLOW_REQUIRED);
+        assertNotEquals(alreadyGood, SpacingControlLoop.REASON_REROUTE_DEGRADED_INPUT_BASELINE);
+        assertNotEquals(alreadyGood, SpacingPreconditionInfeasibilityCertificate
+                .REASON_DENSITY_PRECONDITION_REFLOW_REQUIRED);
+    }
+
+    /**
      * Pre-loop guards return 0 iterations + empty appliedDeltas[] by
      * contract. This pin documents the static contract (without driving the
      * accessor end-to-end): both pre-loop reasons (i) + (j) carry the SAME
@@ -188,9 +203,8 @@ public class RouteNormalizedBaselineProbeTest {
         // literal at ArchiModelAccessorImpl.java:16328 — it is NOT exposed as
         // a public constant on SpacingControlLoop (unlike (i) and (j) which
         // are public constants on their respective classes). The sync-guard
-        // test SpacingTerminationReasonDocSyncTest handles (f) via its
-        // CANONICAL_REASON_NAMES list + markdown-text-search; the reflective
-        // seam picks up (i) + (j).
+        // test SpacingTerminationReasonDocSyncTest lists (f) by hand; its
+        // reflection picks up (i) + (j).
         //
         // The two complete-name pre-loop constants this test pins above
         // ((i) reroute-degraded + (j) density-precondition) are the

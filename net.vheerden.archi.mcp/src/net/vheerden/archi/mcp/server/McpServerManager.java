@@ -81,6 +81,13 @@ public class McpServerManager implements ModelChangeListener {
         this.resourceRegistry = new ResourceRegistry();
         // only a stop started later tells it, so nothing reaches this manager before it is built
         transportConfig.addStopEndedListener(this::onStopEnded);
+        // a client ending its session releases what the current session manager keeps for it
+        transportConfig.setSessionEndedListener(sessionId -> {
+            SessionManager sm = sessionManager;
+            if (sm != null) {
+                sm.sessionEnded(sessionId);
+            }
+        });
     }
 
     /**
@@ -142,12 +149,14 @@ public class McpServerManager implements ModelChangeListener {
             boolean readOnly = net.vheerden.archi.mcp.McpPlugin.getDefault().isReadOnly();
             boolean allowServerImageSources = net.vheerden.archi.mcp.McpPlugin.getDefault()
                     .isServerImageSourcesAllowed();
+            commandRegistry.setFullReplies(net.vheerden.archi.mcp.McpPlugin.getDefault().isFullReplies());
             initializeResources();
             transportConfig.setToolSpecifications(commandRegistry.getToolSpecifications());
             transportConfig.setResourceSpecifications(resourceRegistry.getResourceSpecifications());
             transportConfig.setResourceTemplateSpecifications(
                     resourceRegistry.getResourceTemplateSpecifications());
-            transportConfig.setInstructions(readOnly ? TransportConfig.READ_ONLY_INSTRUCTIONS : null);
+            transportConfig.setInstructions(
+                    readOnly ? TransportConfig.READ_ONLY_INSTRUCTIONS : TransportConfig.INSTRUCTIONS);
             transportConfig.startServer();
             // Judged on the bind the server took, by the one classification the server made as it bound it (the
             // Origin/Host guard reads the same value). Only a loopback bind allows server file access without the
@@ -158,6 +167,7 @@ public class McpServerManager implements ModelChangeListener {
             wireCommandRegistryServers();
             wireResourceRegistryServers();
             initializeModelAccessor();
+            configureModelFiles(boundTo == null || !boundTo.allowsServerFileAccess());
             initializeHandlers(readOnly, refuseServerImageSources);
             // Startup invariant: the server must never advertise itself as RUNNING with zero
             // tools. If handler registration was skipped (e.g. a LinkageError earlier in this
@@ -233,6 +243,8 @@ public class McpServerManager implements ModelChangeListener {
             transportConfig.setResourceTemplateSpecifications(
                     resourceRegistry.getResourceTemplateSpecifications());
             transportConfig.setInstructions(null);
+            // The test-only start keeps the full reply, which its transport tests read.
+            commandRegistry.setFullReplies(true);
             transportConfig.startServer(port, bindAddress);
             wireCommandRegistryServers();
             wireResourceRegistryServers();
@@ -559,6 +571,34 @@ public class McpServerManager implements ModelChangeListener {
         } else {
             logger.warn("MCP Server started but no ArchiMate model is loaded");
         }
+    }
+
+    /**
+     * Hands the save tool what a person decides about saves. Both settings are read at every save, so a change
+     * takes effect at once. Without this call, as in the test-only start, every save asks and no folder is set.
+     *
+     * @param reachableByOthers whether another machine can reach the server, or that could not be told; it then
+     *        saves only files in the models folder, whatever the image sources setting says
+     */
+    private void configureModelFiles(boolean reachableByOthers) {
+        var dispatcher = modelAccessor.getMutationDispatcher();
+        if (dispatcher == null) {
+            return;
+        }
+        dispatcher.modelFiles().configure(
+                () -> {
+                    var plugin = net.vheerden.archi.mcp.McpPlugin.getDefault();
+                    return plugin == null || plugin.isAskBeforeSaving();
+                },
+                () -> {
+                    var plugin = net.vheerden.archi.mcp.McpPlugin.getDefault();
+                    return plugin == null ? "" : plugin.getModelsFolder();
+                },
+                () -> {
+                    var plugin = net.vheerden.archi.mcp.McpPlugin.getDefault();
+                    return plugin == null ? null : plugin.getStateLocation().toFile().toPath();
+                },
+                reachableByOthers);
     }
 
     /**

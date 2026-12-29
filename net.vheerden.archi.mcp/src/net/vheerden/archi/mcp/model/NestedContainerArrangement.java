@@ -101,7 +101,7 @@ final class NestedContainerArrangement {
     /**
      * What this call would do inside each host, decided before anything is written.
      *
-     * <p>Read entirely from the view as it stands, so the answer is as honest on a queued or
+     * <p>Read entirely from the view as it stands, with what the open batch has queued for it, so the answer is as honest on a queued or
      * proposed call as on an applied one — the geometry it reports back afterwards is not.</p>
      *
      * @param arrangement the normalized arrangement, already resolved to a single axis or grid
@@ -110,9 +110,11 @@ final class NestedContainerArrangement {
      * @param restrictTo the zone ids the caller named, or null when it named none. A restriction
      *     narrows each host's set the way {@code groupIds} narrows the canvas one, and a host left
      *     with nothing named produces no plan at all rather than an empty one.
+     * @param pending the rectangles the open batch has queued, by object id; null or empty outside a batch
      */
     static List<HostPlan> plan(IDiagramModelContainer view, String arrangement,
-            Integer columns, int spacing, int padding, java.util.Set<String> restrictTo) {
+            Integer columns, int spacing, int padding, java.util.Set<String> restrictTo,
+            Map<String, int[]> pending) {
         List<HostPlan> plans = new ArrayList<>();
         for (Map.Entry<IDiagramModelObject, List<IDiagramModelObject>> entry
                 : byHost(view).entrySet()) {
@@ -132,15 +134,14 @@ final class NestedContainerArrangement {
             }
             ContainerArrangement.Placement placement = ContainerArrangement.compute(
                     zones, arrangement, columns, spacing, List.of(),
-                    ContainerArrangement.ORIGIN, ContainerArrangement.ORIGIN);
-            IBounds hostBounds = host.getBounds();
+                    ContainerArrangement.ORIGIN, ContainerArrangement.ORIGIN, pending);
+            int[] hostRect = AnchorResolver.effectiveRect(host, pending);
             boolean fits = true;
             for (int i = 0; i < zones.size(); i++) {
-                IBounds zoneBounds = zones.get(i).getBounds();
+                int[] zoneRect = AnchorResolver.effectiveRect(zones.get(i), pending);
                 int[] position = placement.positions().get(i);
                 if (ParentFitCascade.childExceedsParentBounds(position[0], position[1],
-                        zoneBounds.getWidth(), zoneBounds.getHeight(),
-                        hostBounds.getWidth(), hostBounds.getHeight(), padding)) {
+                        zoneRect[2], zoneRect[3], hostRect[2], hostRect[3], padding)) {
                     fits = false;
                     break;
                 }

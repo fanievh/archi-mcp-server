@@ -77,7 +77,17 @@ public record ApplySpacingDecision(
         boolean elementKneeClampApplied,
         boolean groupKneeClampApplied,
         boolean shouldCallAdjustViewSpacing,
-        String noChangeReason) {
+        String noChangeReason,
+        String elementNoChangeReason,
+        String groupNoChangeReason) {
+
+    /** A decision with no per-arm reasons: the call goes ahead, or no arm was judged separately. */
+    public ApplySpacingDecision(int interElementDelta, int interGroupDelta, int proposedElementDelta,
+            int proposedGroupDelta, boolean elementKneeClampApplied, boolean groupKneeClampApplied,
+            boolean shouldCallAdjustViewSpacing, String noChangeReason) {
+        this(interElementDelta, interGroupDelta, proposedElementDelta, proposedGroupDelta, elementKneeClampApplied,
+                groupKneeClampApplied, shouldCallAdjustViewSpacing, noChangeReason, null, null);
+    }
 
     /** Maximum element-spacing delta this tool will apply in a single call
      *  (from the spacing diagnostic 2026-05-06). Any future
@@ -293,7 +303,7 @@ public record ApplySpacingDecision(
             return new ApplySpacingDecision(0, 0,
                     proposedElementDelta, proposedGroupDelta,
                     elementKneeClamp, groupKneeClamp,
-                    false, reason);
+                    false, reason, elementReason, groupReason);
         }
 
         // ---- dryRun: recommendation present, no mutation ----

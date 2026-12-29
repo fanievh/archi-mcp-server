@@ -75,16 +75,17 @@ flowchart TD
 
 **`registry/`** contains:
 
-- `CommandRegistry` — thread-safe registry of MCP tool specifications (`CopyOnWriteArrayList`). Supports runtime tool addition after server start. Wraps all tool handlers with timing injection (`durationMs` in `_meta`).
+- `CommandRegistry` — thread-safe registry of MCP tool specifications (`CopyOnWriteArrayList`). Supports runtime tool addition after server start. Wraps all tool handlers with timing injection (`durationMs` in `_meta`) and, unless **Full replies** is on, puts successful replies in their compact form.
 - `ResourceRegistry` — parallel registry for static MCP resources
 
 ### Layer 2: Handlers (`handlers/`)
 
-Nineteen handler classes implement all 74 MCP tools (the SpecializationHandler was added in v1.3; the adjust/apply spacing tools in v1.4; `update-model`, `find-concept-usage`, `add-view-reference-to-view`, and `add-image-to-view` in v1.5; the legacy `compute-layout` tool and the two agent-side approval-control tools were removed in v1.7; `get-models`, `merge-elements`, `change-element-type` and `change-relationship-type` were added in v1.10):
+Twenty handler classes implement all 76 MCP tools (the SpecializationHandler was added in v1.3; the adjust/apply spacing tools in v1.4; `update-model`, `find-concept-usage`, `add-view-reference-to-view`, and `add-image-to-view` in v1.5; the legacy `compute-layout` tool and the two agent-side approval-control tools were removed in v1.7; `get-models`, `merge-elements`, `change-element-type` and `change-relationship-type` were added in v1.10; `create-model` and `save-model` in v1.11):
 
 | Handler | Tools | Domain |
 |---------|-------|--------|
 | ModelQueryHandler | get-model-info, get-models, get-element, update-model, find-concept-usage, list-specializations | Model-level queries, the open-model catalogue, model metadata writes, specialization browse, reverse where-used |
+| ModelFileHandler | create-model, save-model | Opening a new model in Archi and saving a model to its file |
 | ViewHandler | get-views, get-view-contents, update-view | View queries and updates |
 | SearchHandler | search-elements, search-relationships | Full-text search for elements and relationships |
 | TraversalHandler | get-relationships | Direct + multi-hop relationship traversal |
@@ -109,6 +110,7 @@ Nineteen handler classes implement all 74 MCP tools (the SpecializationHandler w
 - `ArchiModelAccessor` (interface) — abstracts all EMF model queries and mutations. Handlers depend only on this interface.
 - `ArchiModelAccessorImpl` — implements `ArchiModelAccessor`: model access, coordinate conversion, and mutation preparation. It is not the only class that imports EMF and ArchimateTool types; the boundary is the package. **Only `model/` and its subpackages import them**, and handlers reach the model through the `ArchiModelAccessor` interface alone. `ModelLayerBoundaryContractTest` fails the build if a file outside `model/` references either.
 - `MutationDispatcher` — routes mutations from Jetty threads to the SWT UI thread via `Display.syncExec()`. Holds each session's operational mode (GUI-attached or batch) and applies the approval gate, which is global and human-owned, not a third mode.
+- `ModelFiles` — creates and saves models. Neither is a command on an undo history: an approved one runs from its card as a `DirectAction`. `ModelFilePath` holds the rules for where a save may go, `KeptCopies` the copies of what it replaces, and `ArchiModels` the calls into Archi. The settings are handed in by `McpServerManager`, because `model/` reads no preferences.
 - `PreparedMutation<T>` — immutable record encapsulating a GEF Command plus its DTO result, enabling two-phase execution.
 - `ElkLayoutEngine` — ELK Layered algorithm for combined layout + routing
 - GEF Command classes for all mutations (create, update, delete, view operations)
@@ -123,7 +125,7 @@ Nineteen handler classes implement all 74 MCP tools (the SpecializationHandler w
 
 ### Layer 4: UI (`ui/`)
 
-- `McpPreferencePage` — Archi preferences UI (port, bind address, TLS settings, bearer-token authentication, log level, read-only mode, server image sources on a reachable bind)
+- `McpPreferencePage` — Archi preferences UI (port, bind address, TLS settings, bearer-token authentication, log level, read-only mode, server image sources on a reachable bind, full replies, asking before a save, models folder)
 - `McpPreferenceInitializer` — default preference values
 - `McpStatusIndicator` — status bar indicator
 - `ToggleServerHandler` — Eclipse command handler with dynamic menu labels
@@ -165,7 +167,7 @@ Several architectural rules are checked by the build rather than left to review.
 | **Accessor facade does not grow** | `tools/size-ratchet.sh` — `CEILING_LOC` and a public-method ceiling on `ArchiModelAccessorImpl`, plus a signature baseline (`tools/accessor-interface-baseline.txt`) for the `ArchiModelAccessor` interface | The Layer-3 facade accreting logic that belongs in a collaborator. The ceiling is **never raised**: new code is paid for by folding duplication out, and the ceiling is clicked *down* by the same commit. A legitimate interface change updates the baseline explicitly. |
 | **Every mutating tool reports effective state** | `EffectiveStateContractTest` + the `tools/effective-state-gaps.txt` registry, walked via `HandlerRegistrar` | A tool echoing the caller's request back as if it were the model's state. A tool classified nowhere fails the build; the registry's entry count is a lower-only ceiling. See [Mutation Model](mutation-model.md#effective-state-reporting). |
 | **No guidance pointer resolves nowhere** | `GuidancePointerReachabilityTest` | A tool description or response telling an agent to consult an `archimate://` URI that no longer exists. The scan concatenates adjacent string literals before matching, because pointers are split across `+` to satisfy line length — a per-line scan would read a fragment as a dead URI and train the next reader to weaken the assertion. The found count is pinned, so a scanner that silently stops matching cannot pass as clean. |
-| **A gated card discloses every parameter the approval will write** | `ApprovalCardContractTest` + the `tools/approval-card-gaps.txt` registry, parsed over every proposal site | A human authorising a change the card described only in part. A proposal's `proposedChanges` map is the *only* description of a pending write anyone gets — it goes verbatim onto the wire and verbatim into the card's `Technical details` — so a parameter the accessor accepts and applies but never discloses is approved and named nowhere. Every site must be **complete** (the test parses it and asserts the disclosure covers every parameter the enclosing method accepts) or carry a registry line naming the exact parameters it exempts; a site classified in neither — or in both — fails the build, and the registry's entry count is a lower-only ceiling. The test asserts it found all 42 sites before asserting anything about their contents, because a parser that matches nothing reads exactly like a clean scan. It parses source only, so it runs in the headless lane on every commit. See [Mutation Model](mutation-model.md#the-disclosure-contract). |
+| **A gated card discloses every parameter the approval will write** | `ApprovalCardContractTest` + the `tools/approval-card-gaps.txt` registry, parsed over every proposal site | A human authorising a change the card described only in part. A proposal's `proposedChanges` map is the *only* description of a pending write anyone gets — it goes verbatim onto the wire and verbatim into the card's `Technical details` — so a parameter the accessor accepts and applies but never discloses is approved and named nowhere. Every site must be **complete** (the test parses it and asserts the disclosure covers every parameter the enclosing method accepts) or carry a registry line naming the exact parameters it exempts; a site classified in neither — or in both — fails the build, and the registry's entry count is a lower-only ceiling. The test asserts it found all 45 sites before asserting anything about their contents, because a parser that matches nothing reads exactly like a clean scan. It parses source only, so it runs in the headless lane on every commit. See [Mutation Model](mutation-model.md#the-disclosure-contract). |
 | **A structured warning code is owned by exactly one tool, and every enumeration of that tool is complete** | `StructuredWarningCodeSurfaceParityTest` + the `tools/structured-warning-code-map.txt` registry | An enumeration lying by omission. Several published surfaces present themselves as *the* list of codes a tool emits, so an absence has to mean "this code does not exist", not "nobody updated this file". The split cannot be derived from constant names — one flat holder is shared by the routing, layout and spacing families, and each family's enumerations correctly omit the others' codes — so ownership is committed here, measured from each **emitting call site**, with every constant classified exactly once. A constant absent from the map fails the build; so does a line naming a code that is not a constant or a tool that is not registered. Once classified, the same test demands the code in every surface that enumerates its tool's codes. |
 | **No internal project-tracking code reaches a reader who cannot resolve it** | `InternalCodeContractTest` + the `tools/internal-code-gaps.txt` registry | A log line, comment or tool description naming something only the project's own tracker can explain. Four surfaces are gated at **zero** with no deferrals available: any string literal in the plugin source (these become log output and MCP tool descriptions, so they leave the plugin), every file under `resources/` (the bundle serves these to the agent whole), and `.github/**` and `tools/**` (GitHub renders them inline to contributors). A code family with matches and no registry entry fails the build, and the family-entry ceiling is lowered — never raised — by the commit that cleans a family. |
 
@@ -209,7 +211,7 @@ stateDiagram-v2
 5. `wireCommandRegistryServers()` — connect tool registry to running MCP server instances
 6. `wireResourceRegistryServers()` — connect resource registry to running MCP server instances
 7. `initializeModelAccessor()` — create ArchiModelAccessorImpl, register model change listeners
-8. `initializeHandlers()` — instantiate all 19 handlers, each registers its tools via CommandRegistry
+8. `initializeHandlers()` — `HandlerRegistrar.registerAll()` creates the 20 handlers, and each registers its tools via CommandRegistry
 
 **Preference constants** (defaults in `McpPlugin`):
 
@@ -226,6 +228,9 @@ stateDiagram-v2
 | `PREF_APPROVAL_MODE` | true | Require human approval before mutations are applied (GATED) |
 | `PREF_READ_ONLY` | false | Offer only the READ tools (`handlers/ToolAccess.java`); read when the server starts |
 | `PREF_ALLOW_SERVER_IMAGE_SOURCES` | false | On a bind other machines can reach, allow `add-image-to-model` `filePath`/`url` and `export-view` `inline: false`; read when the server starts |
+| `PREF_FULL_REPLIES` | false | Send full replies instead of compact ones; read when the server starts |
+| `PREF_ASK_BEFORE_SAVING` | true | A save waits for approval even with approval mode off |
+| `PREF_MODELS_FOLDER` | *(empty)* | The one folder an agent may save a new model into |
 
 ## Threading Model
 

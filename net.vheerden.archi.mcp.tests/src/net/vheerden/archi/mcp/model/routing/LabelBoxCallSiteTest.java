@@ -14,6 +14,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Which label box each routing consumer reads, pinned on the shipped source: the label optimizer scores
  * the rendered box and only the rendered box, and the router's label-clearance shift reserves the raw
@@ -60,8 +62,12 @@ public class LabelBoxCallSiteTest {
     public void onlyTheScoringSideReadsWhereArchiDrawsTheLabel() throws IOException {
         Map<String, List<String>> code = routingCode();
 
-        assertEquals(Map.of("LabelClearance.java", 3, "LabelPositionOptimizer.java", 2),
+        // LabelClearance: the scored box (3) and the anchored edges of that same box (2).
+        assertEquals(Map.of("LabelClearance.java", 5, "LabelPositionOptimizer.java", 2),
                 callers(code, "LabelAnchor."));
+        assertEquals(Map.of("LabelClearance.java", 1), callers(code, "LabelAnchor.endpointAnchoredEdges("));
+        assertTrue(body(code.get("LabelClearance.java"), "static int renderedLabelAnchoredEdges(").stream()
+                .anyMatch(l -> l.contains("LabelAnchor.endpointAnchoredEdges(")));
         assertEquals(Map.of("LabelClearance.java", 1), callers(code, "LabelAnchor.endpointLabelBox("));
         List<String> clearance = code.get("LabelClearance.java");
         assertTrue(body(clearance, "static RoutingRect computeRenderedLabelRect(").stream()
@@ -156,13 +162,6 @@ public class LabelBoxCallSiteTest {
 
     /** A repo-relative directory, found by walking up from the working directory. */
     private static Path locateRepoDirectory(String relative) {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.isDirectory(dir.resolve(relative))) {
-                return dir.resolve(relative);
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " from " + Path.of("").toAbsolutePath());
+        return RepoFiles.path(relative);
     }
 }

@@ -3,6 +3,7 @@ package net.vheerden.archi.mcp.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.eclipse.emf.ecore.EObject;
@@ -118,9 +119,7 @@ public class DeleteRelationshipCommand extends Command implements NameCapturingC
         }
 
         // 1. Reconnect all view connections
-        for (IDiagramModelConnection conn : removal.cascade.viewConnections()) {
-            conn.reconnect();
-        }
+        ViewRemoval.reconnectInPlace(removal.connectionSlots);
     }
 
     // Default redo() calls execute(), which replays the first run's removal.
@@ -159,14 +158,16 @@ public class DeleteRelationshipCommand extends Command implements NameCapturingC
      *
      * @param folder {@code null} when the relationship was in no folder when the command ran: an
      *               earlier operation already removed it, and there is nothing to remove or restore
+     * @param connectionSlots the place each view connection held in both of its ends' lists
      */
     private record Removal(IFolder folder, int index, EObject successor, IArchimateConcept source,
-            IArchimateConcept target, DeleteCascade.OfRelationship cascade, List<EObject> attachedSuccessors) {
+            IArchimateConcept target, DeleteCascade.OfRelationship cascade, List<EObject> attachedSuccessors,
+            Map<IDiagramModelConnection, int[]> connectionSlots) {
 
         static Removal of(IArchimateRelationship relationship) {
             if (!(relationship.eContainer() instanceof IFolder folder)) {
                 return new Removal(null, -1, null, null, null,
-                        new DeleteCascade.OfRelationship(List.of(), List.of(), 0), List.of());
+                        new DeleteCascade.OfRelationship(List.of(), List.of(), List.of()), List.of(), Map.of());
             }
             DeleteCascade.OfRelationship cascade = DeleteCascade.ofRelationship(relationship);
             // A removed relationship that was last in its folder has no successor, so this list can
@@ -178,7 +179,7 @@ public class DeleteRelationshipCommand extends Command implements NameCapturingC
             return new Removal(folder, folder.getElements().indexOf(relationship),
                     SiblingUndoAnchor.successorOf(folder.getElements(), relationship),
                     relationship.getSource(), relationship.getTarget(), cascade,
-                    Collections.unmodifiableList(attachedSuccessors));
+                    Collections.unmodifiableList(attachedSuccessors), ViewRemoval.slots(cascade.viewConnections()));
         }
     }
 }

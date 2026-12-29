@@ -92,6 +92,7 @@ public enum ToolAccess {
         write(table, "clone-view", false);
         write(table, "create-element", false);
         write(table, "create-folder", false);
+        write(table, "create-model", false);
         write(table, "create-relationship", false);
         write(table, "create-specialization", false);
         write(table, "create-view", false);
@@ -113,6 +114,8 @@ public enum ToolAccess {
         write(table, "redo", false);
         write(table, "remove-from-view", true);
         write(table, "resize-elements-to-fit", false);
+        // Replaces the file's previous version, which no undo brings back.
+        write(table, "save-model", true);
         write(table, "search-and-create", false);
         write(table, "undo", false);
         write(table, "update-element", false);

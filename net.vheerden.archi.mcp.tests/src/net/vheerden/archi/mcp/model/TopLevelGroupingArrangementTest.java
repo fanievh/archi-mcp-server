@@ -43,6 +43,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.handlers.ViewHandler;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ErrorCode;
@@ -3098,21 +3099,7 @@ public class TopLevelGroupingArrangementTest {
 
 
     private static String readRepoFile(String relative) {
-        java.nio.file.Path dir = java.nio.file.Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            java.nio.file.Path candidate = dir.resolve(relative);
-            if (java.nio.file.Files.exists(candidate)) {
-                try {
-                    return java.nio.file.Files.readString(
-                            candidate, java.nio.charset.StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new AssertionError("Could not read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " from "
-                + java.nio.file.Path.of("").toAbsolutePath());
+        return RepoFiles.read(relative);
     }
 
     // ==================== fixtures ====================

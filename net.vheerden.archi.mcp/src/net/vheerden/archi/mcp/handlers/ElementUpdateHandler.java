@@ -20,6 +20,7 @@ import net.vheerden.archi.mcp.model.ToolArguments;
 import net.vheerden.archi.mcp.model.MutationResult;
 import net.vheerden.archi.mcp.model.NoModelLoadedException;
 import net.vheerden.archi.mcp.model.exceptions.MutationException;
+import net.vheerden.archi.mcp.registry.CallWarnings;
 import net.vheerden.archi.mcp.registry.CommandRegistry;
 import net.vheerden.archi.mcp.response.ErrorCode;
 import net.vheerden.archi.mcp.response.ResponseFormatter;
@@ -136,30 +137,25 @@ public class ElementUpdateHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("update-element")
-                .description("[Mutation] Update an existing ArchiMate element. "
-                        + "Requires id. Optional: name (new display name), documentation "
-                        + "(new description text), properties (object with key-value pairs; "
-                        + "set value to null to remove a property), specialization "
-                        + "(new profile name; empty string clears). Only provided fields are "
-                        + "modified; omitted fields remain unchanged. If a property key appears "
-                        + "multiple times on the element, only the first occurrence is updated. "
-                        + "Specialization semantics: providing a name REPLACES any existing "
-                        + "specialization (auto-creating the profile if needed); empty string "
-                        + "removes all specializations; omitting leaves them unchanged. "
-                        + "Provenance: this tool takes no source map — create-element and "
-                        + "create-relationship accept one at create time only. To add or correct "
-                        + "source traceability afterwards, put the keys in properties with the "
-                        + "'mcp.source.' prefix spelled out (e.g. 'mcp.source.tool'); that is the "
-                        + "same storage a create-time source map produces. "
-                        + "Returns the updated id, name, type, layer, documentation, "
-                        + "properties; specialization only when set. "
-                        + "An element reports documentation and properties only when it has "
-                        + "them, so an absent field means the element carries nothing there "
-                        + "rather than that it was left out. In a batch or pending "
-                        + "approval the values are pre-update. "
-                        + "Related: get-element (inspect before/after), search-elements "
-                        + "(find element to update), create-element (create new elements), "
-                        + "list-specializations.")
+                .description("[Mutation] Update an existing ArchiMate element. Requires id."
+                        + ResourceHandler.toolTopicPointer("update-element")
+                        + " Optional: name (new display name), documentation (new description text), properties "
+                        + "(object with key-value pairs; set value to null to remove a property), specialization (new "
+                        + "profile name; empty string clears). Only provided fields are modified; omitted fields "
+                        + "remain unchanged, and the reply leaves out documentation and properties unless this call "
+                        + "set them (full replies keep both). If a property key appears multiple times on the element, "
+                        + "only the first occurrence is updated. Specialization semantics: providing a name REPLACES "
+                        + "any existing specialization (auto-creating the profile if needed); empty string removes all "
+                        + "specializations; omitting leaves them unchanged. Provenance: this tool takes no source map "
+                        + "— create-element and create-relationship accept one at create time only. To add or correct "
+                        + "source traceability afterwards, put the keys in properties with the 'mcp.source.' prefix "
+                        + "spelled out (e.g. 'mcp.source.tool'); that is the same storage a create-time source map "
+                        + "produces. Returns the updated id, name, type, layer, documentation, properties; "
+                        + "specialization only when set. An element reports documentation and properties only when it "
+                        + "has them, so an absent field means the element carries nothing there rather than that it "
+                        + "was left out. Pending approval the values are pre-update; in a batch they are the values the commit writes. Related: "
+                        + "get-element (inspect before/after), search-elements (find element to update), "
+                        + "create-element (create new elements), list-specializations.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -188,7 +184,9 @@ public class ElementUpdateHandler {
             MutationResult<ElementDto> result = accessor.updateElement(
                     sessionId, id, name, documentation, properties, specialization);
 
-            return HandlerUtils.formatMutationResponse(result.entity(), result,
+            ElementDto reply = registry.repliesAreFull() ? result.entity()
+                    : HandlerUtils.withoutUntouched(result.entity(), args);
+            return HandlerUtils.formatMutationResponse(reply, result,
                     buildUpdateElementNextSteps(result), accessor, formatter);
 
         } catch (NoModelLoadedException e) {
@@ -295,37 +293,32 @@ public class ElementUpdateHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("update-relationship")
-                .description("[Mutation] Update an existing ArchiMate relationship's name, "
-                        + "documentation, properties, or specialization. Requires id. Only "
-                        + "provided fields are modified; omitted fields remain unchanged. Source, "
-                        + "target, and type CANNOT be changed — to change these, delete and "
-                        + "recreate the relationship. Specialization semantics: providing a name "
-                        + "REPLACES any existing specialization (auto-creating the profile if "
-                        + "needed); empty string removes all specializations; omitting leaves "
-                        + "them unchanged. "
-                        + "Optional ArchiMate semantic attributes (type-conditional — each "
-                        + "applies only when the relationship is the matching subtype, otherwise "
-                        + "rejected): accessType (AccessRelationship — 'access' / 'read' / 'write' "
-                        + "/ 'readwrite'; use 'access' to set back to unspecified), "
-                        + "associationDirected (AssociationRelationship — boolean), "
-                        + "influenceStrength (InfluenceRelationship — free text, max 255 chars; "
-                        + "empty string clears). Omit to leave unchanged. "
-                        + "Provenance: this tool takes no source map — create-element and "
-                        + "create-relationship accept one at create time only. To add or correct "
-                        + "source traceability afterwards, put the keys in properties with the "
-                        + "'mcp.source.' prefix spelled out (e.g. 'mcp.source.tool'); that is the "
-                        + "same storage a create-time source map produces. "
-                        + "Returns id, name, type, sourceId, targetId and documentation; the "
-                        + "resolved endpoint names sourceName and targetName whenever the "
-                        + "relationship still has that endpoint; specialization only "
-                        + "when set, and properties only when the relationship has any. The "
-                        + "values are re-read from the model after the write, so clearing "
-                        + "documentation returns it as an empty string rather than omitting the "
-                        + "field. In a "
-                        + "batch or pending approval the values are pre-update. "
-                        + "Related: get-relationships (verify changes), search-relationships "
-                        + "(find relationship to update), get-view-contents (check visual "
-                        + "representation), list-specializations.")
+                .description("[Mutation] Update an existing ArchiMate relationship's name, documentation, properties, or "
+                        + "specialization. Requires id."
+                        + ResourceHandler.toolTopicPointer("update-relationship")
+                        + " Only provided fields are modified; omitted fields remain unchanged. Source, target, and "
+                        + "type CANNOT be changed — to change these, delete and recreate the relationship. "
+                        + "Specialization semantics: providing a name REPLACES any existing specialization "
+                        + "(auto-creating the profile if needed); empty string removes all specializations; omitting "
+                        + "leaves them unchanged. Optional ArchiMate semantic attributes (type-conditional — each "
+                        + "applies only when the relationship is the matching subtype, otherwise rejected): accessType "
+                        + "(AccessRelationship — 'access' / 'read' / 'write' / 'readwrite'; use 'access' to set back "
+                        + "to unspecified), associationDirected (AssociationRelationship — boolean), influenceStrength "
+                        + "(InfluenceRelationship — free text, max 255 chars; empty string clears). Omit to leave "
+                        + "unchanged. Provenance: this tool takes no source map — create-element and "
+                        + "create-relationship accept one at create time only. To add or correct source traceability "
+                        + "afterwards, put the keys in properties with the 'mcp.source.' prefix spelled out (e.g. "
+                        + "'mcp.source.tool'); that is the same storage a create-time source map produces. Returns id, "
+                        + "name, type, sourceId, targetId; the resolved endpoint names sourceName and targetName "
+                        + "whenever the relationship still has that endpoint; specialization only when set; "
+                        + "documentation only when this call set it, and properties only when the relationship has any "
+                        + "and this call set them (with full replies on: documentation always, and properties only "
+                        + "when the relationship has any). The values are re-read from the model after the write, so "
+                        + "clearing documentation returns it as an empty string rather than omitting the field. Pending "
+                        + "approval the values are pre-update; in a batch they are the values the commit writes. "
+                        + "Related: get-relationships (verify "
+                        + "changes), search-relationships (find relationship to update), get-view-contents (check "
+                        + "visual representation), list-specializations.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -360,7 +353,9 @@ public class ElementUpdateHandler {
                     sessionId, id, name, documentation, properties, specialization,
                     semanticAttributes);
 
-            return HandlerUtils.formatMutationResponse(result.entity(), result,
+            RelationshipDto reply = registry.repliesAreFull() ? result.entity()
+                    : HandlerUtils.withoutUntouched(result.entity(), args);
+            return HandlerUtils.formatMutationResponse(reply, result,
                     buildUpdateRelationshipNextSteps(result), accessor, formatter);
 
         } catch (NoModelLoadedException e) {
@@ -419,6 +414,7 @@ public class ElementUpdateHandler {
         mergesProp.put("type", "array");
         mergesProp.put("items", cluster);
         mergesProp.put("minItems", 1);
+        mergesProp.put("maxItems", MAX_MERGE_CLUSTERS);
         mergesProp.put("description", "One entry per cluster of duplicates. Many clusters in one call "
                 + "make one approval card and one undo step. An element may appear once in the whole "
                 + "call, as a target or as a source.");
@@ -488,42 +484,38 @@ public class ElementUpdateHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("merge-elements")
-                .description("[Mutation] Collapse duplicate ArchiMate elements into one. For each "
-                        + "cluster, everything that referred to a duplicate is re-pointed to the target "
-                        + "in place, never recreated: relationships keep their ids, names, documentation, "
-                        + "properties and attributes; diagram objects keep their ids, bounds, nesting, "
-                        + "styling and connections (with bendpoints and label positions) and now show the "
-                        + "target. The emptied duplicates are then deleted. Only the listed ids merge, "
-                        + "and only elements of one type: a duplicate of another type is refused (change "
-                        + "its type first with change-element-type), as are an and-junction with an "
-                        + "or-junction, an id listed twice "
-                        + "anywhere in the call, a target listed as a source, and relationship, view or "
-                        + "unknown ids. Every cluster is checked before anything is written, in this "
-                        + "order: policies, cluster shape, repeated ids, ids that resolve, types; the "
-                        + "first problem is reported and the model is left unchanged. "
-                        + "Reported: parallelRelationships (two relationships of one type that share both "
-                        + "ends after the call; both are kept, and only collapseParallel folds any) and "
-                        + "doublePlacements (a view that now shows the target in more than one box; every "
-                        + "box is kept). Also reported per cluster: relationshipsRepointed (relationships still in the model with an end "
-                        + "moved, kept self-relationships included), diagramObjectsRepointed, "
-                        + "selfRelationshipsDropped (with their connections), cascadedRelationshipIds and "
-                        + "cascadedConnectionIds (removed with a dropped relationship), propertiesCopied, "
-                        + "specializationDiffers (a duplicate's specialization is not copied) and "
-                        + "namesDropped (a duplicate's name that is now gone). idMap maps each duplicate "
-                        + "id to its target, for references held outside the model. The numbers are "
-                        + "what the write did; the merge is decided again when it runs, so an approved "
-                        + "proposal acts on the model as it is then, but deletes nothing the card did not "
-                        + "list: if it would, it writes nothing and says why. Inside a batch the call is "
-                        + "queued as one operation and decided at commit, after the operations queued "
-                        + "before it, so it sees what they did; its preview counts the model before the "
-                        + "batch commits. Queue merges last: once a merge is queued, every later operation "
-                        + "but another merge is refused until end-batch, and a later merge may not name an "
-                        + "earlier merge's duplicates; it may name an earlier merge's target as a duplicate, "
-                        + "which merges that target too. A target or duplicate created in the same batch is "
-                        + "refused. The whole call is one undo step: one Ctrl+Z in Archi or one undo call "
-                        + "restores the model exactly. Respects approval mode (one card per call). "
-                        + "Related: search-elements (find duplicates), get-relationships (inspect what "
-                        + "moves), delete-element (remove without merging).")
+                .description("[Mutation] Collapse duplicate ArchiMate elements into one."
+                        + ResourceHandler.toolTopicPointer("merge-elements")
+                        + " For each cluster, everything that referred to a duplicate is re-pointed to the target in "
+                        + "place, never recreated: relationships keep their ids, names, documentation, properties and "
+                        + "attributes; diagram objects keep their ids, bounds, nesting, styling and connections (with "
+                        + "bendpoints and label positions) and now show the target. The emptied duplicates are then "
+                        + "deleted. Only the listed ids merge, and only elements of one type: a duplicate of another "
+                        + "type is refused (change its type first with change-element-type), as are an and-junction "
+                        + "with an or-junction, an id listed twice anywhere in the call, a target listed as a source, "
+                        + "and relationship, view or unknown ids. Every cluster is checked before anything is written, "
+                        + "in this order: policies, cluster shape, repeated ids, ids that resolve, types; the first "
+                        + "problem is reported and the model is left unchanged. Reported: parallelRelationships (two "
+                        + "relationships of one type that share both ends after the call; both are kept, and only "
+                        + "collapseParallel folds any) and doublePlacements (a view that now shows the target in more "
+                        + "than one box; every box is kept). Also reported per cluster: relationshipsRepointed "
+                        + "(relationships still in the model with an end moved, kept self-relationships included), "
+                        + "diagramObjectsRepointed, selfRelationshipsDropped (with their connections), "
+                        + "cascadedRelationshipIds and cascadedConnectionIds (removed with a dropped relationship), "
+                        + "propertiesCopied, specializationDiffers (a duplicate's specialization is not copied) and "
+                        + "namesDropped (a duplicate's name that is now gone). idMap maps each duplicate id to its "
+                        + "target, for references held outside the model. The numbers are what the write did; the "
+                        + "merge is decided again when it runs, so an approved proposal acts on the model as it is "
+                        + "then, but deletes nothing the card did not list: if it would, it writes nothing and says "
+                        + "why. Inside a batch the call is queued as one operation and decided at commit, after the "
+                        + "operations queued before it, so it sees what they did; its preview counts the model before "
+                        + "the batch commits. Queue merges last: once a merge is queued, every later operation but "
+                        + "another merge is refused until end-batch, and a later merge may not name an earlier merge's "
+                        + "duplicates; it may name an earlier merge's target as a duplicate, which merges that target "
+                        + "too. A target or duplicate created in the same batch is refused. The whole call is one undo "
+                        + "step: one Ctrl+Z in Archi or one undo call restores the model exactly. Respects approval "
+                        + "mode (one card per call). Related: search-elements (find duplicates), get-relationships "
+                        + "(inspect what moves), delete-element (remove without merging).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -570,6 +562,12 @@ public class ElementUpdateHandler {
     }
 
     /**
+     * The most clusters one merge-elements call takes. Generous for real use; it bounds the number of
+     * clusters only, not the sourceIds within each.
+     */
+    static final int MAX_MERGE_CLUSTERS = 1000;
+
+    /**
      * The clusters as sent. A cluster missing a field is passed on as null for the accessor to
      * refuse; a value of the wrong kind, or a key a cluster does not take, is refused here, since
      * reading it as absent would merge something other than what was asked.
@@ -581,6 +579,10 @@ public class ElementUpdateHandler {
         }
         if (!(value instanceof List<?> list)) {
             throw invalidMerges("merges must be an array of {targetId, sourceIds} objects");
+        }
+        if (list.size() > MAX_MERGE_CLUSTERS) {
+            throw invalidMerges("merges holds " + list.size() + " clusters; one call merges at most "
+                    + MAX_MERGE_CLUSTERS + ", so split it into calls of " + MAX_MERGE_CLUSTERS + " or fewer");
         }
         List<MergeClusterRequest> merges = new ArrayList<>(list.size());
         for (int i = 0; i < list.size(); i++) {
@@ -658,8 +660,8 @@ public class ElementUpdateHandler {
         }
         if (merged.clusters().stream().anyMatch(c -> c.parallelsNotCollapsed() != null
                 && !c.parallelsNotCollapsed().isEmpty())) {
-            steps.add("Review parallelsNotCollapsed: each was kept for the reasons listed, and no later merge "
-                    + "folds it; delete-relationship removes one you do not want");
+            steps.add(CallWarnings.record("Review parallelsNotCollapsed: each was kept for the reasons listed, and "
+                    + "no later merge folds it; delete-relationship removes one you do not want"));
         }
         if (merged.totals().parallelRelationshipPairs() > 0) {
             steps.add("Review parallelRelationships: both of each pair were kept; delete-relationship "
@@ -670,7 +672,7 @@ public class ElementUpdateHandler {
                     + "you do not want");
         }
         if (merged.totals().propertyConflicts() > 0) {
-            steps.add("Review propertyConflicts: the target kept its own value for each key");
+            steps.add(CallWarnings.record("Review propertyConflicts: the target kept its own value for each key"));
         }
         steps.add("Use undo (or Ctrl+Z in Archi) to reverse the whole merge in one step");
         return steps;
@@ -685,9 +687,10 @@ public class ElementUpdateHandler {
 
         Map<String, Object> typeProp = new LinkedHashMap<>();
         typeProp.put("type", "string");
-        typeProp.put("description", "The ArchiMate element type it should have (e.g., 'BusinessRole', "
-                + "'ApplicationComponent', 'Node'), as create-element takes. Must be a concrete element "
-                + "type other than the element's own, and not Junction.");
+        typeProp.put("description",
+                "The ArchiMate element type it should have (e.g., 'BusinessRole', 'ApplicationComponent', "
+                + "'Node'), as create-element takes. Must be a concrete element type other than the element's "
+                + "own, and not Junction.");
 
         Map<String, Object> changeProps = new LinkedHashMap<>();
         changeProps.put("elementId", elementIdProp);
@@ -728,38 +731,36 @@ public class ElementUpdateHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("change-element-type")
-                .description("[Mutation] Change the ArchiMate type of existing elements in place, as "
-                        + "Archi's own Change Type does. Each element keeps its id, name, documentation, "
-                        + "properties and features; every relationship keeps its id, name, documentation, "
-                        + "properties and attributes with the element still at its end; every diagram "
-                        + "object keeps its id, bounds, nesting, styling and connections (with bendpoints "
-                        + "and label positions) and now shows the new type. The element stays in its "
-                        + "folder at its place when that folder belongs to the new type's layer, and moves "
-                        + "to the end of the new type's default folder otherwise (folderChanged). Dropped: "
-                        + "the element's specialization, which belongs to the old type "
-                        + "(specializationDropped; the specialization stays in the model). Reset: each box's "
-                        + "figure, to the new type's default figure as Archi does (figureTypesReset). "
-                        + "Refused, with nothing changed: a relationship the new types would make invalid "
-                        + "in ArchiMate (every one is named; delete it first or pick another type; the "
-                        + "check uses the new type of every listed element, so two related elements can "
-                        + "change together), unless invalidRelationships is 'to-association', which turns "
-                        + "each such relationship into an Association as Archi does (relationshipsConverted; "
-                        + "like Archi, it does not check that a junction it joins still holds relationships "
-                        + "of one type), a Junction or the type Junction, the element's own type, an "
-                        + "unknown or abstract type, an element listed twice, and relationship, view or "
-                        + "unknown ids. Every entry is checked before anything is written, in this order: "
-                        + "entry shape, repeated ids, ids that resolve, types, relationships; the first "
-                        + "problem is reported. Reported per element: resultingId, fromType, toType, "
-                        + "relationshipsRepointed, diagramObjectsRepointed, folderId; idMap maps each id "
-                        + "passed to its id now (the same id), for a later call such as merge-elements. "
-                        + "The numbers are what the write did; the change is decided again when it runs, "
-                        + "so an approved proposal acts on the model as it is then, and writes nothing if a "
-                        + "relationship added meanwhile would be invalid. Refused inside a batch (end-batch "
-                        + "first). The whole call is one undo step: one Ctrl+Z in Archi or one undo call "
-                        + "restores the model exactly. Respects approval mode (one card per call). "
-                        + "Related: merge-elements (merge duplicates once they share a type), "
-                        + "update-element (name, documentation, properties, specialization), "
-                        + "get-relationships (inspect what must stay valid).")
+                .description("[Mutation] Change the ArchiMate type of existing elements in place, as Archi's own Change "
+                        + "Type does."
+                        + ResourceHandler.toolTopicPointer("change-element-type")
+                        + " Each element keeps its id, name, documentation, properties and features; every "
+                        + "relationship keeps its id, name, documentation, properties and attributes with the element "
+                        + "still at its end; every diagram object keeps its id, bounds, nesting, styling and "
+                        + "connections (with bendpoints and label positions) and now shows the new type. The element "
+                        + "stays in its folder at its place when that folder belongs to the new type's layer, and "
+                        + "moves to the end of the new type's default folder otherwise (folderChanged). Dropped: the "
+                        + "element's specialization, which belongs to the old type (specializationDropped; the "
+                        + "specialization stays in the model). Reset: each box's figure, to the new type's default "
+                        + "figure as Archi does (figureTypesReset). Refused, with nothing changed: a relationship the "
+                        + "new types would make invalid in ArchiMate (every one is named; delete it first or pick "
+                        + "another type; the check uses the new type of every listed element, so two related elements "
+                        + "can change together), unless invalidRelationships is 'to-association', which turns each "
+                        + "such relationship into an Association as Archi does (relationshipsConverted; like Archi, it "
+                        + "does not check that a junction it joins still holds relationships of one type), a Junction "
+                        + "or the type Junction, the element's own type, an unknown or abstract type, an element "
+                        + "listed twice, and relationship, view or unknown ids. Every entry is checked before anything "
+                        + "is written, in this order: entry shape, repeated ids, ids that resolve, types, "
+                        + "relationships; the first problem is reported. Reported per element: resultingId, fromType, "
+                        + "toType, relationshipsRepointed, diagramObjectsRepointed, folderId; idMap maps each id "
+                        + "passed to its id now (the same id), for a later call such as merge-elements. The numbers "
+                        + "are what the write did; the change is decided again when it runs, so an approved proposal "
+                        + "acts on the model as it is then, and writes nothing if a relationship added meanwhile would "
+                        + "be invalid. Refused inside a batch (end-batch first). The whole call is one undo step: one "
+                        + "Ctrl+Z in Archi or one undo call restores the model exactly. Respects approval mode (one "
+                        + "card per call). Related: merge-elements (merge duplicates once they share a type), "
+                        + "update-element (name, documentation, properties, specialization), get-relationships "
+                        + "(inspect what must stay valid).")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -861,8 +862,8 @@ public class ElementUpdateHandler {
                 + "' to inspect a changed element");
         steps.add("If this was to merge a duplicate of another type, call merge-elements with the ids in idMap");
         if (changed.totals().specializationsDropped() > 0) {
-            steps.add("Review specializationDropped: update-element with specialization gives an element a "
-                    + "specialization of its new type");
+            steps.add(CallWarnings.record("Review specializationDropped: update-element with specialization gives an "
+                    + "element a specialization of its new type"));
         }
         if (changed.totals().relationshipsConverted() > 0) {
             steps.add("Review relationshipsConverted: get-relationships shows the new Associations");
@@ -884,10 +885,10 @@ public class ElementUpdateHandler {
 
         Map<String, Object> typeProp = new LinkedHashMap<>();
         typeProp.put("type", "string");
-        typeProp.put("description", "The ArchiMate relationship type it should have (e.g., "
-                + "'TriggeringRelationship', 'ServingRelationship', 'RealizationRelationship'), as "
-                + "create-relationship takes. Must be a concrete relationship type other than the "
-                + "relationship's own.");
+        typeProp.put("description",
+                "The ArchiMate relationship type it should have (e.g., 'TriggeringRelationship', "
+                + "'ServingRelationship', 'RealizationRelationship'), as create-relationship takes. Must be a "
+                + "concrete relationship type other than the relationship's own.");
 
         Map<String, Object> changeProps = new LinkedHashMap<>();
         changeProps.put("relationshipId", relationshipIdProp);
@@ -914,37 +915,35 @@ public class ElementUpdateHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("change-relationship-type")
-                .description("[Mutation] Change the ArchiMate type of existing relationships in place, as "
-                        + "Archi's own Change Type does for a relationship. Each relationship keeps its id, "
-                        + "name, documentation (no note is added), properties and features, its source and "
-                        + "target, and its place in its folder; every view connection that draws it keeps its "
-                        + "id, ends, bendpoints, styling, label position and its place among its ends' "
-                        + "connections, and now draws the new type; every relationship attached to it stays "
+                .description("[Mutation] Change the ArchiMate type of existing relationships in place, as Archi's own "
+                        + "Change Type does for a relationship."
+                        + ResourceHandler.toolTopicPointer("change-relationship-type")
+                        + " Each relationship keeps its id, name, documentation (no note is added), properties and "
+                        + "features, its source and target, and its place in its folder; every view connection that "
+                        + "draws it keeps its id, ends, bendpoints, styling, label position and its place among its "
+                        + "ends' connections, and now draws the new type; every relationship attached to it stays "
                         + "attached. Dropped and reported: the old type's own attribute (attributesDropped: "
                         + "accessType, associationDirected when true, influenceStrength when set) and the "
-                        + "specialization (specializationDropped; the specialization stays in the model). "
-                        + "Reset: the new type's own attribute takes its default, reported as the model holds "
-                        + "it (attributes: an Access is 'write', an Association undirected). Refused, with "
-                        + "nothing changed: a type ArchiMate does not allow between the ends or with a "
-                        + "relationship attached to it (every one is named; the check uses the new type of "
-                        + "every listed relationship, so two joined relationships can change together), a "
-                        + "relationship at a Junction unless the call lists every one there with one type "
-                        + "(every relationship at a Junction must share one type, judged by the type each will "
-                        + "have, so a whole Junction can change in one call; Archi's own Change Type judges "
-                        + "each relationship alone and never changes one at a Junction), the relationship's own "
-                        + "type, an unknown, element or abstract type, a relationship listed twice, and element, "
-                        + "view, view connection or unknown ids. Every "
-                        + "entry is checked before anything is written, in this order: entry shape, repeated "
-                        + "ids, ids that resolve, types, allowed types; the first problem is reported. "
-                        + "Reported per relationship: resultingId, fromType, toType, sourceId, targetId, "
-                        + "connectionsRepointed, relationshipsRepointed, folderId, and attributesDropped, "
-                        + "attributes and specializationDropped when they hold something; idMap maps each id passed to "
-                        + "its id now (the same id). The numbers are what the write did; the change is decided "
-                        + "again when it runs, so an approved proposal acts on the model as it is then. "
-                        + "Refused inside a batch (end-batch first). The whole call is one undo step: one "
-                        + "Ctrl+Z in Archi or one undo call restores the model exactly. Respects approval mode "
-                        + "(one card per call). "
-                        + "Related: update-relationship (set the new type's attributes), get-relationships, "
+                        + "specialization (specializationDropped; the specialization stays in the model). Reset: the "
+                        + "new type's own attribute takes its default, reported as the model holds it (attributes: an "
+                        + "Access is 'write', an Association undirected). Refused, with nothing changed: a type "
+                        + "ArchiMate does not allow between the ends or with a relationship attached to it (every one "
+                        + "is named; the check uses the new type of every listed relationship, so two joined "
+                        + "relationships can change together), a relationship at a Junction unless the call lists "
+                        + "every one there with one type (every relationship at a Junction must share one type, judged "
+                        + "by the type each will have, so a whole Junction can change in one call; Archi's own Change "
+                        + "Type judges each relationship alone and never changes one at a Junction), the "
+                        + "relationship's own type, an unknown, element or abstract type, a relationship listed twice, "
+                        + "and element, view, view connection or unknown ids. Every entry is checked before anything "
+                        + "is written, in this order: entry shape, repeated ids, ids that resolve, types, allowed "
+                        + "types; the first problem is reported. Reported per relationship: resultingId, fromType, "
+                        + "toType, sourceId, targetId, connectionsRepointed, relationshipsRepointed, folderId, and "
+                        + "attributesDropped, attributes and specializationDropped when they hold something; idMap "
+                        + "maps each id passed to its id now (the same id). The numbers are what the write did; the "
+                        + "change is decided again when it runs, so an approved proposal acts on the model as it is "
+                        + "then. Refused inside a batch (end-batch first). The whole call is one undo step: one Ctrl+Z "
+                        + "in Archi or one undo call restores the model exactly. Respects approval mode (one card per "
+                        + "call). Related: update-relationship (set the new type's attributes), get-relationships, "
                         + "change-element-type")
                 .inputSchema(inputSchema)
                 .build();
@@ -1041,8 +1040,8 @@ public class ElementUpdateHandler {
                     + "update-relationship (accessType, associationDirected, influenceStrength)");
         }
         if (changed.totals().specializationsDropped() > 0) {
-            steps.add("Review specializationDropped: update-relationship with specialization gives a "
-                    + "relationship a specialization of its new type");
+            steps.add(CallWarnings.record("Review specializationDropped: update-relationship with specialization "
+                    + "gives a relationship a specialization of its new type"));
         }
         steps.add("Use undo (or Ctrl+Z in Archi) to reverse the whole change in one step");
         return steps;

@@ -17,6 +17,8 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
+
 /**
  * Settings the server reads once as it starts are read in exactly one place, the production start path,
  * so the tools it registers and what it announces cannot disagree within one run, and nothing re-reads
@@ -39,6 +41,22 @@ public class StartupPreferenceReadOnceTest {
     @Test
     public void shouldReadTheServerImageSourcesSettingOnlyOnce_inTheServersStartPath() throws IOException {
         assertReadOnceAtStart("isServerImageSourcesAllowed", "PREF_ALLOW_SERVER_IMAGE_SOURCES");
+    }
+
+    @Test
+    public void shouldReadTheFullRepliesSettingOnlyOnce_inTheServersStartPath() throws IOException {
+        assertReadOnceAtStart("isFullReplies", "PREF_FULL_REPLIES");
+    }
+
+    /** The setting read at start is the one the registry answers with: start() hands it to the registry. */
+    @Test
+    public void shouldHandTheFullRepliesSettingToTheRegistry_inTheServersStartPath() throws IOException {
+        String manager = Files.readString(repoRoot().resolve(SRC).resolve(MANAGER), StandardCharsets.UTF_8);
+        String start = manager.substring(manager.indexOf("public synchronized void start() {"),
+                manager.indexOf("synchronized void start(int port, String bindAddress) {"));
+        assertTrue("start() must pass the shipped setting into the registry",
+                start.replaceAll("\\s+", " ").contains(
+                        "commandRegistry.setFullReplies(net.vheerden.archi.mcp.McpPlugin.getDefault().isFullReplies());"));
     }
 
     @Test
@@ -76,10 +94,34 @@ public class StartupPreferenceReadOnceTest {
                 manager.indexOf("synchronized void start(int port, String bindAddress) {"));
         String testStart = manager.substring(manager.indexOf("synchronized void start(int port, String bindAddress) {"));
         assertTrue(start.contains("boolean readOnly = net.vheerden.archi.mcp.McpPlugin.getDefault().isReadOnly();"));
-        assertTrue(start.contains("transportConfig.setInstructions(readOnly ? TransportConfig.READ_ONLY_INSTRUCTIONS : null);"));
-                assertTrue("the test-only start serves every tool, explicitly",
+        assertTrue(start.replaceAll("\\s+", " ").contains("transportConfig.setInstructions( readOnly ? "
+                + "TransportConfig.READ_ONLY_INSTRUCTIONS : TransportConfig.INSTRUCTIONS);"));
+        assertTrue("the test-only start serves every tool, explicitly",
                 testStart.contains("transportConfig.setInstructions(null);")
                         && testStart.contains("initializeHandlers(false, false);"));
+    }
+
+    /**
+     * What a person decides about saves reaches the save tool before any tool is registered, as suppliers that
+     * read the setting at every save. The bind's own classification decides, never the image sources setting.
+     */
+    @Test
+    public void shouldHandTheSaveSettingsOverLive_beforeAnyToolIsRegistered() throws IOException {
+        String manager = Files.readString(repoRoot().resolve(SRC).resolve(MANAGER), StandardCharsets.UTF_8);
+        String start = manager.substring(manager.indexOf("public synchronized void start() {"),
+                manager.indexOf("synchronized void start(int port, String bindAddress) {"));
+        int handed = start.indexOf("configureModelFiles(boundTo == null || !boundTo.allowsServerFileAccess());");
+        assertTrue(handed > start.indexOf("initializeModelAccessor();"));
+        assertTrue(handed < start.indexOf("initializeHandlers(readOnly, refuseServerImageSources);"));
+        String helper = manager.substring(manager.indexOf("private void configureModelFiles("));
+        helper = helper.substring(0, helper.indexOf("\n    }\n")).replaceAll("\\s+", " ");
+        assertTrue("asks where the setting cannot be read",
+                helper.contains("return plugin == null || plugin.isAskBeforeSaving();"));
+        assertTrue(helper.contains("() -> { var plugin = net.vheerden.archi.mcp.McpPlugin.getDefault();"
+                + " return plugin == null ? \"\" : plugin.getModelsFolder(); }"));
+        assertTrue("copies go to the plug-in's own state folder",
+                helper.contains("() -> { var plugin = net.vheerden.archi.mcp.McpPlugin.getDefault();"
+                        + " return plugin == null ? null : plugin.getStateLocation().toFile().toPath(); }"));
     }
 
     private void assertReadOnceAtStart(String getter, String key) throws IOException {
@@ -114,13 +156,6 @@ public class StartupPreferenceReadOnceTest {
     }
 
     private static Path repoRoot() {
-        Path dir = Path.of("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            if (Files.isDirectory(dir.resolve(SRC))) {
-                return dir;
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + SRC + " above " + Path.of("").toAbsolutePath());
+        return RepoFiles.root();
     }
 }

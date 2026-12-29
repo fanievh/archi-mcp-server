@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -92,6 +93,9 @@ public class DeleteViewCommand extends Command implements NameCapturingCommand {
     // reconnected on undo, mirroring how DeleteElementCommand handles the connections on
     // its cascaded view objects.
     private List<IDiagramModelConnection> capturedCascadedConnections;
+    // The place each of those connections held in both of its ends' lists, which undo restores.
+    private Map<IDiagramModelConnection, int[]> connectionSlots;
+    private Map<IDiagramModelConnection, int[]> cascadedConnectionSlots;
 
     /** Captured external placeholder for cascade undo. */
     private record CascadedRef(IDiagramModelContainer parent, int index, IDiagramModelReference ref) { }
@@ -144,6 +148,8 @@ public class DeleteViewCommand extends Command implements NameCapturingCommand {
 
             capturedCascadedRefs = captureExternalPlaceholders();
             capturedCascadedConnections = collectCascadedConnections(capturedCascadedRefs);
+            connectionSlots = ViewRemoval.slots(capturedConnections);
+            cascadedConnectionSlots = ViewRemoval.slots(capturedCascadedConnections);
         }
 
         // 1. Disconnect all connections
@@ -212,9 +218,7 @@ public class DeleteViewCommand extends Command implements NameCapturingCommand {
         // Reconnect the placeholders' connections after the placeholders are back in
         // their surviving views, so the model is consistent (every connection's endpoints
         // are present) before the connections are re-added to the endpoints' lists.
-        for (IDiagramModelConnection conn : capturedCascadedConnections) {
-            conn.reconnect();
-        }
+        ViewRemoval.reconnectInPlace(cascadedConnectionSlots);
 
         // 3. Re-add view to folder, anchored to its surviving successor
         SiblingUndoAnchor.restore(viewFolder.getElements(), view, viewIndex, viewSuccessor);
@@ -231,9 +235,7 @@ public class DeleteViewCommand extends Command implements NameCapturingCommand {
         }
 
         // 1. Reconnect all connections
-        for (IDiagramModelConnection conn : capturedConnections) {
-            conn.reconnect();
-        }
+        ViewRemoval.reconnectInPlace(connectionSlots);
     }
 
     private List<CascadedRef> captureExternalPlaceholders() {

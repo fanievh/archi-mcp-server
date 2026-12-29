@@ -34,8 +34,12 @@ public final class OptimizerScores {
                 LabelPositionOptimizer.TEXT_POSITION_MIDDLE), anchor);
     }
 
-    /** {@link LabelPositionOptimizer#insetRectOverlap}: the optimizer's test for a label on a box. */
+    /**
+     * {@link LabelPositionOptimizer#insetRectOverlap}: the optimizer's test for a Middle label (no anchored edge) on
+     * a box.
+     */
     public static boolean onBox(RoutingRect label, RoutingRect box) {
-        return LabelPositionOptimizer.insetRectOverlap(label, box);
+        return LabelPositionOptimizer.insetRectOverlap(
+                new LabelPositionOptimizer.DrawnLabel(label, LabelInset.NONE), box);
     }
 }

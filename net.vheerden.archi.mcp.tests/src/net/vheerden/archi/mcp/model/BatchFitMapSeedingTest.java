@@ -395,7 +395,7 @@ public class BatchFitMapSeedingTest {
         dispatcher.beginBatch(SESSION, "widen the note, then lay out the same view");
         accessor.updateViewObject(SESSION, note, null, null, queuedWidth, queuedHeight,
                 null, null, null, null);
-        accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, null);
+        accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, null, null);
         dispatcher.endBatch(SESSION, true);
 
         IDiagramModelObject liveTarget = find(view, target);
@@ -463,7 +463,7 @@ public class BatchFitMapSeedingTest {
         dispatcher.beginBatch(SESSION, "grow the note, then lay out the same view");
         accessor.updateViewObject(SESSION, note, null, null, null, queuedHeight,
                 null, null, null, null);
-        accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, null);
+        accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, null, null);
         dispatcher.endBatch(SESSION, true);
 
         IDiagramModelObject liveTarget = find(view, target);

@@ -21,9 +21,9 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
  * unplaceable.
  *
  * <p>The main fixture is a labelled connection from a (0, 100) to b (500, 100), both 100 x 60, drawn along y 130
- * from x 100 to x 500. Its 12-character label renders 140 px wide: Middle x 230..370, y 120..140; Source (below the
- * line, just beyond a's EAST face) x 114..254, y 134..154; Target (just before b's WEST face) x 346..486,
- * y 134..154. An unlabelled connection runs straight down at x 300, through the Middle label only.</p>
+ * from x 100 to x 500. Its label "sends orders" is 77 px wide: Middle x 262..339, y 123..138; Source (below the
+ * line, just beyond a's EAST face) x 114..191, y 134..149; Target (just before b's WEST face) x 409..486,
+ * y 134..149. An unlabelled connection runs straight down at x 300, through the Middle label only.</p>
  */
 public class LabelPositionOptimizerForeignLineTest {
 
@@ -50,11 +50,11 @@ public class LabelPositionOptimizerForeignLineTest {
     }
 
     @Test
-    public void positiveControl_lineFortyPixelsClear_keepsMiddle() {
-        // x 410 is 40 px right of the Middle label (x 230..370). It crosses the Target slot instead, so Middle
+    public void positiveControl_aLineClearOfMiddle_keepsMiddle() {
+        // x 440 is 101 px right of the Middle label (x 262..339). It crosses the Target slot instead, so Middle
         // and Source tie at 0 and the current position is kept.
         LabelPositionOptimizer.LabelOptimizationResult result = single(
-                List.of(labelled("l", A, B, MIDDLE), line("f", vertical(410, "c"), vertical(410, "d", 400))));
+                List.of(labelled("l", A, B, MIDDLE), line("f", vertical(440, "c"), vertical(440, "d", 400))));
 
         assertEquals(Map.of(), result.changedPositions());
     }
@@ -77,7 +77,7 @@ public class LabelPositionOptimizerForeignLineTest {
         RoutingPipeline.ConnectionEndpoints l = labelled("l", A, B, MIDDLE);
         RoutingRect middle = LabelPositionOptimizer.scoredLabelRect(uTurn, A, B, LABEL, MIDDLE);
         assertTrue("fixture: the route crosses its own Middle label", ForeignLineHits.crosses(middle.x(), middle.y(),
-                middle.width(), middle.height(), drawn(uTurn, A, B)));
+                middle.width(), middle.height(), LabelInset.NONE, drawn(uTurn, A, B)));
 
         assertEquals(0.0, optimizer.computeTotalScore(Map.of("l", MIDDLE), List.of(l), List.of(uTurn),
                 List.of(A, B), Map.of("l", Set.of("a", "b"))), 0.0);
@@ -86,9 +86,10 @@ public class LabelPositionOptimizerForeignLineTest {
     // ==================== the multi-trial total ====================
 
     /*
-     * Two labelled lines and one unlabelled one. l1 runs straight down at x 270 from q (240, -300) to r (240, 552),
-     * so its Middle label is centred on (270, 156), x 200..340, y 146..166: it overlaps l2's Source slot, and its
-     * line crosses l2's Middle label. The unlabelled line at x 420 crosses l2's Target slot. l1 is the longer line,
+     * Two labelled lines and two unlabelled ones. l1 runs straight down at x 270 from q (240, -300) to r (240, 542),
+     * so its Middle label is centred on (270, 151), x 181..359, y 144..159: it overlaps l2's Source slot, and its
+     * line crosses l2's Middle label. The unlabelled line at x 420 crosses l2's Target slot, and the one at
+     * x 370 crosses l2's Middle label wherever an offset draws it clear of l1's line. l1 is the longer line,
      * so the first trial places it first: it keeps Middle (clear), and l2 then scores 1 at every slot (Source: l1's
      * label; Middle: l1's line; Target: the unlabelled line) and keeps Middle, on l1's line. A trial that places l2
      * first puts it at Source (clear), and l1 then leaves Middle for its own clear Source. Both trials overlap no
@@ -98,15 +99,18 @@ public class LabelPositionOptimizerForeignLineTest {
     @Test
     public void multiTrial_theTrialWithTheLabelOffTheLine_wins() {
         RoutingRect q = new RoutingRect(240, -300, 60, 60, "q");
-        RoutingRect r = new RoutingRect(240, 552, 60, 60, "r");
+        RoutingRect r = new RoutingRect(240, 542, 60, 60, "r");
         List<RoutingPipeline.ConnectionEndpoints> entries = List.of(
-                new RoutingPipeline.ConnectionEndpoints("l1", q, r, List.of(), "reads ledger", MIDDLE),
+                new RoutingPipeline.ConnectionEndpoints("l1", q, r, List.of(),
+                        "reads the daily general ledger", MIDDLE),
                 labelled("l2", A, B, MIDDLE),
-                line("f", vertical(420, "p1"), vertical(420, "p2", 540)));
-        List<List<AbsoluteBendpointDto>> paths = List.of(List.of(), List.of(), List.of());
-        List<RoutingRect> obstacles = List.of(A, B, q, r, vertical(420, "p1"), vertical(420, "p2", 540));
+                line("f", vertical(420, "p1"), vertical(420, "p2", 540)),
+                line("g", vertical(370, "p3"), vertical(370, "p4", 540)));
+        List<List<AbsoluteBendpointDto>> paths = List.of(List.of(), List.of(), List.of(), List.of());
+        List<RoutingRect> obstacles = List.of(A, B, q, r, vertical(420, "p1"), vertical(420, "p2", 540),
+                vertical(370, "p3"), vertical(370, "p4", 540));
         Map<String, Set<String>> excludes = Map.of("l1", Set.of("q", "r"), "l2", Set.of("a", "b"),
-                "f", Set.of("p1", "p2"));
+                "f", Set.of("p1", "p2"), "g", Set.of("p3", "p4"));
 
         LabelPositionOptimizer.MultiTrialResult result = optimizer.optimizeMultiTrial(
                 entries, paths, obstacles, excludes, 10, new Random(7));
@@ -120,12 +124,12 @@ public class LabelPositionOptimizerForeignLineTest {
 
     @Test
     public void totalScore_countsOneHitPerLine_notPerSegment() {
-        // An S-bend down at x 260 and back up at x 340: two segments through the Middle label, one line.
-        RoutingRect c = new RoutingRect(230, -200, 60, 60, "c");
-        RoutingRect d = new RoutingRect(310, -200, 60, 60, "d");
+        // A U-bend down at x 280 and back up at x 320: two segments through the Middle label, one line.
+        RoutingRect c = new RoutingRect(250, -200, 60, 60, "c");
+        RoutingRect d = new RoutingRect(290, -200, 60, 60, "d");
         List<RoutingPipeline.ConnectionEndpoints> entries = List.of(labelled("l", A, B, MIDDLE),
                 new RoutingPipeline.ConnectionEndpoints("s", c, d, List.of(), "", MIDDLE));
-        List<List<AbsoluteBendpointDto>> paths = List.of(List.of(), List.of(bp(260, 300), bp(340, 300)));
+        List<List<AbsoluteBendpointDto>> paths = List.of(List.of(), List.of(bp(280, 300), bp(320, 300)));
 
         assertEquals(1.0, optimizer.computeTotalScore(Map.of("l", MIDDLE), entries, paths, List.of(A, B, c, d),
                 Map.of("l", Set.of("a", "b"))), 0.0);
@@ -158,8 +162,9 @@ public class LabelPositionOptimizerForeignLineTest {
      * A corpus view with no candidate on a foreign line gives byte-identical output to the optimizer that did not
      * score foreign lines. retail-bank-application-collaboration without one connection ({@code id-2c449e66…},
      * whose line crosses three of the other labels' slots and whose label slots are crossed): 16 lines, 4
-     * labelled. Every label starts at Source, then at Target, so the pick moves one label each time. The expected
-     * values were measured on the optimizer before foreign lines were scored.
+     * labelled. Every label starts at Source, where the pick moves one, then at Target, where every label is
+     * clear and only one moves: c's Target slot is 2 px from a's line, its Source slot has room. The expected values
+     * are the optimizer's with the foreign-line charge taken out.
      */
     @Test
     public void churnGuard_aViewWithNoCandidateOnAForeignLine_isUnchanged() throws Exception {
@@ -169,7 +174,7 @@ public class LabelPositionOptimizerForeignLineTest {
         String d = "id-c40f6398e52a4cfd90b098bbc2c01102";
         List<String> mismatches = new ArrayList<>();
         churnRow(mismatches, SOURCE, Map.of(a, 0, b, 0, c, 0, d, 1), Map.of(d, 1));
-        churnRow(mismatches, TARGET, Map.of(a, 2, b, 2, c, 1, d, 2), Map.of(c, 1));
+        churnRow(mismatches, TARGET, Map.of(a, 2, b, 2, c, 0, d, 2), Map.of(c, 0));
         assertEquals("rows that moved: " + mismatches, List.of(), mismatches);
     }
 
@@ -208,6 +213,7 @@ public class LabelPositionOptimizerForeignLineTest {
                 for (int j = 0; box != null && j < entries.size(); j++) {
                     RoutingPipeline.ConnectionEndpoints o = entries.get(j);
                     if (j != i && ForeignLineHits.crosses(box.x(), box.y(), box.width(), box.height(),
+                            LabelClearance.renderedLabelAnchoredEdges(paths.get(i), e.source(), e.target(), pos),
                             drawn(paths.get(j), o.source(), o.target()))) {
                         mismatches.add("precondition: " + e.connectionId() + " slot " + pos + " is on "
                                 + o.connectionId());

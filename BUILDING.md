@@ -34,6 +34,7 @@ CI runs the test suite on every push; a failing test turns the build red.
 | **A local Archi install (5.8+)** | provides the Archi/EMF/GEF/SWT jars the build compiles against; CI builds and tests against 5.10.0 | Download from <https://www.archimatetool.com/download/>. `ARCHI_HOME` is the directory that contains `plugins/` (macOS: `/Applications/Archi.app/Contents/Eclipse`; Linux: `<extracted>/Archi`) |
 | **Maven** | fetches the pinned test dependencies | only needed to provision JUnit/Hamcrest/Mockito (below) |
 | **`zip`, `bash`, `git`** | packaging + scripts | `zip` is required so resource lookups match a deployed bundle |
+| **Node.js** | one script test in the suite runs it | `node` must be on the `PATH`; only needed to run the tests |
 
 This is an **Eclipse PDE / OSGi plug-in**, but you do **not** need the Eclipse IDE to build or
 test — the scripts compile from source with `javac` against the Archi jar set.
@@ -88,6 +89,8 @@ tools/run-tests.sh --swt [Class…]    # add -XstartOnFirstThread for SWT classe
 
 JUnit XML is written to `build/test-results/`. The harness **exit code is the gate**: non-zero
 on a compile error, any non-quarantined failure, or a class that contributes zero tests.
+Before shipping, run `tools/run-tests.sh --release`: the plain run skips the display-required
+"Group B" classes, so only the two-pass `--release` run is the release gate.
 
 Each test class has a deadline, 180 s by default. A class that overruns it stops the run instead of
 hanging it: the runner prints a `[TIMEOUT]` line naming the class and the test it was in, dumps every

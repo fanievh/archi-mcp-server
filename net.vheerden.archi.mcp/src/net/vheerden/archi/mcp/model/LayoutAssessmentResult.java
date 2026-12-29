@@ -272,7 +272,23 @@ record LayoutAssessmentResult(
         // under noteOnNoteOverlap. Informational only — no rating impact. noteOverlapCount above
         // tests a note against objects that are not notes and is unchanged.
         int noteOnNoteOverlapCount,
-        List<String> noteOnNoteOverlapDescriptions) {
+        List<String> noteOnNoteOverlapDescriptions,
+        // Room between each connection label and the nearest other connection's line (appended).
+        // labelLineClearanceMin is the smallest such distance on the view, in px, from the label's
+        // drawn box; null when no label is drawn or no other line exists. crampedLabelCount counts the
+        // labels nearer to another line than LabelLineClearance.LEGIBLE_PX that do not lie on one
+        // (those are labelOnForeignLineCount's), with capped descriptions. labelLineClearances holds
+        // each label's distance by connection id, only when violator ids are requested.
+        // Informational only: on no rating band and in no breakdown.
+        Double labelLineClearanceMin,
+        int crampedLabelCount,
+        List<String> crampedLabelDescriptions,
+        Map<String, Double> labelLineClearances,
+        // Connections drawn through the text of a container's title, one per (connection, container)
+        // pair, and their capped descriptions naming both ids (appended). Charged on the routing tier
+        // (Tier 3R, cap good) on presence.
+        int connectionThroughTitleCount,
+        List<String> connectionThroughTitleDescriptions) {
 
     /**
      * Per-face hub-port allocation detail (M5).

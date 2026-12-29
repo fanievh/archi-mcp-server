@@ -124,12 +124,11 @@ public class ElementCreationHandler {
         Map<String, Object> sourceProp = new LinkedHashMap<>();
         sourceProp.put("type", "object");
         sourceProp.put("description",
-                "Optional source traceability map. Keys are auto-prefixed with 'mcp.source.' "
-                + "in element properties (e.g., {\"tool\": \"import-script\"} becomes property "
-                + "'mcp.source.tool' = 'import-script'). A source key that already carries the "
-                + "prefix, or whose prefixed form collides with a properties entry of the same "
-                + "name, is rejected rather than silently double-prefixed or overwriting the "
-                + "caller's value.");
+                "Optional source traceability map. Keys are auto-prefixed with 'mcp.source.' in element "
+                + "properties (e.g., {\"tool\": \"import-script\"} becomes property 'mcp.source.tool' = "
+                + "'import-script'). A source key that already carries the prefix, or whose prefixed form "
+                + "collides with a properties entry of the same name, is rejected rather than silently "
+                + "double-prefixed or overwriting the caller's value.");
         sourceProp.put("additionalProperties", sourceStringValues);
 
         Map<String, Object> specializationProp = new LinkedHashMap<>();
@@ -157,44 +156,34 @@ public class ElementCreationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("create-element")
-                .description("[Mutation] Create a new ArchiMate element. "
-                        + "Picking the right element type matters — if unsure, consult the "
-                        + "concept-to-element-type decision aid in "
-                        + "archimate://reference/archimate-layers (Component vs Service, "
-                        + "Process vs Function, Node vs Component, Actor vs Role). "
-                        + "Checks for potential duplicates of the same type before creating "
-                        + "— if similar elements are found, returns them for review instead of "
-                        + "creating. Use force: true to skip duplicate detection. "
-                        + "If folderId targets a folder whose ArchiMate layer is illegal for "
-                        + "the element type (e.g. a Junction under the Application folder), the "
-                        + "request is rejected up front with FOLDER_LAYER_MISMATCH rather than "
-                        + "failing later when Archi saves the model. "
-                        + "Required: type, name. Optional: documentation, properties, folderId, "
-                        + "force, source, specialization. "
-                        + "Source traceability: provide source map to tag the element with "
-                        + "provenance metadata (keys auto-prefixed with 'mcp.source.'). A source "
-                        + "key that already carries the prefix, or whose prefixed form collides "
-                        + "with a properties entry of the same name, is rejected rather than "
-                        + "silently double-prefixed or overwriting the caller's value. It is a "
-                        + "create-time parameter on every path this tool has, bulk-mutate included. "
-                        + "To add or correct provenance afterwards, write the same keys through "
-                        + "update-element's properties map with the 'mcp.source.' prefix spelled "
-                        + "out; no update tool takes a source map. "
-                        + "Specialization: provide a profile name to create the element as a "
-                        + "domain-specific subtype (e.g., 'Cloud Server' Node). The profile is "
-                        + "auto-created on first use and reused (case-insensitive) thereafter. "
-                        + "Two elements with the same name but different specializations are "
-                        + "NOT considered duplicates. "
-                        + "NOTE: visual styling (figureType, textAlignment, verticalTextAlignment, "
-                        + "colours) is placement-time, not creation-time — set it on the subsequent "
-                        + "add-to-view call. "
-                        + "An element reports documentation and properties only when it has "
-                        + "them, so an absent field means the element carries nothing there "
-                        + "rather than that it was left out. "
-                        + "Related: get-or-create-element (idempotent creation), "
-                        + "search-elements (find existing), get-folders (discover folder IDs), "
-                        + "create-relationship (connect elements), list-specializations."
-                        + " Any archimate:// URI named here can also be read by calling get-guidance with that uri, for clients that do not expose MCP resources.")
+                .description("[Mutation] Create a new ArchiMate element."
+                        + ResourceHandler.toolTopicPointer("create-element")
+                        + " Picking the right element type matters — if unsure, consult the concept-to-element-type "
+                        + "decision aid in archimate://reference/archimate-layers (Component vs Service, Process vs "
+                        + "Function, Node vs Component, Actor vs Role). Checks for potential duplicates of the same "
+                        + "type before creating — if similar elements are found, returns them for review instead of "
+                        + "creating. Use force: true to skip duplicate detection. If folderId targets a folder whose "
+                        + "ArchiMate layer is illegal for the element type (e.g. a Junction under the Application "
+                        + "folder), the request is rejected up front with FOLDER_LAYER_MISMATCH rather than failing "
+                        + "later when Archi saves the model. Required: type, name. Optional: documentation, "
+                        + "properties, folderId, force, source, specialization. Source traceability: provide source "
+                        + "map to tag the element with provenance metadata (keys auto-prefixed with 'mcp.source.'). A "
+                        + "source key that already carries the prefix, or whose prefixed form collides with a "
+                        + "properties entry of the same name, is rejected rather than silently double-prefixed or "
+                        + "overwriting the caller's value. It is a create-time parameter on every path this tool has, "
+                        + "bulk-mutate included. To add or correct provenance afterwards, write the same keys through "
+                        + "update-element's properties map with the 'mcp.source.' prefix spelled out; no update tool "
+                        + "takes a source map. Specialization: provide a profile name to create the element as a "
+                        + "domain-specific subtype (e.g., 'Cloud Server' Node). The profile is auto-created on first "
+                        + "use and reused (case-insensitive) thereafter. Two elements with the same name but different "
+                        + "specializations are NOT considered duplicates. NOTE: visual styling (figureType, "
+                        + "textAlignment, verticalTextAlignment, colours) is placement-time, not creation-time — set "
+                        + "it on the subsequent add-to-view call. An element reports documentation and properties only "
+                        + "when it has them, so an absent field means the element carries nothing there rather than "
+                        + "that it was left out. Related: get-or-create-element (idempotent creation), search-elements "
+                        + "(find existing), get-folders (discover folder IDs), create-relationship (connect elements), "
+                        + "list-specializations. Any archimate:// URI named here can also be read by calling "
+                        + "get-guidance with that uri, for clients that do not expose MCP resources.")
                 .inputSchema(inputSchema)
                 .build();
 
@@ -337,12 +326,11 @@ public class ElementCreationHandler {
         Map<String, Object> relSourceProp = new LinkedHashMap<>();
         relSourceProp.put("type", "object");
         relSourceProp.put("description",
-                "Optional source traceability map. Keys are auto-prefixed with 'mcp.source.' "
-                + "in relationship properties (e.g., {\"tool\": \"import-script\"} becomes "
-                + "property 'mcp.source.tool' = 'import-script'). A source key that already "
-                + "carries the prefix, or whose prefixed form collides with a properties entry of "
-                + "the same name, is rejected rather than silently double-prefixed or overwriting "
-                + "the caller's value.");
+                "Optional source traceability map. Keys are auto-prefixed with 'mcp.source.' in relationship "
+                + "properties (e.g., {\"tool\": \"import-script\"} becomes property 'mcp.source.tool' = "
+                + "'import-script'). A source key that already carries the prefix, or whose prefixed form "
+                + "collides with a properties entry of the same name, is rejected rather than silently "
+                + "double-prefixed or overwriting the caller's value.");
         relSourceProp.put("additionalProperties", relSourceStringValues);
 
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -363,44 +351,35 @@ public class ElementCreationHandler {
 
         McpSchema.Tool tool = McpSchema.Tool.builder()
                 .name("create-relationship")
-                .description("[Mutation] Create a relationship between two elements. "
-                        + "Requires type (e.g., 'ServingRelationship', 'CompositionRelationship'), "
-                        + "sourceId, and targetId. ArchiMate specification rules are enforced "
-                        + "— invalid source/target/type combinations return detailed errors with "
-                        + "valid alternatives. Optional: name, specialization, documentation, "
-                        + "properties, source. "
-                        + "Provenance can be recorded at create time: documentation takes free "
-                        + "text, properties takes a key-value map, and source takes a "
-                        + "traceability map whose keys are auto-prefixed with 'mcp.source.' and "
-                        + "merged into properties — the same convention create-element uses. A "
-                        + "source key that already carries the prefix, or whose prefixed form "
-                        + "collides with a properties entry of the same name, is rejected rather "
-                        + "than silently double-prefixed or overwriting the caller's value. No "
-                        + "follow-up update-relationship call is needed to mark where a "
-                        + "relationship came from. "
-                        + "Specialization: provide a profile name to create the relationship as a "
-                        + "domain-specific subtype (e.g., 'Data Flow' FlowRelationship). The "
-                        + "profile is auto-created on first use and reused (case-insensitive) "
-                        + "thereafter. "
-                        + "Optional ArchiMate semantic attributes (type-conditional, each applies "
-                        + "only when the relationship is the matching subtype): accessType "
-                        + "(AccessRelationship — enum: 'access' (unspecified) / 'read' / 'write' / "
-                        + "'readwrite'), associationDirected (AssociationRelationship — boolean), "
-                        + "influenceStrength (InfluenceRelationship — free text, max 255 chars). "
-                        + "Returns id, name, type, sourceId, targetId, and the documentation and "
-                        + "properties the relationship actually holds after the write — "
-                        + "documentation always, as an empty string when the relationship holds "
-                        + "none, and properties only when the relationship has any, so an absent "
-                        + "properties field means the relationship carries nothing there rather "
-                        + "than that the write was not applied; sourceName "
-                        + "and targetName only on a fresh create. A duplicate returns the existing "
-                        + "relationship with alreadyExisted: true — absent, not false, "
-                        + "otherwise — and omits the two name fields. A duplicate is NOT "
-                        + "modified: documentation, properties and source supplied on a create "
-                        + "that matches an existing relationship are ignored, and the response "
-                        + "reports the existing values. Use update-relationship to change them. "
-                        + "Related: get-relationships (verify), get-element (check endpoints), "
-                        + "create-element (create endpoints first), list-specializations.")
+                .description("[Mutation] Create a relationship between two elements. Requires type (e.g., "
+                        + "'ServingRelationship', 'CompositionRelationship'), sourceId, and targetId."
+                        + ResourceHandler.toolTopicPointer("create-relationship")
+                        + " ArchiMate specification rules are enforced — invalid source/target/type combinations "
+                        + "return detailed errors with valid alternatives. Optional: name, specialization, "
+                        + "documentation, properties, source. Provenance can be recorded at create time: documentation "
+                        + "takes free text, properties takes a key-value map, and source takes a traceability map "
+                        + "whose keys are auto-prefixed with 'mcp.source.' and merged into properties — the same "
+                        + "convention create-element uses. A source key that already carries the prefix, or whose "
+                        + "prefixed form collides with a properties entry of the same name, is rejected rather than "
+                        + "silently double-prefixed or overwriting the caller's value. No follow-up "
+                        + "update-relationship call is needed to mark where a relationship came from. Specialization: "
+                        + "provide a profile name to create the relationship as a domain-specific subtype (e.g., 'Data "
+                        + "Flow' FlowRelationship). The profile is auto-created on first use and reused "
+                        + "(case-insensitive) thereafter. Optional ArchiMate semantic attributes (type-conditional, "
+                        + "each applies only when the relationship is the matching subtype): accessType "
+                        + "(AccessRelationship — enum: 'access' (unspecified) / 'read' / 'write' / 'readwrite'), "
+                        + "associationDirected (AssociationRelationship — boolean), influenceStrength "
+                        + "(InfluenceRelationship — free text, max 255 chars). Returns id, name, type, sourceId, "
+                        + "targetId, and the documentation and properties the relationship actually holds after the "
+                        + "write — documentation always, as an empty string when the relationship holds none, and "
+                        + "properties only when the relationship has any, so an absent properties field means the "
+                        + "relationship carries nothing there rather than that the write was not applied; sourceName "
+                        + "and targetName only on a fresh create. A duplicate returns the existing relationship with "
+                        + "alreadyExisted: true — absent, not false, otherwise — and omits the two name fields. A "
+                        + "duplicate is NOT modified: documentation, properties and source supplied on a create that "
+                        + "matches an existing relationship are ignored, and the response reports the existing values. "
+                        + "Use update-relationship to change them. Related: get-relationships (verify), get-element "
+                        + "(check endpoints), create-element (create endpoints first), list-specializations.")
                 .inputSchema(inputSchema)
                 .build();
 

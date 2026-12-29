@@ -323,12 +323,13 @@ public class OptimizeGroupOrderResizeReportingTest {
                 f[2].getBounds().getWidth());
         assertTrue("the tool must still report the children it re-placed",
                 dto.elementsReordered() > 0);
-        assertTrue("a call that resized no child must name none. resizedElements was: "
-                + dto.resizedElements(), dto.resizedElements().isEmpty());
+        assertTrue("a call that resized no child must name none (the group's own re-fit aside). "
+                + "resizedElements was: " + dto.resizedElements(), dto.resizedElements().stream()
+                        .allMatch(e -> e.viewObjectId().equals(f[3].getId())));
 
         String json = new ObjectMapper().writeValueAsString(dto);
         assertFalse("an empty list must be omitted from the wire, not serialized as []. "
-                + "Response was: " + json, json.contains("resizedElements"));
+                + "Response was: " + json, json.contains("\"resizedElements\":[]"));
     }
 
     // ---- the batch frame ---------------------------------------------------------------------------
@@ -467,19 +468,13 @@ public class OptimizeGroupOrderResizeReportingTest {
     // ---- the group's own re-fit: ruled, recorded, not widened into ---------------------------------
 
     /**
-     * The group itself is re-fitted to its reordered children, and that write is reported by
-     * NOTHING. {@code resizedElements} comes from the child-placement range, so it names children;
-     * the group is not one of its own children. {@code groupDetails} carries an id, a name, an
-     * element count, a reordered flag and the arrangement — no geometry at all.
-     *
-     * <p>Ruled: this is a SECOND unreported write, not something the new field already covers. It
-     * is a different write range with a different subject, and it is filed rather than folded into
-     * this commit. This test records the current behaviour so the filed row's premise cannot rot
-     * silently — if the group ever does start being reported, this goes red and the row is
-     * revisited rather than quietly left open.</p>
+     * The group itself is re-fitted to its reordered children. That write was once reported by
+     * nothing: {@code resizedElements} came from the child-placement range alone, and
+     * {@code groupDetails} carries no geometry. A group re-fitted to a new size is re-sized as surely
+     * as a child, so it is named too, at the rectangle the model now holds.
      */
     @Test
-    public void shouldNotYetReportTheGroupsOwnRefit_whichIsFiledSeparately() {
+    public void shouldReportTheGroupsOwnRefit_atTheRectangleTheModelHolds() {
         IDiagramModelObject[] f = crossedFixture();
         IDiagramModelObject left = f[3];
         IBounds before = copy(left.getBounds());
@@ -493,9 +488,10 @@ public class OptimizeGroupOrderResizeReportingTest {
                 + after.getWidth() + "x" + after.getHeight(),
                 after.getWidth() != before.getWidth() || after.getHeight() != before.getHeight());
 
-        assertNull("the group is not one of its own children, so the child-placement range cannot "
-                + "name it. resizedElements was: " + dto.resizedElements(),
-                resizedEntryFor(dto, left.getId()));
+        var entry = resizedEntryFor(dto, left.getId());
+        assertNotNull("the group's own re-fit must be named. resizedElements was: " + dto.resizedElements(), entry);
+        assertEquals("at the rectangle the model holds", List.of(after.getX(), after.getY(), after.getWidth(),
+                after.getHeight()), List.of(entry.newX(), entry.newY(), entry.newWidth(), entry.newHeight()));
         assertFalse("and the per-group detail carries no geometry to report it in either",
                 dto.groupDetails().isEmpty());
         String detail = dto.groupDetails().toString();

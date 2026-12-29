@@ -9,6 +9,8 @@ import org.eclipse.gef.commands.Command;
 import com.archimatetool.model.IArchimateConcept;
 import com.archimatetool.model.IProfile;
 
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
+
 /**
  * GEF Command that removes all specialization profiles from an ArchiMate concept.
  *
@@ -31,7 +33,7 @@ import com.archimatetool.model.IProfile;
  * original single-argument constructor keeps the unconditional clear-all
  * semantics that update-element/update-relationship's replace flow depends on.</p>
  */
-public class ClearSpecializationCommand extends Command implements CommitSkippableCommand {
+public class ClearSpecializationCommand extends Command implements CommitSkippableCommand, RecordsWhatItTook {
 
     private final IArchimateConcept concept;
     private List<IProfile> previousProfiles;
@@ -136,5 +138,11 @@ public class ClearSpecializationCommand extends Command implements CommitSkippab
      */
     IArchimateConcept getConcept() {
         return concept;
+    }
+
+    /** Whether this run cleared the concept: 1, or 0 when it declined or the concept had no profile left. */
+    @Override
+    public OperationFactsDto taken() {
+        return previousProfiles == null ? null : OperationFactsDto.clearedFrom(previousProfiles.isEmpty() ? 0 : 1);
     }
 }

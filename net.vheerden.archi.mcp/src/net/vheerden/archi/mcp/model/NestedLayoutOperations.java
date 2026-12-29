@@ -1,9 +1,11 @@
 package net.vheerden.archi.mcp.model;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 import org.eclipse.emf.ecore.EObject;
@@ -12,7 +14,6 @@ import org.eclipse.gef.commands.CompoundCommand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.archimatetool.model.IArchimateElement;
 import com.archimatetool.model.IBounds;
 import com.archimatetool.model.IDiagramModelArchimateObject;
 import com.archimatetool.model.IDiagramModelContainer;
@@ -129,6 +130,14 @@ final class NestedLayoutOperations {
 
     /** Mutable accumulator threaded through the recursive walk. */
     private static final class Accumulator {
+        /** The name each leaf is sized for when it is sized to its name. */
+        final StagedViewState names;
+        /** The rectangles the open batch has queued for what the walk does not fit, or null. */
+        final Map<String, int[]> leafBounds;
+        /** Finds the followers a container is fitted around too, or null when it is not. */
+        AnchoredFollowers.Room followers;
+        /** The empty groups that keep the size in {@link #leafBounds}, whatever their label or cell. */
+        final Set<String> ownSize;
         final List<Command> commands = new ArrayList<>();
         /**
          * Each descendant container the walk re-fitted, keyed by view-object id, holding the
@@ -158,6 +167,12 @@ final class NestedLayoutOperations {
         int nestedContainersArranged = 0;
         int maxDepthReached = 0;
         boolean depthCapHit = false;
+
+        Accumulator(StagedViewState names, Map<String, int[]> leafBounds, Set<String> ownSize) {
+            this.names = names;
+            this.leafBounds = leafBounds;
+            this.ownSize = ownSize;
+        }
     }
 
     /**
@@ -208,15 +223,35 @@ final class NestedLayoutOperations {
      * <p>{@code sameBatchBounds} null (every pre-existing caller, and the grouped auto-layout pass,
      * which re-lays out the whole view by contract) makes every lookup miss, so the walk is exactly
      * what it was.</p>
+     *
+     * @param names     the name each leaf is sized for when {@code autoWidth} is set
+     * @param followers also fits each container around what is anchored to the objects arranged in it, the
+     *                  root only when it is resized; null to fit around the arranged objects alone
      */
     static NestedLayoutResult buildRecursiveLayoutCommands(
             IDiagramModelContainer rootContainer,
             IDiagramModelObject rootContainerObject,
             String arrangement, int spacing, int padding,
             Integer elementWidth, Integer elementHeight, boolean autoWidth,
-            Integer columns, boolean rootAutoResize, Map<String, int[]> sameBatchBounds) {
+            Integer columns, boolean rootAutoResize, Map<String, int[]> sameBatchBounds,
+            StagedViewState names, AnchoredFollowers.Room followers) {
+        Accumulator acc = new Accumulator(names, sameBatchBounds, Set.of());
+        acc.followers = followers;
         return build(rootContainer, rootContainerObject, arrangement, null, spacing, padding,
-                elementWidth, elementHeight, autoWidth, columns, rootAutoResize, sameBatchBounds);
+                elementWidth, elementHeight, autoWidth, columns, rootAutoResize, sameBatchBounds,
+                KeptArrangements.NONE, acc);
+    }
+
+    /** As above, with each leaf sized for the name it has in the model. */
+    static NestedLayoutResult buildRecursiveLayoutCommands(
+            IDiagramModelContainer rootContainer,
+            IDiagramModelObject rootContainerObject,
+            String arrangement, int spacing, int padding,
+            Integer elementWidth, Integer elementHeight, boolean autoWidth,
+            Integer columns, boolean rootAutoResize, Map<String, int[]> sameBatchBounds) {
+        return buildRecursiveLayoutCommands(rootContainer, rootContainerObject, arrangement, spacing, padding,
+                elementWidth, elementHeight, autoWidth, columns, rootAutoResize, sameBatchBounds,
+                StagedViewState.live(), null);
     }
 
     /**
@@ -259,11 +294,25 @@ final class NestedLayoutOperations {
      * oversight and "fix" it.</p>
      *
      * @param direction the inter-group flow direction, which biases the arrangement choice
+     * @param kept      the containers laid out again as the row or column they already are
+     * @param names     the name each leaf is sized for
+     * @param queued    the rectangles the open batch has queued, or null: what is not fitted keeps the size
+     *                  in them, an element its height and an empty group both. They set no floor for a
+     *                  group that holds something, which is fitted to its contents
      */
     static NestedLayoutResult buildGroupedLayoutCommands(
-            IDiagramModelObject rootTarget, int spacing, int padding, String direction) {
+            IDiagramModelObject rootTarget, int spacing, int padding, String direction,
+            KeptArrangements kept, StagedViewState names, Map<String, int[]> queued) {
         return build((IDiagramModelContainer) rootTarget, rootTarget, null, direction,
-                spacing, padding, null, null, true, null, true);
+                spacing, padding, null, null, true, null, true, null, kept,
+                new Accumulator(names, queued, emptyGroupsKeepingQueuedSize(rootTarget, queued, false)));
+    }
+
+    /** As above, with each leaf sized for the name it has in the model. */
+    static NestedLayoutResult buildGroupedLayoutCommands(
+            IDiagramModelObject rootTarget, int spacing, int padding, String direction,
+            KeptArrangements kept) {
+        return buildGroupedLayoutCommands(rootTarget, spacing, padding, direction, kept, StagedViewState.live(), null);
     }
 
     private static NestedLayoutResult build(
@@ -271,23 +320,12 @@ final class NestedLayoutOperations {
             IDiagramModelObject rootContainerObject,
             String arrangement, String direction, int spacing, int padding,
             Integer elementWidth, Integer elementHeight, boolean autoWidth,
-            Integer columns, boolean rootAutoResize) {
-        return build(rootContainer, rootContainerObject, arrangement, direction, spacing, padding,
-                elementWidth, elementHeight, autoWidth, columns, rootAutoResize, null);
-    }
-
-    private static NestedLayoutResult build(
-            IDiagramModelContainer rootContainer,
-            IDiagramModelObject rootContainerObject,
-            String arrangement, String direction, int spacing, int padding,
-            Integer elementWidth, Integer elementHeight, boolean autoWidth,
-            Integer columns, boolean rootAutoResize, Map<String, int[]> sameBatchBounds) {
-
-        Accumulator acc = new Accumulator();
+            Integer columns, boolean rootAutoResize, Map<String, int[]> sameBatchBounds,
+            KeptArrangements kept, Accumulator acc) {
 
         int[] rootFitted = layoutChildrenOf(rootContainer, rootContainerObject, 0,
                 arrangement, direction, spacing, padding, elementWidth, elementHeight,
-                autoWidth, columns, acc, sameBatchBounds);
+                autoWidth, columns, acc, sameBatchBounds, kept, rootAutoResize);
 
         // The root has no parent to place it, so it resizes itself only on request.
         if (rootAutoResize) {
@@ -313,9 +351,11 @@ final class NestedLayoutOperations {
             IDiagramModelContainer container, IDiagramModelObject containerObject,
             int depth, String arrangement, String direction, int spacing, int padding,
             Integer elementWidth, Integer elementHeight, boolean autoWidth,
-            Integer columns, Accumulator acc, Map<String, int[]> sameBatchBounds) {
+            Integer columns, Accumulator acc, Map<String, int[]> sameBatchBounds,
+            KeptArrangements kept, boolean resized) {
 
-        List<IDiagramModelObject> children = eligibleChildren(container);
+        List<IDiagramModelObject> children =
+                kept.inOrder(containerObject.getId(), eligibleChildren(container));
         if (children.isEmpty()) {
             // Nothing to arrange, so nothing has been measured either. Returning a fit-to-children
             // size here would be a fit to no children — padding squared — and the caller would
@@ -323,9 +363,15 @@ final class NestedLayoutOperations {
             IBounds existing = containerObject.getBounds();
             return new int[]{existing.getWidth(), existing.getHeight()};
         }
-        // Null arrangement means "derive it here", so each level answers for its own child count.
-        String levelArrangement = (arrangement != null) ? arrangement
-                : GroupLayoutCalculator.chooseIntraGroupArrangement(children.size(), direction);
+        // Null arrangement means "derive it here": a kept container stays as it is, and any other
+        // level answers for its own child count.
+        String levelArrangement = arrangement != null ? arrangement
+                : kept.arrangementOf(containerObject.getId());
+        if (levelArrangement == null) {
+            levelArrangement = GroupLayoutCalculator.chooseIntraGroupArrangement(
+                    children.size(), direction);
+        }
+        String chosen = levelArrangement;
 
         // Resolve each child's size. Child containers are recursed into first and
         // contribute their fitted size; leaves contribute their resolved size.
@@ -338,7 +384,7 @@ final class NestedLayoutOperations {
                 recursedChildren.add(child);
                 int[] fitted = layoutChildrenOf((IDiagramModelContainer) child, child,
                         depth + 1, arrangement, direction, spacing, padding,
-                        elementWidth, elementHeight, autoWidth, columns, acc, sameBatchBounds);
+                        elementWidth, elementHeight, autoWidth, columns, acc, sameBatchBounds, kept, true);
                 // a container the batch sized keeps that size; its own fit may still exceed it
                 int[] rect = AnchorResolver.refitRect(child, fitted, sameBatchBounds);
                 childSizes.add(new int[]{ rect[2], rect[3] });
@@ -350,11 +396,12 @@ final class NestedLayoutOperations {
                     acc.depthCapHit = true;
                 }
                 childSizes.add(AnchorResolver.effectiveDims(child,
-                        (elementWidth != null || elementHeight != null || autoWidth)
+                        (elementWidth != null || elementHeight != null
+                                || autoWidth && !acc.ownSize.contains(child.getId()))
                                 ? resolveChildSize(child, elementWidth, elementHeight, autoWidth,
-                                        sameBatchBounds)
+                                        acc.leafBounds, acc.names)
                                 : null,
-                        sameBatchBounds));
+                        acc.leafBounds));
             }
         }
 
@@ -362,8 +409,8 @@ final class NestedLayoutOperations {
         int startX = padding;
         int startY = padding + labelHeight;
 
-        LoopRoom room = arrangeAroundLoops(children, childSizes, footprints -> arrange(footprints,
-                levelArrangement, startX, startY, spacing, padding, columns));
+        LoopRoom room = arrangeAroundLoops(children, childSizes, acc.ownSize, footprints -> arrange(footprints,
+                chosen, startX, startY, spacing, padding, columns));
 
         for (int i = 0; i < children.size(); i++) {
             int[] p = room.boxes().get(i);
@@ -377,13 +424,19 @@ final class NestedLayoutOperations {
                 acc.fittedContainers.put(children.get(i).getId(), placement);
             } else {
                 // Everything else gets the same full-rectangle write and was reported by nothing.
-                recordIfResized(children.get(i), placement, acc.resizedLeaves, sameBatchBounds);
+                recordIfResized(children.get(i), placement, acc.resizedLeaves, acc.leafBounds);
             }
         }
         acc.elementsRepositioned += children.size();
         acc.maxDepthReached = Math.max(acc.maxDepthReached, depth);
 
-        return GroupLayoutCalculator.computeAutoResizeDimensions(room.footprints(), padding);
+        List<int[]> held = room.footprints();
+        // A container that keeps its size answers for the arranged children alone: that is its overflow.
+        if (acc.followers != null && resized) {
+            held = new ArrayList<>(held);
+            held.addAll(acc.followers.beside(container, AnchoredFollowers.Room.byId(children, room.boxes())).values());
+        }
+        return GroupLayoutCalculator.computeAutoResizeDimensions(held, padding);
     }
 
     /**
@@ -406,6 +459,12 @@ final class NestedLayoutOperations {
      */
     static LoopRoom arrangeAroundLoops(List<IDiagramModelObject> children, List<int[]> sizes,
             Function<List<int[]>, List<int[]>> arrangement) {
+        return arrangeAroundLoops(children, sizes, Set.of(), arrangement);
+    }
+
+    /** As above; an object in {@code keepSize} is not widened to its cell either. */
+    static LoopRoom arrangeAroundLoops(List<IDiagramModelObject> children, List<int[]> sizes,
+            Set<String> keepSize, Function<List<int[]>, List<int[]>> arrangement) {
         List<int[]> reaches = new ArrayList<>(children.size());
         List<int[]> footprintSizes = new ArrayList<>(children.size());
         for (int i = 0; i < children.size(); i++) {
@@ -422,7 +481,8 @@ final class NestedLayoutOperations {
             // An arrangement may widen a cell (a grid column). An ordinary box takes the cell less
             // the reach, as before. A box with a loop keeps its own size, since its loop's room was
             // measured on that size, and so does a junction, which keeps its palette size.
-            boolean ownSize = r[0] + r[1] + r[2] + r[3] > 0 || !PaletteDefaultSize.sizesToLabel(children.get(i));
+            boolean ownSize = r[0] + r[1] + r[2] + r[3] > 0 || !PaletteDefaultSize.sizesToLabel(children.get(i))
+                    || keepSize.contains(children.get(i).getId());
             boxes.add(ownSize
                     ? new int[]{ f[0] + r[0], f[1] + r[1], sizes.get(i)[0], sizes.get(i)[1] }
                     : new int[]{ f[0] + r[0], f[1] + r[1], f[2] - r[0] - r[2], f[3] - r[1] - r[3] });
@@ -515,7 +575,7 @@ final class NestedLayoutOperations {
     }
 
     /** Direct children eligible for layout — notes are never laid out. */
-    private static List<IDiagramModelObject> eligibleChildren(IDiagramModelContainer container) {
+    static List<IDiagramModelObject> eligibleChildren(IDiagramModelContainer container) {
         List<IDiagramModelObject> children = new ArrayList<>();
         for (IDiagramModelObject child : container.getChildren()) {
             if (child instanceof IDiagramModelNote) {
@@ -562,7 +622,7 @@ final class NestedLayoutOperations {
      */
     private static int[] resolveChildSize(IDiagramModelObject child,
             Integer elementWidth, Integer elementHeight, boolean autoWidth,
-            Map<String, int[]> sameBatchBounds) {
+            Map<String, int[]> sameBatchBounds, StagedViewState names) {
         int[] b = AnchorResolver.effectiveRect(child, sameBatchBounds);
         if (isRecursableContainer(child)) {
             // Non-recursed container (depth cap): keep as-is.
@@ -570,10 +630,46 @@ final class NestedLayoutOperations {
         }
         int w = (elementWidth != null) ? elementWidth
                 : autoWidth && PaletteDefaultSize.sizesToLabel(child)
-                        ? GroupLayoutCalculator.computeAutoWidth(getDisplayName(child))
+                        ? GroupLayoutCalculator.computeAutoWidth(names.layoutNameOf(child))
                 : b[2];
         int h = (elementHeight != null) ? elementHeight : b[3];
+        if (elementWidth == null && autoWidth) {
+            return DrawnTitle.fitted(child, names, w, h, DrawnTitle.Grow.WIDTH);
+        }
         return new int[]{w, h};
+    }
+
+    /**
+     * The empty native groups inside {@code root}, at any depth, that keep the size the open batch gave
+     * them. Any other empty group is sized to its label like an element, and one the batch only moved has
+     * been given no size.
+     *
+     * @param queued  the rectangles the open batch has queued, or null
+     * @param laidOut whether the view shows the result of a layout that already kept them, as a trial does;
+     *                otherwise it shows the sizes from before the batch
+     */
+    static Set<String> emptyGroupsKeepingQueuedSize(IDiagramModelObject root, Map<String, int[]> queued,
+            boolean laidOut) {
+        Set<String> ids = new HashSet<>();
+        if (queued != null && !queued.isEmpty()) {
+            collectEmptyGroups((IDiagramModelContainer) root, queued, laidOut, ids);
+        }
+        return ids;
+    }
+
+    private static void collectEmptyGroups(IDiagramModelContainer container, Map<String, int[]> queued,
+            boolean laidOut, Set<String> into) {
+        for (IDiagramModelObject child : eligibleChildren(container)) {
+            int[] size = queued.get(child.getId());
+            if (isRecursableContainer(child)) {
+                collectEmptyGroups((IDiagramModelContainer) child, queued, laidOut, into);
+            } else if (child instanceof IDiagramModelGroup && size != null) {
+                IBounds shown = child.getBounds();
+                if (laidOut == (size[2] == shown.getWidth() && size[3] == shown.getHeight())) {
+                    into.add(child.getId());
+                }
+            }
+        }
     }
 
     /** Native groups reserve a smaller label band than element containers. */
@@ -645,15 +741,6 @@ final class NestedLayoutOperations {
             return new int[]{newX, newY};
         }
         return new int[]{Math.max(newX, padding), Math.max(newY, titleBandFloor(currentY))};
-    }
-
-    /** Display name for auto-width: the ArchiMate element name, else the view-object name. */
-    private static String getDisplayName(IDiagramModelObject child) {
-        if (child instanceof IDiagramModelArchimateObject archObj) {
-            IArchimateElement element = archObj.getArchimateElement();
-            return (element != null) ? element.getName() : null;
-        }
-        return child.getName();
     }
 
     // ---- Ancestor auto-resize (UPWARD propagation) ----
@@ -728,7 +815,7 @@ final class NestedLayoutOperations {
      */
     static AncestorPropagation propagateToAncestors(IDiagramModelObject containerObject,
             boolean recursive, boolean autoResize, List<Command> commands, int padding,
-            Map<String, Command> byGroupId, Map<String, int[]> sameBatchBounds) {
+            Map<String, Command> byGroupId, Map<String, int[]> sameBatchBounds, AnchoredFollowers.Room followers) {
         if (!recursive) {
             return new AncestorPropagation(0,
                     LayoutWithinGroupResultDto.PROPAGATION_NOT_REQUESTED);
@@ -741,7 +828,7 @@ final class NestedLayoutOperations {
             return new AncestorPropagation(0,
                     LayoutWithinGroupResultDto.PROPAGATION_CONTAINER_NOT_A_NATIVE_GROUP);
         }
-        return resizeAncestorGroups(startGroup, commands, padding, byGroupId, sameBatchBounds);
+        return resizeAncestorGroups(startGroup, commands, padding, byGroupId, sameBatchBounds, followers);
     }
 
     /**
@@ -841,6 +928,19 @@ final class NestedLayoutOperations {
     static AncestorPropagation resizeAncestorGroups(IDiagramModelGroup startGroup,
             List<Command> commands, int padding, Map<String, Command> byGroupId,
             Map<String, int[]> sameBatchBounds) {
+        return resizeAncestorGroups(startGroup, commands, padding, byGroupId, sameBatchBounds, null);
+    }
+
+    /**
+     * As above, with each ancestor also fitted around what is anchored to the group inside it that this
+     * call re-sizes, where that comes to stand.
+     *
+     * @param followers finds those objects, or null to measure every child where it is
+     */
+    static AncestorPropagation resizeAncestorGroups(IDiagramModelGroup startGroup,
+            List<Command> commands, int padding, Map<String, Command> byGroupId,
+            Map<String, int[]> sameBatchBounds, AnchoredFollowers.Room followers) {
+        IDiagramModelGroup below = startGroup;
         int resized = 0;
         EObject current = startGroup.eContainer();
         int depth = 0;
@@ -848,8 +948,18 @@ final class NestedLayoutOperations {
         while (current instanceof IDiagramModelGroup parentGroup
                 && depth < MAX_RECURSIVE_LAYOUT_DEPTH) {
             // Compute required dimensions from all children of this parent
-            List<int[]> childPositions = new ArrayList<>();
+            Map<String, int[]> landed = Map.of();
+            int[] grown = followers == null ? null : findPendingDimensions(commands, below);
+            if (grown != null) {
+                int[] at = AnchorResolver.effectiveRect(below, sameBatchBounds);
+                landed = followers.beside(parentGroup,
+                        Map.of(below.getId(), new int[]{at[0], at[1], grown[0], grown[1]}));
+            }
+            List<int[]> childPositions = new ArrayList<>(landed.values());
             for (IDiagramModelObject child : parentGroup.getChildren()) {
+                if (landed.containsKey(child.getId())) {
+                    continue; // measured where it will stand, not where it was
+                }
                 IBounds b = child.getBounds();
                 // Check if this child has a pending resize command
                 int[] dims = findPendingDimensions(commands, child);
@@ -882,6 +992,7 @@ final class NestedLayoutOperations {
             logger.debug("Recursive resize: ancestor group {} resized to {}x{}",
                     parentGroup.getId(), rect[2], rect[3]);
 
+            below = parentGroup;
             current = parentGroup.eContainer();
             depth++;
         }

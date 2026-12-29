@@ -1,6 +1,7 @@
 package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -652,14 +653,13 @@ public class SpacingRefitQueuedBoundsTest {
     }
 
     /**
-     * The same three tools' shared size resolver is reached by a fourth caller — the relay pass
-     * inside {@code auto-layout-and-route} — and that one must stay blind to the queue. The boundary
-     * pin below holds it for a group's own rectangle; this one holds it for a CHILD's, which is the
-     * axis the shared resolver actually decides. The relay re-derives every child's width from its
-     * label and its height from the model, and a queued child size must not divert either.
+     * The grouped {@code auto-layout-and-route} places the children of a group too, and keeps a height the
+     * batch queued for one. It keeps it for every child, in a group its reorder touches or not: keeping it
+     * for some and dropping it for the rest would be a worse contract than either. The width is still the
+     * label's. The boundary pin below holds what a populated group's own rectangle does.
      */
     @Test
-    public void shouldOverrideAQueuedChildSize_whenAutoLayoutAndRouteRelaysTheWholeView() {
+    public void shouldKeepAQueuedChildHeight_whenAutoLayoutAndRouteRelaysTheWholeView() {
         String g1 = group("Left", 0, 0, 300, 300, null);
         String a = child(PAD, PAD + LABEL, 120, 55, g1);
         String b = child(PAD, PAD + LABEL + 115, 120, 55, g1);
@@ -671,21 +671,21 @@ public class SpacingRefitQueuedBoundsTest {
         accessor.addConnectionToView(SESSION, view.getId(), "rel-cross-2", b, c,
                 null, null, null, null, null);
 
-        dispatcher.beginBatch(SESSION, "size a child, then auto-layout the whole view");
+        String g3 = group("Alone", 1200, 0, 300, 300, null);
+        String e = child(PAD, PAD + LABEL, 120, 55, g3);
+
+        dispatcher.beginBatch(SESSION, "size two children, then auto-layout the whole view");
         accessor.updateViewObject(SESSION, a, null, null, 400, 300, null, null, null, null);
-        accessor.autoLayoutAndRoute(SESSION, view.getId(), "grouped", "vertical", 40, null, null);
+        accessor.updateViewObject(SESSION, e, null, null, 400, 200, null, null, null, null);
+        accessor.autoLayoutAndRoute(SESSION, view.getId(), "grouped", "vertical", 40, null, null, null);
         dispatcher.endBatch(SESSION, true);
 
-        // The HEIGHT is the discriminating axis and the only one that can be. The relay runs with
-        // autoWidth on, so it derives every child's width from its label and no queued width could
-        // ever survive it — an assertion on the pair would hold whatever the height did. Measured
-        // relative to the enclosing group: 86x55 with the relay blind, 86x300 with the queue
-        // threaded into it.
-        assertEquals("the relay re-derives a child's height from the model, and a queued height "
-                + "must not divert it: honouring the queue here would keep it for the children of "
-                + "the groups the reorder happened to touch and discard it for the rest, which is "
-                + "the contract that was tried and reverted. Child was: " + box(a),
-                "55", box(a).split(" ")[1].split("x")[1]);
+        // The layout derives every child's width from its label, so only the height can show the queue.
+        assertEquals("in a group with connections. Child was: " + box(a), "300",
+                box(a).split(" ")[1].split("x")[1]);
+        assertEquals("in a group with none, which no reorder touches. Child was: " + box(e), "200",
+                box(e).split(" ")[1].split("x")[1]);
+        assertFalse("the queued width is the label's to replace: " + box(a), box(a).contains(" 400x"));
     }
 
     /**
@@ -716,7 +716,7 @@ public class SpacingRefitQueuedBoundsTest {
         dispatcher.beginBatch(SESSION, "size both groups, then auto-layout the whole view");
         accessor.updateViewObject(SESSION, g1, null, null, 900, 700, null, null, null, null);
         accessor.updateViewObject(SESSION, g2, null, null, 900, 700, null, null, null, null);
-        accessor.autoLayoutAndRoute(SESSION, view.getId(), "grouped", "vertical", 40, null, null);
+        accessor.autoLayoutAndRoute(SESSION, view.getId(), "grouped", "vertical", 40, null, null, null);
         dispatcher.endBatch(SESSION, true);
 
         assertNotEquals("a full re-layout chooses the geometry — it does not preserve a queued size",

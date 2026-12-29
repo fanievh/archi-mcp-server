@@ -2,10 +2,6 @@ package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.*;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -18,6 +14,7 @@ import java.util.Set;
 import org.junit.Before;
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.routing.RoutingPipeline;
 import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 import net.vheerden.archi.mcp.response.dto.AssessLayoutResultDto;
@@ -911,31 +908,29 @@ public class LayoutQualityAssessorTest {
     }
 
     @Test
-    public void estimateLabelBounds_shouldApplyRenderWidthFactorToGlyphRun() {
-        // Width = length * CHAR_WIDTH * RENDER_WIDTH_FACTOR + PADDING_X (padding chrome not scaled).
-        // "Test" (4 chars): 4 * 8.0 * 1.35 + 10.0 = 53.2
+    public void estimateLabelBounds_isTheSizeArchiDraws_withoutPadding() {
+        // Width = the sum of the characters' drawn widths, by class, with no padding.
         AssessmentConnection conn = new AssessmentConnection("c1", "a", "b",
                 List.of(new double[]{0, 0}, new double[]{100, 0}), "Test", 1);
         LayoutQualityAssessor.LabelBounds lb = assessor.estimateLabelBounds(conn);
         assertNotNull(lb);
-        // Hardcoded literal so an accidental change to ANY of the three constants is caught
-        // (a self-referential `expected` computed from the constants would pass under a wrong value):
-        //   "Test" (4 chars): 4 * 8.0 * 1.35 + 10.0 = 53.2
-        assertEquals(53.2, lb.width(), 0.001);
-        // Height is not scaled by the render-width factor: 14.0 + 6.0 = 20.0
-        assertEquals(20.0, lb.height(), 0.001);
+        // Hardcoded literals so an accidental change to a class width or the height is caught
+        // (a self-referential `expected` computed from the estimate would pass under a wrong value):
+        //   "Test": T 8 + e 7 + s 7 + t 5 = 27
+        assertEquals(27.0, lb.width(), 0.001);
+        // One drawn line, not the 20 px a label reserves.
+        assertEquals(15.0, lb.height(), 0.001);
     }
 
     @Test
-    public void countLabelOverlaps_renderCalibration_shouldFlagThirdPartyOverlapMissedByRawEstimate() {
-        // A third-party box sits just beyond the raw (8.0/char) label box but within the rendered
-        // (~1.35x) glyph width. The raw estimate misses it (count 0); the calibrated width catches it.
-        // Geometry (label "CalibrationProbeLabel", 21 chars, midpoint x=350):
-        //   raw glyph 168 -> box half 89  -> inset right 429, proximity right 439  -> clear of obs@450
-        //   cal glyph 226.8 -> box half ~118.4 -> inset right ~458.4               -> overlaps obs@450
+    public void countLabelOverlaps_thirdPartyOverlap_isDecidedByTheDrawnWidthNotTheCharacterCount() {
+        // Two labels of 21 characters at the same midpoint, x 350, beside the same third-party box at x 410.
+        // The letters decide: any width taken from the character count gives both the same answer.
+        //   "CalibrationProbeLabel" is drawn 132 px -> inset right 350 + 66 - 1 = 415 -> overlaps obs
+        //   "initial trial utility" is drawn 104 px -> right 402, short of the ring at 405 -> clear of obs
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("obs", 450, 0, 100, 50),
+                node("obs", 410, 0, 100, 50),
                 node("b", 600, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
@@ -944,46 +939,60 @@ public class LayoutQualityAssessorTest {
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
-        assertTrue("Calibrated label width should flag the third-party element overlap",
+        assertTrue("The drawn label width should flag the third-party element overlap",
                 result.count() > 0);
         assertTrue("Description should name the overlapping element",
                 result.descriptions().stream().anyMatch(s -> s.contains("overlaps element 'obs'")));
+
+        List<AssessmentConnection> narrow = List.of(
+                new AssessmentConnection("c1", "a", "b",
+                        List.of(new double[]{50, 25}, new double[]{650, 25}),
+                        "initial trial utility", 1));
+        assertEquals("a label of as many, narrower letters is clear of it",
+                List.of(), assessor.countLabelOverlaps(narrow, nodes).descriptions());
     }
 
     @Test
-    public void countLabelOverlaps_renderCalibration_shortSegmentUsesCalibratedWidth() {
-        // The short-segment "exceeds segment length" path shares the calibrated width by design: a label
-        // whose RAW box fits the hosting segment but whose RENDERED (1.35x) glyph overflows it is flagged.
-        // "Probe" (5 ch): raw 5*8+10 = 50 (fits a 50px segment); calibrated 5*8*1.35+10 = 64 (overflows).
-        // The boxes' facing sides sit on the path's ends, so the line Archi draws is the 50 px path itself.
+    public void countLabelOverlaps_shortSegment_isDecidedByTheDrawnWidthNotTheCharacterCount() {
+        // The short-segment "exceeds segment length" path shares the drawn width by design. Two labels of
+        // five characters on a 30 px segment: "Probe" is drawn 34 px wide and overflows it, "title" 25 px and
+        // fits. Any width taken from the character count gives both the same answer.
+        // The boxes' facing sides sit on the path's ends, so the line Archi draws is the 30 px path itself.
         List<AssessmentNode> nodes = List.of(
                 node("a", -50, 0, 50, 50),
-                node("b", 50, 0, 50, 50));
+                node("b", 30, 0, 50, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{0, 25}, new double[]{50, 25}),
+                        List.of(new double[]{0, 25}, new double[]{30, 25}),
                         "Probe", 1));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
-        assertTrue("Calibrated glyph overflows the hosting segment → short-segment guidance fires",
+        assertTrue("The drawn label overflows the hosting segment → short-segment guidance fires",
                 result.shortSegmentCount() > 0);
         assertTrue("Short-segment description should name the exceeded segment",
                 result.descriptions().stream().anyMatch(s -> s.contains("exceeds segment length")));
+
+        List<AssessmentConnection> narrow = List.of(
+                new AssessmentConnection("c1", "a", "b",
+                        List.of(new double[]{0, 25}, new double[]{30, 25}),
+                        "title", 1));
+        assertEquals("a label of as many, narrower letters fits the segment",
+                0, assessor.countLabelOverlaps(narrow, nodes).shortSegmentCount());
     }
 
     @Test
-    public void countLabelOverlaps_renderCalibration_substantialOwnEndpointBleedIsFlagged() {
-        // Policy: a label whose calibrated box bleeds a SUBSTANTIAL fraction (>= LABEL_OWN_ENDPOINT_OVERLAP_FRACTION)
+    public void countLabelOverlaps_substantialOwnEndpointBleedIsFlagged() {
+        // Policy: a label whose drawn box bleeds a SUBSTANTIAL fraction (>= LABEL_OWN_ENDPOINT_OVERLAP_FRACTION)
         // onto its own endpoints is rendered on the box and is flagged (counted ONCE, naming the more-overlapped
-        // endpoint). "VeryLongLabelThatBleeds" (23 ch) at the midpoint of (50,25)->(250,25): box [20.8,279.2],
-        // bleeds 79.2/258.4 ≈ 31% onto a[0,100] and the same onto b[200,300] — above the 0.30 bar.
+        // endpoint). "VeryLongLabelThatBleeds" (156 px) at the midpoint of (50,25)->(210,25): box [52,208],
+        // bleeds 48/156 ≈ 31% onto a[0,100] and the same onto b[160,260] — above the 0.30 bar.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("b", 200, 0, 100, 50));
+                node("b", 160, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{50, 25}, new double[]{250, 25}),
+                        List.of(new double[]{50, 25}, new double[]{210, 25}),
                         "VeryLongLabelThatBleeds", 1));
 
         LayoutQualityAssessor.LabelOverlapResult result =
@@ -1011,7 +1020,7 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_shortLabelFitsGap_notFlagged() {
         // A short label that fits the inter-box gap does not bleed onto its endpoints (0% overlap) and
-        // is not flagged. "Uses" (4 ch, ~53px) at the midpoint of (50,25)->(250,25) sits in the 100px
+        // is not flagged. "Uses" (29px) at the midpoint of (50,25)->(250,25) sits in the 100px
         // gap between a[0,100] and b[200,300] — clear of both boxes.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
@@ -1032,8 +1041,8 @@ public class LayoutQualityAssessorTest {
     public void countLabelOverlaps_ownEndpoint_bleedsOverSource_shouldCount() {
         // A label on a short connection with a large fraction of it over its own source box. Archi draws a
         // Target label ending 14 px short of the target (draw2d ConnectionEndpointLocator), so across a 20 px
-        // gap it reaches back over the source: drawn (100,25)->(120,25), "Flow" box [52.8,106]x[29,49] ->
-        // ~89% over a[0,100]. Above the 0.30 own-endpoint bar -> flagged, names 'a'. (A Source label can no
+        // gap it reaches back over the source: drawn (100,25)->(120,25), "Flow" box [77,106]x[29,44] ->
+        // ~79% over a[0,100]. Above the 0.30 own-endpoint bar -> flagged, names 'a'. (A Source label can no
         // longer be the vehicle: Archi draws it outside the source box.)
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
@@ -1052,7 +1061,7 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_bleedsOverTarget_shouldCount() {
         // The mirror: a Source label starts 14 px beyond the source, so across a 20 px gap it lies over the
-        // target. "Flow" box [114,167.2]x[29,49] -> ~89% over b[120,220].
+        // target. "Flow" box [114,143]x[29,44] -> ~79% over b[120,220].
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
                 node("b", 120, 0, 100, 50));
@@ -1070,7 +1079,7 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_clearOfBothEndpoints_shouldNotCount() {
         // A Middle label sitting clear in a wide gap overlaps neither endpoint (0%) -> not flagged.
-        // "Reads" box ~[268,332], midpoint of (50,25)->(550,25), clear of a[0,100] and b[500,600].
+        // "Reads" box [282,318], midpoint of (50,25)->(550,25), clear of a[0,100] and b[500,600].
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
                 node("b", 500, 0, 100, 50));
@@ -1086,15 +1095,15 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_lightGrazingBelowThreshold_shouldNotCount() {
         // The TOLERANCE guard (asymmetric design): a label only slightly wider than its gap grazes its
-        // endpoints but stays BELOW the 0.30 bar -> ignored (we don't flood for normal endpoint proximity).
-        // "Synchronizes" (12 ch, ~140px) at midpoint of (50,25)->(250,25), gap a[0,100]..b[200,300]=100:
-        // box [80.2,219.8] -> ~14% over each endpoint -> NOT flagged.
+        // endpoints but stays BELOW the bar, 0.15 for a label wider than its gap -> ignored (we don't flood for
+        // normal endpoint proximity). "Synchronizes" (80px) at midpoint of (50,25)->(210,25), gap
+        // a[0,100]..b[160,260]=60: box [90,170] -> 10/80 = 12.5% over each endpoint -> NOT flagged.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("b", 200, 0, 100, 50));
+                node("b", 160, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{50, 25}, new double[]{250, 25}), "Synchronizes", 1));
+                        List.of(new double[]{50, 25}, new double[]{210, 25}), "Synchronizes", 1));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1105,7 +1114,7 @@ public class LayoutQualityAssessorTest {
     public void countLabelOverlaps_ownEndpoint_groupEndpointExcluded_shouldNotCount() {
         // A group endpoint is a transparent container; even a label heavily over the group bounds must
         // NOT be flagged (intentional nesting).
-        // A Target label across a 20 px gap: "Flow" box [252.8,306] -> ~89% over the group.
+        // A Target label across a 20 px gap: "Flow" box [277,306] -> ~79% over the group.
         List<AssessmentNode> nodes = List.of(
                 group("a", 0, 0, 300, 100),
                 node("b", 320, 0, 100, 50));
@@ -1126,19 +1135,19 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_ownEndpoint_tinyJunctionMostlyCovered_shouldCount() {
-        // A 14x14 box target mostly under a "Flow" label box. The label-area fraction is only ~0.12
-        // (126 / 1064) — below the 0.30 bar, and below the 0.15 bar the 14 px gap promotes it to, so the
+        // A 14x14 box target mostly under a "Flow of orders" label box (87x15). The label-area fraction is only
+        // ~0.10 (126 / 1305) — below the 0.30 bar, and below the 0.15 bar the 14 px gap promotes it to, so the
         // fraction rule MISSES it — but the label covers ~64% of the box. Source 'a' is clear of the label
         // (fraction 0), so only the tiny box can flag, and only via box-coverage. The boxes overlap on y
         // 48..50, so Archi draws the line at y 49 from (40,49) to (54,49); the Source label starts 14 px out
-        // and hangs 4 px below it (draw2d ConnectionEndpointLocator): [54,107.2]x[53,73], over j's x 54..68
+        // and hangs 4 px below it (draw2d ConnectionEndpointLocator): [54,141]x[53,68], over j's x 54..68
         // and y 53..62. A label cannot fully enclose an endpoint the line runs into: it sits beside the line.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 40, 50),
                 node("j", 54, 48, 14, 14));   // spans x[54,68] y[48,62]
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "j",
-                        List.of(new double[]{20, 25}, new double[]{61, 55}), "Flow", 0));
+                        List.of(new double[]{20, 25}, new double[]{61, 55}), "Flow of orders", 0));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1149,17 +1158,17 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_ownEndpoint_normalBoxLightlyCovered_shouldNotCount() {
-        // Guard: a NORMAL-sized (100x50) endpoint box that the label merely grazes — fraction ~0.23
-        // (below 0.30) AND box-coverage ~0.05 (far below the box-coverage bar). The box-coverage OR-rule
+        // Guard: a NORMAL-sized (100x50) endpoint box that the label merely grazes — fraction ~0.24
+        // (below 0.30) AND box-coverage ~0.02 (far below the box-coverage bar). The box-coverage OR-rule
         // must NOT newly flag it: a label is far too small to cover a substantial fraction of a normal box,
-        // so the tolerant behaviour is unchanged for ordinary endpoints. The Source label [54,107.2] reaches
-        // 12.2 px over t across the 55 px gap, which it fits, so no promotion.
+        // so the tolerant behaviour is unchanged for ordinary endpoints. The Source label [54,83] reaches
+        // 7 px over t across the 36 px gap, which it fits, so no promotion.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 40, 50),
-                node("t", 95, 0, 100, 50));   // normal target box, lightly grazed
+                node("t", 76, 0, 100, 50));   // normal target box, lightly grazed
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "t",
-                        List.of(new double[]{20, 25}, new double[]{145, 25}), "Flow", 0));
+                        List.of(new double[]{20, 25}, new double[]{126, 25}), "Flow", 0));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1176,17 +1185,17 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_oversizedJunctionSource_grazedBelowBoxBar_shouldCount() {
         // An oversized (120x55) junction SOURCE grazed by a "Flow" label. A Target label ends 14 px short
-        // of b (draw2d ConnectionEndpointLocator): drawn (120,27.5)->(179,27.5), box [111.8,165]x[31,51].
-        // Over j[0,120]: ox=8.2, oy=20 -> label-area fraction 164/1064 = 0.154 (BELOW the 0.30 box bar ->
-        // the box rule MISSES it; the label fits the 59 px gap, so no promotion) and box-coverage 164/6600 =
-        // 0.025 (far below 0.6 -> the tiny-junction rule cannot catch it either). ONLY the junction bar
+        // of b (draw2d ConnectionEndpointLocator): drawn (120,27.5)->(158,27.5), box [115,144]x[31,46].
+        // Over j[0,120]: ox=5, oy=15 -> label-area fraction 75/435 = 0.172 (BELOW the 0.30 box bar ->
+        // the box rule MISSES it; the label fits the 38 px gap, so no promotion) and box-coverage 75/6600 =
+        // 0.011 (far below 0.6 -> the tiny-junction rule cannot catch it either). ONLY the junction bar
         // (0.05) flags it, naming the junction. Without the junction branch this case is not flagged.
         List<AssessmentNode> nodes = List.of(
                 junction("j", 0, 0, 120, 55),
-                node("b", 179, 0, 100, 55));
+                node("b", 158, 0, 100, 55));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "j", "b",
-                        List.of(new double[]{60, 27.5}, new double[]{229, 27.5}), "Flow", 2));
+                        List.of(new double[]{60, 27.5}, new double[]{208, 27.5}), "Flow", 2));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1200,14 +1209,14 @@ public class LayoutQualityAssessorTest {
     public void countLabelOverlaps_ownEndpoint_oversizedJunctionTarget_grazedBelowBoxBar_shouldCount() {
         // The mirror of the source case — a 120x55 junction TARGET grazed by a Source label, which starts
         // 14 px beyond a. Proves the junction bar is applied per endpoint (tgtThreshold), not only to the
-        // source. "Flow" box [114,167.2]. Over j[159,279]: ox=8.2, oy=20 -> fraction 0.154 (<0.30),
-        // coverage 0.025.
+        // source. "Flow" box [114,143]. Over j[138,258]: ox=5, oy=15 -> fraction 0.172 (<0.30),
+        // coverage 0.011.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 55),
-                junction("j", 159, 0, 120, 55));
+                junction("j", 138, 0, 120, 55));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "j",
-                        List.of(new double[]{50, 27.5}, new double[]{219, 27.5}), "Flow", 0));
+                        List.of(new double[]{50, 27.5}, new double[]{198, 27.5}), "Flow", 0));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1220,15 +1229,15 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_oversizedNormalBox_grazedBelowBoxBar_shouldNotCount() {
         // Leak guard: the EXACT geometry of the oversized-junction-source test, but the endpoint is a
-        // NORMAL 120x55 box (isJunction=false) — the single variable. The label-area fraction 0.154 stays
-        // below the tolerant 0.30 box bar and box-coverage 0.025 below 0.6, so it is NOT flagged. The
+        // NORMAL 120x55 box (isJunction=false) — the single variable. The label-area fraction 0.172 stays
+        // below the tolerant 0.30 box bar and box-coverage 0.011 below 0.6, so it is NOT flagged. The
         // junction sensitivity must not leak to ordinary boxes. (Passes with OR without the junction branch.)
         List<AssessmentNode> nodes = List.of(
                 node("j", 0, 0, 120, 55),
-                node("b", 179, 0, 100, 55));
+                node("b", 158, 0, 100, 55));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "j", "b",
-                        List.of(new double[]{60, 27.5}, new double[]{229, 27.5}), "Flow", 2));
+                        List.of(new double[]{60, 27.5}, new double[]{208, 27.5}), "Flow", 2));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1238,16 +1247,16 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_ownEndpoint_tinyJunctionMostlyCovered_isJunction_shouldCount() {
-        // No-regression: a real 14x14 Junction (isJunction=true) mostly under a "Flow" label still
+        // No-regression: a real 14x14 Junction (isJunction=true) mostly under a "Flow of orders" label still
         // flags — the box-coverage branch (coverage 126/196=0.64 >= 0.6) catches it regardless of the
-        // junction bar, and the junction bar (fraction 0.118 >= 0.05) now also fires. Either way it remains
-        // flagged. The geometry of the box version above: the Source label [54,107.2]x[53,73] over j[54,68]x[48,62].
+        // junction bar, and the junction bar (fraction 0.097 >= 0.05) now also fires. Either way it remains
+        // flagged. The geometry of the box version above: the Source label [54,141]x[53,68] over j[54,68]x[48,62].
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 40, 50),
                 junction("j", 54, 48, 14, 14));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "j",
-                        List.of(new double[]{20, 25}, new double[]{61, 55}), "Flow", 0));
+                        List.of(new double[]{20, 25}, new double[]{61, 55}), "Flow of orders", 0));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1261,8 +1270,8 @@ public class LayoutQualityAssessorTest {
         // The desired end-state after the build-time fix — the same tiny Junction as the no-regression case
         // but with the label moved fully clear of its fill. fraction 0 (< the 0.05 junction floor) and coverage 0 (< 0.6),
         // so the junction endpoint is NOT over-flagged: the near-zero bar has a non-zero floor by design.
-        // a center (20,25); j[273,287]; a Middle "Ok" label on (20,25)->(280,25) -> centre x=150, box
-        // [134.2,165.8] clear of both a[0,40] and j[273,287].
+        // a center (20,25); j[273,287]; a Middle "Ok" label on the drawn line (40,25)->(273,25) -> centre x=156, box
+        // [148.5,163.5] clear of both a[0,40] and j[273,287].
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 40, 50),
                 junction("j", 273, 18, 14, 14));
@@ -1279,22 +1288,22 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_ownEndpoint_northOffsetTooShortToClear_stillCounts() {
-        // The same Middle bleed as countLabelOverlaps_renderCalibration_substantialOwnEndpointBleedIsFlagged
-        // (box [20.8,279.2] x [15,35], ~31% over a and b), but a NORTH (1) Label Offset has been applied.
-        // Archi lifts a Middle label by half its height plus a 5 px gap: floor(20/2) + 5 = 15, so the box is
-        // y [0,20], still inside both 50 px boxes: 79.2 x 20 / 5168 = 0.3065 of it on a, over the 0.15 bar
+        // The same Middle bleed as countLabelOverlaps_substantialOwnEndpointBleedIsFlagged
+        // (box [52,208] x [17.5,32.5], ~31% over a and b), but a NORTH (1) Label Offset has been applied.
+        // Archi lifts a Middle label by half its height plus a 5 px gap: floor(15/2) + 5 = 12, so the box is
+        // y [5.5,20.5], still inside both 50 px boxes: 48/156 = 0.308 of it on a, over the 0.15 bar
         // this wider-than-its-segment label gets. Still flagged — the offset is drawn, it just does not clear.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("b", 200, 0, 100, 50));
+                node("b", 160, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{50, 25}, new double[]{250, 25}),
+                        List.of(new double[]{50, 25}, new double[]{210, 25}),
                         "VeryLongLabelThatBleeds", 1, 1)); // textPosition=Middle, relativePosition=NORTH
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
-        assertEquals("A 15 px NORTH lift leaves the label on its boxes -> still flagged",
+        assertEquals("A 12 px NORTH lift leaves the label on its boxes -> still flagged",
                 1, result.count());
     }
 
@@ -1304,10 +1313,10 @@ public class LayoutQualityAssessorTest {
         // offset-awareness must leave un-offset behaviour byte-identical to before.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("b", 200, 0, 100, 50));
+                node("b", 160, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{50, 25}, new double[]{250, 25}),
+                        List.of(new double[]{50, 25}, new double[]{210, 25}),
                         "VeryLongLabelThatBleeds", 1, 2)); // relativePosition=CENTER (un-offset)
 
         LayoutQualityAssessor.LabelOverlapResult result =
@@ -1322,10 +1331,10 @@ public class LayoutQualityAssessorTest {
         // rather than blindly trusting any non-CENTER anchor.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("b", 200, 0, 100, 50));
+                node("b", 160, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{50, 25}, new double[]{250, 25}),
+                        List.of(new double[]{50, 25}, new double[]{210, 25}),
                         "VeryLongLabelThatBleeds", 1, 8)); // relativePosition=WEST (does not clear the bleed)
 
         LayoutQualityAssessor.LabelOverlapResult result =
@@ -1337,14 +1346,14 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_bleedsBothEndpoints_countsOnce() {
         // A Middle label bleeding >= 0.30 onto BOTH neighbours is ONE problem, counted once (not per box).
-        // "is realized by" (14 ch, ~161px) at midpoint (90,25) of (30,25)->(150,25): box [9.4,170.6],
-        // ~31% over a[0,60] and ~31% over b[120,180].
+        // "is realized by" (81px) at midpoint (75,25) of (30,25)->(120,25): box [34.5,115.5],
+        // 25.5/81 = ~31% over a[0,60] and ~31% over b[90,150].
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 60, 50),
-                node("b", 120, 0, 60, 50));
+                node("b", 90, 0, 60, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{30, 25}, new double[]{150, 25}), "is realized by", 1));
+                        List.of(new double[]{30, 25}, new double[]{120, 25}), "is realized by", 1));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1354,7 +1363,7 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_ownEndpoint_selfConnection_countsOnce() {
         // A self-connection (source == target): the label over the single node counts ONCE, not twice.
-        // "Loop" box [23.4,76.6] fully within a[0,100] (~100% overlap).
+        // "Loop" box [35.5,64.5] fully within a[0,100] (~100% overlap).
         List<AssessmentNode> nodes = List.of(node("a", 0, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "a",
@@ -1373,10 +1382,10 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_ownEndpoint_wideLabelOnShortSegment_drapesBothBoxes_shouldCount() {
-        // The wide-label-on-short-segment miss: a 36-char Middle label on a 200px segment. Rendered width
-        // 36*8*1.35 + 10 = 398.8; path (50,25)->(250,25) length 200 < 398.8 -> exceeds its hosting segment.
-        // Box [-49.4,349.4] fully covers a[0,100] (100/398.8 = 0.251) and b[200,300] (0.251): max = 0.251
-        // < 0.30 so the base rule misses it, but the label exceeds its segment and 0.251 >= the promoted
+        // The wide-label-on-short-segment miss: a 227px Middle label on a 100px segment, the drawn line
+        // between the boxes on (50,25)->(250,25) -> exceeds its hosting segment.
+        // Box [36.5,263.5] covers 63.5px of a[0,100] (63.5/227 = 0.280) and of b[200,300] (0.280): max = 0.280
+        // < 0.30 so the base rule misses it, but the label exceeds its segment and 0.280 >= the promoted
         // 0.15 bar -> flagged once, naming the connection + endpoint.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
@@ -1400,8 +1409,8 @@ public class LayoutQualityAssessorTest {
         // End-to-end honesty anchor for the labelOverlaps coverage level (declared "checked"): the
         // wide-label-on-short-segment class must surface through the FULL assess() pipeline, not only
         // the countLabelOverlaps helper. Same geometry as the helper test above — a 36-char Middle
-        // label whose rendered width (398.8) exceeds its 200px hosting segment, draping both endpoint
-        // boxes at a per-box label-area fraction (0.251) below the 0.30 base bar but at/above the
+        // label whose drawn width (227) exceeds its 100px hosting segment, draping both endpoint
+        // boxes at a per-box label-area fraction (0.280) below the 0.30 base bar but at/above the
         // promoted 0.15 bar. Two endpoint-only nodes, so the own-endpoint drape is the SOLE
         // label-overlap contribution (no third-party element, no second label) -> labelOverlapCount
         // is exactly 1 and the dimension participates in the rating breakdown.
@@ -1425,15 +1434,15 @@ public class LayoutQualityAssessorTest {
         // Gate guard: a label that FITS its hosting segment keeps the tolerant 0.30 bar even when its
         // own-endpoint overlap sits in (0.15, 0.30) — i.e. ABOVE the promoted bar but BELOW the base bar.
         // A blunt "always promote to 0.15" implementation would wrongly flag this; the width-exceeds-segment
-        // gate must suppress promotion. "Hub" (3 ch, W=3*8*1.35+10 = 42.4) on the 45 px drawn segment fits.
-        // A Target label ends 14 px short of b: box [88.6,131] grazes a[0,100] by 11.4px -> 11.4/42.4 =
-        // 0.269 (>0.15, <0.30) -> tolerated because the label fits its segment.
+        // gate must suppress promotion. "Hub" (22 px) on the 31 px drawn segment fits.
+        // A Target label ends 14 px short of b: box [95,117] grazes a[0,100] by 5px -> 5/22 =
+        // 0.227 (>0.15, <0.30) -> tolerated because the label fits its segment.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
-                node("b", 145, 0, 100, 50));
+                node("b", 131, 0, 100, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
-                        List.of(new double[]{50, 25}, new double[]{195, 25}), "Hub", 2));
+                        List.of(new double[]{50, 25}, new double[]{181, 25}), "Hub", 2));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
@@ -1447,8 +1456,8 @@ public class LayoutQualityAssessorTest {
         // still overlap an endpoint. A Middle label sits on a short vertical jog mid-path, far from both
         // endpoint boxes; it exceeds that tiny jog yet grazes neither box, so it must not be flagged.
         // Path (50,25)->(350,25)->(350,28)->(650,28): total 603, 50% point = 301.5 lands on the 3px jog
-        // (P1->P2) -> hostingSegmentLength = 3. "MidJog" (6 ch, W=6*8*1.35+10 = 74.8) > 3 -> exceeds.
-        // Label centre (350,26.5) -> box x[312.6,387.4]: clear of a[0,100] and b[600,700] -> fractions 0.
+        // (P1->P2) -> hostingSegmentLength = 3. "MidJog" (39 px) > 3 -> exceeds.
+        // Label centre (350,26) -> box x[330.5,369.5]: clear of a[0,100] and b[600,700] -> fractions 0.
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 100, 50),
                 node("b", 600, 0, 100, 50));
@@ -1542,11 +1551,11 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_labelWithinProximityOfUnrelatedElement_shouldCount() {
-        // Label "Hi" (24×20px) centered at midpoint x=250 → spans x=[238,262], y=[15,35]
-        // Obstacle at x=265: gap of 3px from label right edge — within 5px threshold
+        // Label "Hi" (12×15px) centered at midpoint x=250 → spans x=[244,256], y=[17.5,32.5]
+        // Obstacle at x=259: gap of 3px from label right edge — within 5px threshold
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 50, 50),
-                node("obstacle", 265, 10, 100, 50),
+                node("obstacle", 259, 10, 100, 50),
                 node("b", 450, 0, 50, 50));
         List<AssessmentConnection> connections = List.of(
                 new AssessmentConnection("c1", "a", "b",
@@ -1598,10 +1607,10 @@ public class LayoutQualityAssessorTest {
     @Test
     public void countLabelOverlaps_labelNearMissOtherLabel_shouldCount() {
         // Two labels positioned close but not overlapping (gap of 3px < threshold of 5px)
-        // Connection 1: path y=25, label "Alpha" height=20, y=[15, 35]
-        // Connection 2: path y=48, label "Beta" height=20, y=[38, 58]
-        // Gap between labels: y-axis gap = 38 - 35 = 3px (within threshold of 5px)
-        // After inset of 10px, label height collapses to 0 — insetRectOverlap returns false
+        // Connection 1: path y=25, label "Alpha" height=15, y=[17.5, 32.5]
+        // Connection 2: path y=43, label "Beta" height=15, y=[35.5, 50.5]
+        // Gap between labels: y-axis gap = 35.5 - 32.5 = 3px (within threshold of 5px)
+        // The boxes do not meet, so labelsOverlap returns false
         // But isWithinProximity expands target by 5px, detecting the near-miss
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 50, 50),
@@ -1611,13 +1620,16 @@ public class LayoutQualityAssessorTest {
                         List.of(new double[]{25, 25}, new double[]{475, 25}),
                         "Alpha", 1),
                 new AssessmentConnection("c2", "a", "b",
-                        List.of(new double[]{25, 48}, new double[]{475, 48}),
+                        List.of(new double[]{25, 43}, new double[]{475, 43}),
                         "Beta", 1));
 
         LayoutQualityAssessor.LabelOverlapResult result =
                 assessor.countLabelOverlaps(connections, nodes);
         assertTrue("Near-miss labels should be detected by proximity check",
                 result.count() > 0);
+        assertEquals("as a near miss, not an overlap",
+                List.of("Label on connection 'c1' is too close to label on connection 'c2'"),
+                result.descriptions());
     }
 
     // ---- Group-aware suggestions tests ----
@@ -2252,9 +2264,10 @@ public class LayoutQualityAssessorTest {
             }
         }
         // labelOverlaps, ownIconOverLabel, parentLabelObscured, and the three route dimensions an
-        // undrawn connection downgrades (two route-versus-visual, and connectionPassThroughs)
+        // undrawn connection downgrades (two route-versus-visual, and connectionPassThroughs), and
+        // connectionThroughTitle, for a container title whose text could not be measured
         assertEquals("the derived contextual set must be non-trivial, or this helper asserts"
-                + " nothing", 6, contextualDimensions.size());
+                + " nothing", 7, contextualDimensions.size());
         for (String contextual : contextualDimensions) {
             assertNotEquals("contextually-downgradable dimension '" + contextual
                             + "' must not be partial on a run that does not trigger it",
@@ -2387,12 +2400,6 @@ public class LayoutQualityAssessorTest {
     // handler tests drive a stub accessor. The tests below therefore exercise the pure assessor
     // helpers, the DTO constructor, and the facade's SOURCE TEXT. If a future test in this block
     // does reach the facade, it must state its own execution mode here.
-
-    /** Source root of the production plugin, relative to either project directory. */
-    private static final String[] PRODUCTION_SOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/src",
-            "../net.vheerden.archi.mcp/src",
-    };
 
     @Test
     public void degenerateCoverage_emptyView_declaresEveryDimensionNotApplicable() {
@@ -2739,19 +2746,7 @@ public class LayoutQualityAssessorTest {
 
     /** Reads a production source file, failing rather than silently covering nothing. */
     private static String readProductionSource(String relativePath) {
-        for (String candidate : PRODUCTION_SOURCE_ROOTS) {
-            Path path = Paths.get(candidate, "net/vheerden/archi/mcp", relativePath);
-            if (Files.isRegularFile(path)) {
-                try {
-                    return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            }
-        }
-        throw new AssertionError("None of " + String.join(", ", PRODUCTION_SOURCE_ROOTS)
-                + " resolved " + relativePath + " from " + Paths.get("").toAbsolutePath()
-                + " — this gate cannot silently cover nothing");
+        return RepoFiles.read("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/" + relativePath);
     }
 
     // ====================================================================
@@ -2829,9 +2824,9 @@ public class LayoutQualityAssessorTest {
                 List.of(new double[]{0, 42}, new double[]{100, 62}), "", 1);
 
         int orthogonalCount = assessor
-                .countConnectionEdgeCoincidence(List.of(orthogonal), nodes, false).count();
+                .countConnectionEdgeCoincidence(List.of(orthogonal), nodes, false, java.util.Map.of()).count();
         int diagonalCount = assessor
-                .countConnectionEdgeCoincidence(List.of(diagonal), nodes, false).count();
+                .countConnectionEdgeCoincidence(List.of(diagonal), nodes, false, java.util.Map.of()).count();
 
         assertEquals("an axis-aligned segment hugging the bottom edge is flagged",
                 1, orthogonalCount);
@@ -2847,7 +2842,9 @@ public class LayoutQualityAssessorTest {
         // SUBSTANCE, not by a bare contains(): the stale count is required to be gone, the dimension
         // must be named alongside the reason a done-gate cares (the unexamined diagonal mode), and
         // the sibling contextual downgrade that the old sentence silently omitted must be present.
-        String handler = readProductionSource("handlers/ViewPlacementHandler.java");
+        // The long assess-layout description now lives in its guidance topic; read both.
+        String handler = readProductionSource("handlers/ViewPlacementHandler.java")
+                + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
 
         assertFalse("the fixed 'two exceptions' count is stale and must not be reinstated —"
                         + " a hard count in prose goes wrong the moment a level changes",
@@ -2930,7 +2927,9 @@ public class LayoutQualityAssessorTest {
         // is stored on the VIEW OBJECT, so the same element shown on four views needs four
         // corrections. A live run corrected three views and generalised the result to the model;
         // the fourth was still colliding. Naming the scope in the remedy is what prevents that.
-        String handler = readProductionSource("handlers/ViewPlacementHandler.java");
+        // The long assess-layout description now lives in its guidance topic; read both.
+        String handler = readProductionSource("handlers/ViewPlacementHandler.java")
+                + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
         String assessor = readProductionSource("model/LayoutQualityAssessor.java");
 
         assertTrue("the served remedy must name the view-object scope",
@@ -3209,7 +3208,7 @@ public class LayoutQualityAssessorTest {
         assertTrue("the degenerate short-circuit must delegate to the assessor",
                 facade.contains("assessDegenerate("));
         assertTrue("it must collect connections so a self-loop can be counted",
-                facade.contains("diagramModel, nodes, mutationDispatcher.queuedLabelVisibilityOfCall())"));
+                facade.contains("diagramModel, nodes, mutationDispatcher.queuedLabelsOfCall())"));
         assertFalse("the hard-coded degenerate zero-row must be gone",
                 facade.contains("viewId, objectCount, 0, 0, 0, 0, 0.0, 0.0, 0,"));
     }
@@ -3319,7 +3318,9 @@ public class LayoutQualityAssessorTest {
         // level flip that leaves the prose behind ships a response the docs contradict. Asserted on
         // SUBSTANCE, not by a bare contains(): the dimension must be named as PERMANENT, alongside
         // the uncovered mode a done-gate cares about and what it must do instead.
-        String handler = readProductionSource("handlers/ViewPlacementHandler.java");
+        // The long assess-layout description now lives in its guidance topic; read both.
+        String handler = readProductionSource("handlers/ViewPlacementHandler.java")
+                + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
 
         assertTrue("the declaration must name labelTruncations' permanent level",
                 handler.contains("`labelTruncations` is always `partial`"));
@@ -3472,7 +3473,9 @@ public class LayoutQualityAssessorTest {
         // The tool description is the ONLY place an agent learns what a coverage level means.
         // Asserted on SUBSTANCE, not by a bare contains(): the dimension must be named in the
         // CONTEXTUAL kind, alongside the trigger and what a done-gate must do instead.
-        String handler = readProductionSource("handlers/ViewPlacementHandler.java");
+        // The long assess-layout description now lives in its guidance topic; read both.
+        String handler = readProductionSource("handlers/ViewPlacementHandler.java")
+                + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
 
         assertTrue("the declaration must name parentLabelObscured's contextual trigger",
                 handler.contains("`parentLabelObscured` when the run carries a parent whose title"
@@ -3543,7 +3546,7 @@ public class LayoutQualityAssessorTest {
     private static AssessmentNode cfNode(String id, double x, double y, double w, double h,
             String parentId, boolean isGroup, String fill) {
         return new AssessmentNode(id, x, y, w, h, parentId, isGroup, false, null, 0.0,
-                null, null, 0.0, 0.0, 0.0, false, fill, isGroup, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                null, null, 0.0, 0.0, 0.0, false, fill, isGroup, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     @Test
@@ -3880,7 +3883,7 @@ public class LayoutQualityAssessorTest {
         // "overall", present on every call) → 21.
         // Off-face parallel-terminal hug (promoted to a rating tier) adds a 20th metric
         // ("offFaceParallelTerminals", present on every call — pass when count is zero) → 22.
-        assertEquals(22, result.ratingBreakdown().size());
+        assertEquals(23, result.ratingBreakdown().size());
         assertEquals(result.overallRating(), result.ratingBreakdown().get("overall"));
     }
 
@@ -4777,11 +4780,10 @@ public class LayoutQualityAssessorTest {
     }
 
     // ---- Label-on-note tests (connection label rendered on a Note rectangle) ----
-    // Label box geometry (estimateLabelBounds): height = LABEL_CHAR_HEIGHT + LABEL_PADDING_Y = 20,
-    // centred on the path fraction point; width = len*LABEL_CHAR_WIDTH*LABEL_RENDER_WIDTH_FACTOR +
-    // LABEL_PADDING_X. For "Accesses" (8 chars) on a (50,25)->(450,25) middle-positioned connection
-    // the box centres at (250,25): x in [201.8,298.2], y in [15,35]; after insetRectOverlap's
-    // min(10,dim/3) inset the test rect is x in [211.8,288.2], y in [21.67,28.33].
+    // Label box geometry (estimateLabelBounds): one drawn line, 15 px high, as wide as its characters are
+    // drawn, centred on the drawn line's middle point. For "Accesses" (57 px) on a (50,25)->(450,25)
+    // middle-positioned connection the box centres at (250,25): x in [221.5,278.5], y in [17.5,32.5]; after
+    // insetRectOverlap's 1 px inset the test rect is x in [222.5,277.5], y in [18.5,31.5].
 
     /** A middle-positioned, straight, horizontal connection that carries a label. */
     private static AssessmentConnection labeledConn(String id, String src, String tgt,
@@ -4860,7 +4862,7 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void labelOnNote_overlapsTwoNotes_countsPerPair() {
-        // The label box (inset x in [211.8,288.2]) straddles two adjacent notes → one annotation each.
+        // The label box (inset x in [222.5,277.5]) straddles two adjacent notes → one annotation each.
         List<AssessmentConnection> conns =
                 List.of(labeledConn("c1", "a", "b", 50, 450, 25, "Accesses"));
         List<AssessmentNode> notes = List.of(
@@ -4975,7 +4977,7 @@ public class LayoutQualityAssessorTest {
         return new AssessmentNode(id, x, y, w, h, null, false, false,
                 "Wrapping Title That Is Long Enough To Need Two Rows", w + 40.0,
                 null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     @Test
@@ -4986,10 +4988,10 @@ public class LayoutQualityAssessorTest {
         // with the container's own name and went unflagged.
         //
         // The band now comes from estimateLabelBandHeight, which doubles 20 -> 40 exactly when the
-        // title is too wide for its box. y=42 is DERIVED, not picked: a label rect is 20px tall and
-        // insetRectOverlap shrinks it by height/3 each side, so its effective span is y+/-3.33.
-        // Against a band starting at y=10 that clears the single-line band (ends 30) from y>=34 and
-        // still meets the doubled band (ends 50) up to y<=50. 42 sits mid-window, so the case is
+        // title is too wide for its box. y=42 is DERIVED, not picked: a label rect is 15px tall and
+        // insetRectOverlap shrinks it by 1px each side, so its effective span is y+/-6.5.
+        // Against a band starting at y=10 that clears the single-line band (ends 30) from y>=36.5 and
+        // still meets the doubled band (ends 50) up to y<56.5. 42 sits mid-window, so the case is
         // robust to a pixel either way while still deciding the change on its own.
         List<AssessmentNode> zone = List.of(wrapTitledZone("z1", 100, 10, 400, 200));
         List<AssessmentConnection> secondRowLabel =
@@ -5016,12 +5018,12 @@ public class LayoutQualityAssessorTest {
         // most matters for: Groupings are routinely authored as thin, wide swim-lanes, and only a
         // measured container can reach the doubling at all (a native group has no measured width).
         // 250x30 with a 280px title doubles to 40. A label at y=48 has an effective span of
-        // [44.67, 51.33] — entirely BELOW the container's bottom edge at y=40, yet inside an
+        // [41.5, 54.5] — entirely BELOW the container's bottom edge at y=40, yet inside an
         // unclamped 40px band.
         AssessmentNode thinZone = new AssessmentNode("z1", 100, 10, 250, 30, null, false, false,
                 "Regulatory Compliance And Reporting Services", 280.0,
                 null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         List<AssessmentConnection> labelBelowTheZone =
                 List.of(labeledConn("c1", "a", "b", 150, 300, 48, "Accesses"));
 
@@ -5065,7 +5067,7 @@ public class LayoutQualityAssessorTest {
                     null, false, false, "Regulatory Compliance And Reporting Services",
                     250 - LayoutQualityAssessor.TYPE_ICON_WIDTH + 1.0,
                     null, null, 0.0, 0.0, 0.0, false, null, true,
-                    AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                    AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
 
             assertEquals("height " + unusableHeight + ": a container with no usable height has no"
                     + " title band, so no label can be on it",
@@ -5079,7 +5081,7 @@ public class LayoutQualityAssessorTest {
                 null, false, false, "Regulatory Compliance And Reporting Services",
                 250 - LayoutQualityAssessor.TYPE_ICON_WIDTH + 1.0,
                 null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         assertEquals("the identical label on the identical container with a usable height flags",
                 1, assessor.countLabelOnGroup(labelOnTheTopStrip, List.of(usable), false).count());
     }
@@ -5091,7 +5093,7 @@ public class LayoutQualityAssessorTest {
         // is the single variable that flips the previous test.
         AssessmentNode narrowTitle = new AssessmentNode("z1", 100, 10, 400, 200, null, false, false,
                 "Short", 50.0, null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         List<AssessmentConnection> secondRowLabel =
                 List.of(labeledConn("c1", "a", "b", 150, 450, 42, "Accesses"));
 
@@ -6762,7 +6764,7 @@ public class LayoutQualityAssessorTest {
                 "Regulatory Compliance And Reporting Services",
                 width - LayoutQualityAssessor.TYPE_ICON_WIDTH + 1.0,          // wider than available -> wraps
                 null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     /** The doubled band a {@link #thinWrapTitledZone} computes for itself. */
@@ -6834,7 +6836,7 @@ public class LayoutQualityAssessorTest {
                 "Regulatory Compliance And Reporting Services",
                 250 - LayoutQualityAssessor.TYPE_ICON_WIDTH + 1.0,
                 null, null, 0.0, 0.0, 0.0, false, null, true,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         double childY = parent.y() + wrappedBand() - 1;   // inside the band, derived not picked
         assertTrue("fixture precondition: the band must fit inside this parent",
                 wrappedBand() < parent.height());
@@ -6862,7 +6864,7 @@ public class LayoutQualityAssessorTest {
                     null, false, false, "Regulatory Compliance And Reporting Services",
                     250 - LayoutQualityAssessor.TYPE_ICON_WIDTH + 1.0,
                     null, null, 0.0, 0.0, 0.0, false, null, true,
-                    AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                    AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
             assertEquals("height " + unusableHeight + ": the band is left exactly as the unclipped"
                     + " estimate, so a degenerate box keeps the verdict it has always had",
                     1, assessor.detectParentLabelObscuredByChild(List.of(parent,
@@ -7393,7 +7395,7 @@ public class LayoutQualityAssessorTest {
         return new AssessmentNode("card", 0, 0, width, 55, null, false, false,
                 "Meridian Rewards Credit Card", 100.0,
                 "img/card.png", iconPosition, 0.0, 64.0, 64.0,
-                false, null, false, textAlignment, AssessmentNode.TEXT_POSITION_TOP);
+                false, null, false, textAlignment, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     @Test
@@ -7504,10 +7506,10 @@ public class LayoutQualityAssessorTest {
         // rather than implying a stronger pin — a test whose condition it cannot observe must say so.
         AssessmentNode rightNearFull = new AssessmentNode("card", 0, 0, 120, 55, null, false, false,
                 "Meridian Rewards Credit Card", 110.0, "img/card.png", "top-right", 0.0, 64.0, 64.0,
-                false, null, false, AssessmentNode.TEXT_ALIGNMENT_RIGHT, AssessmentNode.TEXT_POSITION_TOP);
+                false, null, false, AssessmentNode.TEXT_ALIGNMENT_RIGHT, AssessmentNode.TEXT_POSITION_TOP, null);
         AssessmentNode leftNearFull = new AssessmentNode("card", 0, 0, 120, 55, null, false, false,
                 "Meridian Rewards Credit Card", 118.0, "img/card.png", "top-left", 0.0, 64.0, 64.0,
-                false, null, false, AssessmentNode.TEXT_ALIGNMENT_LEFT, AssessmentNode.TEXT_POSITION_TOP);
+                false, null, false, AssessmentNode.TEXT_ALIGNMENT_LEFT, AssessmentNode.TEXT_POSITION_TOP, null);
 
         assertEquals(1, assessor.detectOwnIconOverLabel(List.of(rightNearFull)).count());
         assertEquals(1, assessor.detectOwnIconOverLabel(List.of(leftNearFull)).count());
@@ -7604,7 +7606,7 @@ public class LayoutQualityAssessorTest {
                 "Regulatory Compliance And Reporting Services",
                 250 - LayoutQualityAssessor.TYPE_ICON_WIDTH + 1.0,
                 "img/badge.png", "top-left", 0.0, 64.0, 64.0,
-                false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
 
         assertEquals("the glyph sits on the container's own title whether the band is measured to"
                 + " 40px or clipped to the 30px box — both reach it",
@@ -7852,7 +7854,7 @@ public class LayoutQualityAssessorTest {
     private static AssessmentNode unmeasuredGlyphedZone() {
         return new AssessmentNode("zone", 0, 0, 300, 120, null, false, false,
                 "Channel Layer", 0.0, "img/z.png", "top-right", 0.0, 64.0, 64.0,
-                false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     @Test
@@ -8237,7 +8239,7 @@ public class LayoutQualityAssessorTest {
         return new AssessmentNode("card", 0, 0, 400, 300, null, false, false,
                 "Meridian Rewards Credit Card", 100.0,
                 "img/card.png", iconPosition, 0.0, 64.0, 64.0,
-                false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE, textPosition);
+                false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE, textPosition, null);
     }
 
     @Test
@@ -8313,12 +8315,12 @@ public class LayoutQualityAssessorTest {
                 "Meridian Rewards Credit Card", 400.0,
                 "img/card.png", "bottom-centre", 0.0, 64.0, 64.0,
                 false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_BOTTOM);
+                AssessmentNode.TEXT_POSITION_BOTTOM, null);
         AssessmentNode wrappedBottomMiddleIcon = new AssessmentNode("card", 0, 0, 300, 300, null,
                 false, false, "Meridian Rewards Credit Card", 400.0,
                 "img/card.png", "middle-centre", 0.0, 64.0, 64.0,
                 false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_BOTTOM);
+                AssessmentNode.TEXT_POSITION_BOTTOM, null);
 
         assertEquals("a wrapped bottom title is met by a bottom icon", 1,
                 assessor.detectOwnIconOverLabel(List.of(wrappedBottom)).count());
@@ -8335,7 +8337,7 @@ public class LayoutQualityAssessorTest {
         return new AssessmentNode("card", 0, 0, 400, height, null, false, false,
                 "Meridian Rewards Credit Card", 100.0,
                 "img/card.png", "bottom-centre", 0.0, 64.0, 64.0,
-                false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE, textPosition);
+                false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE, textPosition, null);
     }
 
     @Test
@@ -8415,7 +8417,7 @@ public class LayoutQualityAssessorTest {
                 false, false, "Meridian Rewards Credit Card", 100.0,
                 "img/card.png", "top-centre", 0.0, 64.0, 64.0,
                 false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_BOTTOM);
+                AssessmentNode.TEXT_POSITION_BOTTOM, null);
         assertEquals("a bottom-anchored band must not reach a top-flush icon", 0,
                 assessor.detectOwnIconOverLabel(List.of(tallBottomWithTopIcon)).count());
 
@@ -8425,7 +8427,7 @@ public class LayoutQualityAssessorTest {
                 false, false, "Meridian Rewards Credit Card", 100.0,
                 "img/card.png", "bottom-centre", 0.0, 64.0, 64.0,
                 false, null, false, AssessmentNode.TEXT_ALIGNMENT_CENTRE,
-                AssessmentNode.TEXT_POSITION_BOTTOM);
+                AssessmentNode.TEXT_POSITION_BOTTOM, null);
         assertEquals("but a bottom icon does meet it", 1,
                 assessor.detectOwnIconOverLabel(List.of(tallBottomWithBottomIcon)).count());
     }
@@ -8586,7 +8588,7 @@ public class LayoutQualityAssessorTest {
         // cannot pass because the detector stopped seeing images altogether.
         AssessmentNode imageLeaf = new AssessmentNode("leaf", 200, 0, 300, 220, null,
                 false, false, null, 0.0, "images/leaf.png", "fill", 0.0, 0.0, 0.0, false, null, false,
-                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
         List<AssessmentNode> nodes = List.of(
                 node("src", 0, 90, 60, 40), imageLeaf, node("tgt", 700, 90, 60, 40));
         List<AssessmentConnection> connections = List.of(
@@ -8851,9 +8853,9 @@ public class LayoutQualityAssessorTest {
         // instead, and states the precondition — the detail object is null unless the ids were
         // requested, so promising it unconditionally would be a second dead pointer.
         List<AssessmentConnection> connections = List.of(
-                new AssessmentConnection("vA", "src", "tgt",
+                new AssessmentConnection("vA", "no-box", "no-box",
                         List.of(new double[]{100, 0}, new double[]{100, 200}), "", 1),
-                new AssessmentConnection("vB", "src", "tgt",
+                new AssessmentConnection("vB", "no-box", "no-box",
                         List.of(new double[]{120, 0}, new double[]{120, 200}), "", 1));
         List<AssessmentNode> nodes = List.of(
                 node("src", -10000, -10000, 10, 10),
@@ -8881,9 +8883,9 @@ public class LayoutQualityAssessorTest {
         // narrow-corridor floor. Naming one here would be a remedy pointing at the wrong lever,
         // which is worse than the silence it replaced: the caller spends a call and learns nothing.
         List<AssessmentConnection> connections = List.of(
-                new AssessmentConnection("vA", "src", "tgt",
+                new AssessmentConnection("vA", "no-box", "no-box",
                         List.of(new double[]{100, 0}, new double[]{100, 200}), "", 1),
-                new AssessmentConnection("vB", "src", "tgt",
+                new AssessmentConnection("vB", "no-box", "no-box",
                         List.of(new double[]{120, 0}, new double[]{120, 200}), "", 1));
         List<AssessmentNode> nodes = List.of(
                 node("src", -10000, -10000, 10, 10),
@@ -9233,7 +9235,7 @@ public class LayoutQualityAssessorTest {
         // source rather than a copy of it.
         String served = readSource("net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/handlers/"
                 + "ViewPlacementHandler.java")
-                .replaceAll("\"\\s*\\+\\s*\"", "");
+                .replaceAll("\"\\s*\\+\\s*\"", "") + net.vheerden.archi.mcp.registry.PublishedText.topic("assess-layout");
         String lever = "Reposition one object of each pair to separate them";
         assertTrue("the served description block must publish the lever this remedy lifts",
                 served.contains(lever));
@@ -9376,14 +9378,14 @@ public class LayoutQualityAssessorTest {
                 node("src", -10000, -10000, 10, 10),
                 node("tgt", 10000, 10000, 10, 10));
         List<AssessmentConnection> narrow = List.of(
-                new AssessmentConnection("vA", "src", "tgt",
+                new AssessmentConnection("vA", "no-box", "no-box",
                         List.of(new double[]{100, 0}, new double[]{100, 200}), "", 1),
-                new AssessmentConnection("vB", "src", "tgt",
+                new AssessmentConnection("vB", "no-box", "no-box",
                         List.of(new double[]{120, 0}, new double[]{120, 200}), "", 1));
         List<AssessmentConnection> wide = List.of(
-                new AssessmentConnection("vA", "src", "tgt",
+                new AssessmentConnection("vA", "no-box", "no-box",
                         List.of(new double[]{100, 0}, new double[]{100, 200}), "", 1),
-                new AssessmentConnection("vB", "src", "tgt",
+                new AssessmentConnection("vB", "no-box", "no-box",
                         List.of(new double[]{400, 0}, new double[]{400, 200}), "", 1));
 
         LayoutAssessmentResult narrowResult = assessor.assess(nodes, narrow, false);
@@ -9420,14 +9422,14 @@ public class LayoutQualityAssessorTest {
     private static AssessmentNode zone(String id, double x, double y,
                                         double w, double h) {
         return new AssessmentNode(id, x, y, w, h, null, false, false, null, 0.0, null, null,
-                0.0, 0.0, 0.0, false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                0.0, 0.0, 0.0, false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     /** As {@link #zone}, carrying a full-bleed image so the image-vs-connection detector sees a rect. */
     private static AssessmentNode zoneWithImage(String id, double x, double y,
                                                  double w, double h) {
         return new AssessmentNode(id, x, y, w, h, null, false, false, null, 0.0,
-                "images/zone.png", "fill", 0.0, 0.0, 0.0, false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP);
+                "images/zone.png", "fill", 0.0, 0.0, 0.0, false, null, true, AssessmentNode.TEXT_ALIGNMENT_CENTRE, AssessmentNode.TEXT_POSITION_TOP, null);
     }
 
     /** Creates a leaf element flagged as an ArchiMate Junction (isJunction=true) — the only difference
@@ -9759,20 +9761,7 @@ public class LayoutQualityAssessorTest {
 
     /** Reads a production source file by walking up to the checkout root. */
     private static String readSource(String relative) {
-        Path dir = Paths.get("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Paths.get("").toAbsolutePath());
+        return RepoFiles.read(relative);
     }
 
     private List<AssessmentNode> createFourNodeGrid() {
@@ -10178,7 +10167,7 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_horizontalSegmentShorterThanLabel_shouldFlagShortSegment() {
-        // Short horizontal segment (40px) with label "LongLabelText" (13 chars → width=101px)
+        // Short horizontal segment (40px) with label "LongLabelText" (13 chars → width=89px)
         // Label width exceeds segment length → should flag
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 50, 50),
@@ -10199,7 +10188,7 @@ public class LayoutQualityAssessorTest {
 
     @Test
     public void countLabelOverlaps_horizontalSegmentLongerThanLabel_shouldNotFlagShortSegment() {
-        // Long horizontal segment (400px) with short label "Uses" (4 chars → width=38px)
+        // Long horizontal segment (400px) with short label "Uses" (4 chars → width=29px)
         List<AssessmentNode> nodes = List.of(
                 node("a", 0, 0, 50, 50),
                 node("b", 450, 0, 50, 50));
@@ -12170,6 +12159,51 @@ public class LayoutQualityAssessorTest {
                 1, result.connectionEdgeCoincidenceCount());
     }
 
+    /** Hosts at x 100..320, y 100..300: centre (210, 200). The child's bottom edge is at that height. */
+    private static AssessmentNode nestedChild(double right) {
+        return new AssessmentNode("child", right - 100, 140, 100, 60, "host", false, false,
+                null, 0, null, null, 0, 0, 0);
+    }
+
+    private static final AssessmentConnection LEAVES_LEVEL_WITH_THE_CHILD = new AssessmentConnection(
+            "leaves", "host", "far",
+            List.of(new double[]{210, 200}, new double[]{450, 200}, new double[]{450, 500},
+                    new double[]{625, 500}), "", 1);
+
+    @Test
+    public void m4_shouldNotCountTheStubInsideTheEndpoint_whenAChildIsFlushWithItsFace() {
+        List<AssessmentNode> nodes = List.of(node("host", 100, 100, 220, 200), nestedChild(320),
+                node("far", 600, 475, 50, 50));
+        LayoutAssessmentResult result = assessor.assess(nodes, List.of(LEAVES_LEVEL_WITH_THE_CHILD), true);
+
+        assertEquals("from the centre to the face nothing is drawn",
+                0, result.connectionEdgeCoincidenceCount());
+        assertEquals(0, result.edgeCoincidenceGrazedElementCount());
+    }
+
+    @Test
+    public void m4_shouldCountTheDrawnPart_whenAChildReachesPastItsHostsFace() {
+        List<AssessmentNode> nodes = List.of(node("host", 100, 100, 220, 200), nestedChild(350),
+                node("far", 600, 475, 50, 50));
+        LayoutAssessmentResult result = assessor.assess(nodes, List.of(LEAVES_LEVEL_WITH_THE_CHILD), true);
+
+        assertEquals("30 px of the line run along the child's edge outside the host",
+                1, result.connectionEdgeCoincidenceCount());
+        assertEquals(1, result.edgeCoincidenceGrazedElementCount());
+    }
+
+    @Test
+    public void m4_shouldCountALineDrawnAlongANestedChildsEdge() {
+        List<AssessmentNode> nodes = List.of(node("src", 0, 40, 50, 50), node("far", 600, 475, 50, 50),
+                node("host", 100, 100, 220, 200), nestedChild(320));
+        AssessmentConnection across = new AssessmentConnection("across", "src", "far",
+                List.of(new double[]{25, 65}, new double[]{25, 201}, new double[]{450, 201},
+                        new double[]{450, 500}, new double[]{625, 500}), "", 1);
+        LayoutAssessmentResult result = assessor.assess(nodes, List.of(across), true);
+
+        assertEquals(1, result.connectionEdgeCoincidenceCount());
+    }
+
     @Test
     public void m4_shouldFlagWhenSegmentHugsOwnTargetFace() {
         // A segment running along its own target's LEFT face FLAGS
@@ -12757,12 +12791,13 @@ public class LayoutQualityAssessorTest {
         // reviewed diff: these need a connection, everything else does not.
         java.util.Set<String> needsAConnection = java.util.Set.of(
                 "edgeCrossings", "labelOverlaps", "labelOnNote", "labelOnGroup", "labelOnForeignLine",
+                "crampedLabels",
                 "connectionPassThroughs", "coincidentSegments", "nonOrthogonalTerminals",
                 "interiorTerminations", "zigzags", "edgeCoincidence", "hubPortQuality",
                 "corridorUtilisation", "corridorCentering", "hubNeighbourCrowding",
                 "parallelConnectionGap", "connectionThroughNote", "connectionGrazesVisual",
                 "redundantBendpoints", "nonOrthogonalInteriorSegments", "offFaceParallelTerminals",
-                "coincidentFacePorts", "anchorDrift", "lateralJogReversals");
+                "coincidentFacePorts", "anchorDrift", "lateralJogReversals", "connectionThroughTitle");
         for (LayoutQualityAssessor.CoverageDimension dim
                 : LayoutQualityAssessor.CoverageDimension.values()) {
             assertEquals(dim.id, needsAConnection.contains(dim.id),
@@ -13942,17 +13977,19 @@ public class LayoutQualityAssessorTest {
         // never downgraded, fails here rather than drifting quietly.
         Map<LayoutQualityAssessor.ContextualTrigger, Map<String, String>> byTrigger = Map.of(
                 LayoutQualityAssessor.ContextualTrigger.LABEL_EXCEEDS_SEGMENT,
-                LayoutQualityAssessor.buildCoverageMap(true, false, false, false, false),
+                LayoutQualityAssessor.buildCoverageMap(true, false, false, false, false, false),
                 LayoutQualityAssessor.ContextualTrigger.UNMEASURED_TITLE,
-                LayoutQualityAssessor.buildCoverageMap(false, true, false, false, false),
+                LayoutQualityAssessor.buildCoverageMap(false, true, false, false, false, false),
                 LayoutQualityAssessor.ContextualTrigger.UNMEASURED_PARENT_BAND,
-                LayoutQualityAssessor.buildCoverageMap(false, false, true, false, false),
+                LayoutQualityAssessor.buildCoverageMap(false, false, true, false, false, false),
                 LayoutQualityAssessor.ContextualTrigger.UNDRAWN_CONNECTION,
-                LayoutQualityAssessor.buildCoverageMap(false, false, false, true, false),
+                LayoutQualityAssessor.buildCoverageMap(false, false, false, true, false, false),
                 LayoutQualityAssessor.ContextualTrigger.UNDRAWN_PASS_THROUGH,
-                LayoutQualityAssessor.buildCoverageMap(false, false, false, false, true));
+                LayoutQualityAssessor.buildCoverageMap(false, false, false, false, true, false),
+                LayoutQualityAssessor.ContextualTrigger.UNMEASURED_CONTAINER_TITLE,
+                LayoutQualityAssessor.buildCoverageMap(false, false, false, false, false, true));
         Map<String, String> nothingFired = LayoutQualityAssessor.buildCoverageMap(false, false,
-                false, false, false);
+                false, false, false, false);
 
         for (Map.Entry<LayoutQualityAssessor.ContextualTrigger, Map<String, String>> fired
                 : byTrigger.entrySet()) {

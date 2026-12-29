@@ -70,7 +70,7 @@ public class ElementUpdateHandlerChangeRelationshipTypeTest {
 
     @Test
     public void shouldDescribeWhatIsKeptDroppedResetAndRefused() {
-        String d = tool("change-relationship-type").description();
+        String d = net.vheerden.archi.mcp.registry.PublishedText.of(tool("change-relationship-type"));
         assertTrue(d.startsWith("[Mutation] "));
         for (String part : List.of("keeps its id", "bendpoints", "place in its folder", "stays attached",
                 "attributesDropped", "specializationDropped", "attributes: an Access is 'write'",
@@ -80,7 +80,7 @@ public class ElementUpdateHandlerChangeRelationshipTypeTest {
                 "Respects approval mode", "idMap")) {
             assertTrue("the description must say: " + part, d.contains(part));
         }
-        assertTrue(d, d.endsWith("Related: update-relationship (set the new type's attributes), get-relationships, "
+        assertTrue(d, d.contains("Related: update-relationship (set the new type's attributes), get-relationships, "
                 + "change-element-type"));
     }
 

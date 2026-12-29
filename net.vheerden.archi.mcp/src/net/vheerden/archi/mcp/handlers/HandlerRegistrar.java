@@ -97,6 +97,7 @@ public final class HandlerRegistrar {
         registry.setToolDecorator(tool -> ToolAccess.annotate(ModelCallScope.withModelId(tool)));
         registry.setToolAdmission(readOnly ? ToolAccess::isRead : null);
         new ModelQueryHandler(accessor, formatter, registry, sm, readOnly).registerTools();
+        new ModelFileHandler(accessor, formatter, registry, sm).registerTools();
         new ViewHandler(accessor, formatter, registry, sm).registerTools();
         new SearchHandler(accessor, formatter, registry, sm).registerTools();
         new TraversalHandler(accessor, formatter, registry, sm).registerTools();

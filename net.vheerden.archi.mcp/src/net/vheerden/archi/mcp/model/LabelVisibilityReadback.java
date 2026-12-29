@@ -6,6 +6,7 @@ import java.util.Map;
 
 import org.eclipse.emf.ecore.EObject;
 
+import com.archimatetool.editor.ui.textrender.TextRenderer;
 import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IArchimateRelationship;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
@@ -141,23 +142,40 @@ final class LabelVisibilityReadback {
     }
 
     /**
-     * The label text the router should see for a connection: its relationship name when Archi will
-     * draw it, else empty, which every routing stage reads as "no label".
+     * The label text Archi draws for a connection, which the router, the label optimizer and the
+     * assessor all size its label box from: the rendered label expression where the connection has
+     * one, else its relationship name, and empty when the label is not drawn, which every routing
+     * stage reads as "no label". An expression Archi cannot evaluate, or a platform without the
+     * renderer, falls back to the name.
      *
      * <p>A hidden label renders nothing, so it has nothing to clear, no position to choose and no
      * box to score, and it cannot be in another label's way. Feeding its text to the router would
      * shift a path around a label nobody sees, write and count a position for it, and push a visible
      * label aside for it.</p>
      *
-     * @param queuedVisibility connection id → visibility a queued command will set, or null outside
-     *                         batch mode; see {@link #isShown}
+     * <p>An expression is rendered from the model even inside a batch: Archi's renderer reads the live
+     * relationship, so a queued rename does not reach a label drawn from one.</p>
+     *
+     * @param queued the visibility and names an open batch has queued, or null outside batch mode
      */
-    static String drawnLabelText(IDiagramModelArchimateConnection conn, Map<String, Boolean> queuedVisibility) {
+    static String drawnLabelText(IDiagramModelArchimateConnection conn, QueuedLabels queued) {
         IArchimateRelationship relationship = conn.getArchimateRelationship();
-        if (relationship == null || relationship.getName() == null || !isShown(conn, queuedVisibility)) {
+        if (relationship == null || !isShown(conn, QueuedLabels.visibilityOf(queued))) {
             return "";
         }
-        return relationship.getName();
+        String name = QueuedLabels.nameOf(relationship, queued);
+        String expression = StylingHelper.readConnectionLabelExpression(conn);
+        if (expression == null) {
+            return name;
+        }
+        try {
+            String drawn = TextRenderer.getDefault().renderWithExpression(conn, expression);
+            // Archi answers an expression it cannot evaluate with a fixed sentence instead of failing.
+            return drawn == null || drawn.startsWith("*** ") && drawn.endsWith("Error in Label Expression ***")
+                    ? name : drawn;
+        } catch (RuntimeException | LinkageError e) {
+            return name;
+        }
     }
 
     /**

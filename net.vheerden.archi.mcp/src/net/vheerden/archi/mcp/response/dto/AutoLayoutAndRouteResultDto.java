@@ -54,6 +54,10 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * {@code nestedContainersFitted}, which names the CONTAINERS the descent re-fitted: a container the
  * walk descended into is reported there and never here, so the two are disjoint by construction.
  * Flat mode never reaches the descent, so the list is always empty there and omitted from JSON.</p>
+ *
+ * <p><strong>{@code keptArrangements} answers {@code keepArrangements: true}</strong>: each container
+ * left in a row or a column, each container before the ones inside it, in the order the view holds them. Null, and so omitted, when the option was off; an empty
+ * list, which is written, when it was on and no container stood in a row or a column.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AutoLayoutAndRouteResultDto(
@@ -88,7 +92,106 @@ public record AutoLayoutAndRouteResultDto(
 		@JsonInclude(JsonInclude.Include.NON_EMPTY)
 		List<StructuredWarningDto> structuredWarnings,
 		@JsonInclude(JsonInclude.Include.NON_EMPTY)
-		List<MovedViewObjectDto> resizedElements) {
+		List<MovedViewObjectDto> resizedElements,
+		List<KeptArrangementDto> keptArrangements,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY)
+		List<MovedViewObjectDto> movedObjects,
+		String egressCoverage) {
+
+	/** The 26-field shape, before the reply said whether the routes' terminal egress was checked. */
+	public AutoLayoutAndRouteResultDto(
+			String viewId, String mode, String direction, int spacing,
+			int elementsRepositioned, int connectionsRouted, boolean routerTypeSwitched,
+			int totalOperations, int groupsArranged, int labelsOptimized, int labelFallbackTrials,
+			String targetRating, String achievedRating, String ratingBefore,
+			Integer iterationsPerformed, AutoLayoutAssessmentSummaryDto assessmentSummary,
+			String limitingFactor, String suggestedRemediation, String terminationReason,
+			List<MovedViewObjectDto> nestedContainersFitted, boolean depthCapHit,
+			List<HiddenLabelDto> hiddenLabels, List<StructuredWarningDto> structuredWarnings,
+			List<MovedViewObjectDto> resizedElements, List<KeptArrangementDto> keptArrangements,
+			List<MovedViewObjectDto> movedObjects) {
+		this(viewId, mode, direction, spacing, elementsRepositioned, connectionsRouted,
+				routerTypeSwitched, totalOperations, groupsArranged, labelsOptimized,
+				labelFallbackTrials, targetRating, achievedRating, ratingBefore, iterationsPerformed,
+				assessmentSummary, limitingFactor, suggestedRemediation, terminationReason,
+				nestedContainersFitted, depthCapHit, hiddenLabels, structuredWarnings, resizedElements,
+				keptArrangements, movedObjects, null);
+	}
+
+	/**
+	 * A copy saying whether the terminal-egress pass judged the routes the layout writes:
+	 * {@code "checked"} when the orthogonal router routed them, {@code "not-checked"} when they are
+	 * the layout engine's own and no egress check ran.
+	 */
+	public AutoLayoutAndRouteResultDto withEgressCoverage(String coverage) {
+		return new AutoLayoutAndRouteResultDto(viewId, mode, direction, spacing,
+				elementsRepositioned, connectionsRouted, routerTypeSwitched, totalOperations,
+				groupsArranged, labelsOptimized, labelFallbackTrials, targetRating, achievedRating,
+				ratingBefore, iterationsPerformed, assessmentSummary, limitingFactor,
+				suggestedRemediation, terminationReason, nestedContainersFitted, depthCapHit,
+				hiddenLabels, structuredWarnings, resizedElements, keptArrangements, movedObjects, coverage);
+	}
+
+	/** The 25-field shape, before the ELK pass named the objects anchored to what it moved. */
+	public AutoLayoutAndRouteResultDto(
+			String viewId, String mode, String direction, int spacing,
+			int elementsRepositioned, int connectionsRouted, boolean routerTypeSwitched,
+			int totalOperations, int groupsArranged, int labelsOptimized, int labelFallbackTrials,
+			String targetRating, String achievedRating, String ratingBefore,
+			Integer iterationsPerformed, AutoLayoutAssessmentSummaryDto assessmentSummary,
+			String limitingFactor, String suggestedRemediation, String terminationReason,
+			List<MovedViewObjectDto> nestedContainersFitted, boolean depthCapHit,
+			List<HiddenLabelDto> hiddenLabels, List<StructuredWarningDto> structuredWarnings,
+			List<MovedViewObjectDto> resizedElements, List<KeptArrangementDto> keptArrangements) {
+		this(viewId, mode, direction, spacing, elementsRepositioned, connectionsRouted,
+				routerTypeSwitched, totalOperations, groupsArranged, labelsOptimized,
+				labelFallbackTrials, targetRating, achievedRating, ratingBefore, iterationsPerformed,
+				assessmentSummary, limitingFactor, suggestedRemediation, terminationReason,
+				nestedContainersFitted, depthCapHit, hiddenLabels, structuredWarnings, resizedElements,
+				keptArrangements, null);
+	}
+
+	/**
+	 * A copy naming the objects anchored to what the layout moved, which the layout moved with them,
+	 * each at the rectangle it lands at.
+	 */
+	public AutoLayoutAndRouteResultDto withMovedObjects(List<MovedViewObjectDto> moved) {
+		return new AutoLayoutAndRouteResultDto(viewId, mode, direction, spacing,
+				elementsRepositioned, connectionsRouted, routerTypeSwitched, totalOperations,
+				groupsArranged, labelsOptimized, labelFallbackTrials, targetRating, achievedRating,
+				ratingBefore, iterationsPerformed, assessmentSummary, limitingFactor,
+				suggestedRemediation, terminationReason, nestedContainersFitted, depthCapHit,
+				hiddenLabels, structuredWarnings, resizedElements, keptArrangements, moved, egressCoverage);
+	}
+
+	/** The 24-field shape, before grouped mode named the arrangements it kept. */
+	public AutoLayoutAndRouteResultDto(
+			String viewId, String mode, String direction, int spacing,
+			int elementsRepositioned, int connectionsRouted, boolean routerTypeSwitched,
+			int totalOperations, int groupsArranged, int labelsOptimized, int labelFallbackTrials,
+			String targetRating, String achievedRating, String ratingBefore,
+			Integer iterationsPerformed, AutoLayoutAssessmentSummaryDto assessmentSummary,
+			String limitingFactor, String suggestedRemediation, String terminationReason,
+			List<MovedViewObjectDto> nestedContainersFitted, boolean depthCapHit,
+			List<HiddenLabelDto> hiddenLabels, List<StructuredWarningDto> structuredWarnings,
+			List<MovedViewObjectDto> resizedElements) {
+		this(viewId, mode, direction, spacing, elementsRepositioned, connectionsRouted,
+				routerTypeSwitched, totalOperations, groupsArranged, labelsOptimized,
+				labelFallbackTrials, targetRating, achievedRating, ratingBefore, iterationsPerformed,
+				assessmentSummary, limitingFactor, suggestedRemediation, terminationReason,
+				nestedContainersFitted, depthCapHit, hiddenLabels, structuredWarnings, resizedElements,
+				null);
+	}
+
+	/** A copy naming the containers {@code keepArrangements} kept; null leaves the field out. */
+	public AutoLayoutAndRouteResultDto withKeptArrangements(List<KeptArrangementDto> kept) {
+		return new AutoLayoutAndRouteResultDto(viewId, mode, direction, spacing,
+				elementsRepositioned, connectionsRouted, routerTypeSwitched, totalOperations,
+				groupsArranged, labelsOptimized, labelFallbackTrials, targetRating, achievedRating,
+				ratingBefore, iterationsPerformed, assessmentSummary, limitingFactor,
+				suggestedRemediation, terminationReason, nestedContainersFitted, depthCapHit,
+				hiddenLabels, structuredWarnings, resizedElements, kept, movedObjects, egressCoverage);
+	}
 
 	/**
 	 * Returns a copy carrying the given hidden-label list.
@@ -104,7 +207,8 @@ public record AutoLayoutAndRouteResultDto(
 				groupsArranged, labelsOptimized, labelFallbackTrials, targetRating, achievedRating,
 				ratingBefore, iterationsPerformed, assessmentSummary, limitingFactor,
 				suggestedRemediation, terminationReason,
-				nestedContainersFitted, depthCapHit, hidden, structuredWarnings, resizedElements);
+				nestedContainersFitted, depthCapHit, hidden, structuredWarnings, resizedElements,
+				keptArrangements, movedObjects, egressCoverage);
 	}
 
 	/**
@@ -129,7 +233,8 @@ public record AutoLayoutAndRouteResultDto(
 				groupsArranged, labelsOptimized, labelFallbackTrials, targetRating, achievedRating,
 				ratingBefore, iterationsPerformed, assessmentSummary, limitingFactor,
 				suggestedRemediation, terminationReason,
-				nestedContainersFitted, depthCapHit, hiddenLabels, warnings, resizedElements);
+				nestedContainersFitted, depthCapHit, hiddenLabels, warnings, resizedElements,
+				keptArrangements, movedObjects, egressCoverage);
 	}
 
 	/**

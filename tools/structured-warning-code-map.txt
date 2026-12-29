@@ -48,8 +48,8 @@
 # StructuredWarningCodeSurfaceParityTest: README, docs/routing-pipeline.md, the two served
 # resources, and the tool's own served description.
 AUTO_NUDGE_SKIPPED_SIBLING_OVERLAP auto-route-connections # emitted when autoNudge hits a sibling overlap it cannot resolve
-EGRESS_LIFT_LAYOUT_BOUND auto-route-connections # emitted when a generated egress lift is rolled back as layout-bound
-EGRESS_LIFT_PRE_GATED auto-route-connections # emitted when the pre-gate skips the whole lift pass and a connection still hugs
+EGRESS_LIFT_LAYOUT_BOUND auto-route-connections,auto-layout-and-route # emitted when a generated egress lift is rolled back as layout-bound
+EGRESS_LIFT_PRE_GATED auto-route-connections,auto-layout-and-route # emitted when the pre-gate skips the whole lift pass and a connection still hugs
 AUTO_ROUTE_CROSSINGS_REGRESSED auto-route-connections # emitted when a full re-route raised the view's own crossing count
 CONNECTION_NOT_FOUND auto-route-connections # emitted when an id in connectionIds does not resolve on the view
 CONNECTION_ROUTED_THROUGH_NOTE auto-route-connections # emitted when an applied route penetrates a note (a disclosure)
@@ -77,14 +77,37 @@ SPACING_RATING_REGRESSED apply-element-spacing-recommendations,apply-group-spaci
 ANNOTATION_PLACED_IN_ROUTED_CORRIDOR add-note-to-view,add-view-reference-to-view,add-image-to-view # emitted when the annotation's resolved rectangle intersects a route already drawn on the view
 
 # ---- the label-expression family -----------------------------------------------------------------
-# Emitted where a label expression is written: update-view-object, alone and as a bulk-mutate
-# operation, and the bulk-only set-view-label-expression operation. The map names only the
+# Emitted where a label expression is written: update-view-object and add-to-view, alone and as
+# bulk-mutate operations, and the bulk-only set-view-label-expression operation. The map names only the
 # registered view tools, so the bulk entry points are recorded here rather than on the line. A
 # warning and never a refusal: the template may name a property about to be added.
-LABEL_EXPRESSION_PROPERTY_MISSING update-view-object # emitted when the template reads an unprefixed property the drawn object does not carry
+LABEL_EXPRESSION_PROPERTY_MISSING update-view-object,add-to-view # emitted when the template reads an unprefixed property the drawn object does not carry
+
+# ---- the viewpoint family ------------------------------------------------------------------------
+# Emitted by add-to-view, alone and as a bulk-mutate operation, when the view's viewpoint does not
+# allow the placed element's type. A warning and never a refusal: Archi draws the element ghosted.
+VIEWPOINT_DISALLOWS_ELEMENT add-to-view # emitted when the view's viewpoint does not allow the placed element's type (also on each bulk-mutate operation row)
+
+# ---- the auto-size family ------------------------------------------------------------------------
+# Emitted by add-to-view, alone, when autoSize and a labelExpression are both given: autoSize measures
+# the element's name, not the text the expression makes Archi draw. A warning and never a refusal.
+AUTO_SIZE_MEASURED_NAME add-to-view # emitted when autoSize sized for the name while a labelExpression sets the drawn text
 
 # ---- the container-growth family -----------------------------------------------------------------
 # Emitted by every tool that reports a container it grew (resizedAncestors or resizedGroups), on the
 # grown container's new overlap with a sibling. auto-route-connections is among them, so this code is
 # also the ninth in the routing family's surfaces; bulk-mutate carries it on each operation row.
 CASCADE_GROWN_INTO_SIBLING add-to-view,update-view-object,layout-within-group,adjust-view-spacing,auto-route-connections,resize-elements-to-fit # emitted when a container the call grew now overlaps a sibling it did not overlap before (also on each bulk-mutate operation row)
+
+# ---- the anchored-object family -----------------------------------------------------------------
+# Emitted from FollowerPlacementWarnings by the five layout tools that carry anchored objects along, on
+# an object the call moved. auto-layout-and-route raises them in grouped mode only.
+ANCHORED_OBJECT_OUTSIDE_CONTAINER layout-within-group,arrange-groups,layout-flat-view,optimize-group-order,auto-layout-and-route # emitted when a carried object ends past the edge of its container
+ANCHORED_OBJECT_OVERLAPS layout-within-group,arrange-groups,layout-flat-view,optimize-group-order,auto-layout-and-route # emitted when a carried object ends on another object
+ANCHORED_OBJECT_OFF_CANVAS layout-within-group,arrange-groups,layout-flat-view,optimize-group-order,auto-layout-and-route # emitted when a carried object ends at a negative canvas position
+
+# ---- the note-height family ----------------------------------------------------------------------
+# Emitted by every tool that takes a height for a note. bulk-mutate carries it on each operation row.
+NOTE_HEIGHT_TOO_SMALL add-note-to-view,update-view-object,apply-positions # emitted when the height the caller gave a note is less than its text needs (also on each bulk-mutate operation row)
+
+SPECIALIZATION_IMAGE_LARGER_THAN_ICON create-specialization,update-specialization # emitted when the image set on a specialization is wider or taller than 48 px and its size can be read

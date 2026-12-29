@@ -1,6 +1,7 @@
 package net.vheerden.archi.mcp.model;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.eclipse.gef.commands.Command;
 
@@ -59,10 +60,15 @@ final class ComposerSpeculativeReplay {
      * @param commands the element arm's accepted commands; may be empty/null
      */
     static void replayForward(List<Command> commands) {
+        replayForward(commands, SwtUiThreadDispatcher::runOnUiThread);
+    }
+
+    /** As {@link #replayForward(List)}, on the UI thread {@code ui} runs work on. */
+    static void replayForward(List<Command> commands, Consumer<Runnable> ui) {
         if (commands == null || commands.isEmpty()) {
             return;
         }
-        SwtUiThreadDispatcher.runOnUiThread(() -> {
+        ui.accept(() -> {
             for (Command c : commands) {
                 c.execute();
             }
@@ -79,10 +85,15 @@ final class ComposerSpeculativeReplay {
      * @param commands the element arm's accepted commands; may be empty/null
      */
     static void undoReverse(List<Command> commands) {
+        undoReverse(commands, SwtUiThreadDispatcher::runOnUiThread);
+    }
+
+    /** As {@link #undoReverse(List)}, on the UI thread {@code ui} runs work on. */
+    static void undoReverse(List<Command> commands, Consumer<Runnable> ui) {
         if (commands == null || commands.isEmpty()) {
             return;
         }
-        SwtUiThreadDispatcher.runOnUiThread(() -> {
+        ui.accept(() -> {
             for (int i = commands.size() - 1; i >= 0; i--) {
                 commands.get(i).undo();
             }

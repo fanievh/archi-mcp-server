@@ -140,8 +140,9 @@ public final class LabelAnchor {
      * cast, which agrees with it on integer coordinates, and the along-line coordinate is exact on them.</p>
      *
      * <p>The box is corner-anchored, not centred, so an error in the estimated label size moves only its far
-     * edge. For an end attached to another connection Archi's box is that connection's figure, which is not
-     * modelled; pass null and the end-segment rule applies.</p>
+     * edges; {@link #endpointAnchoredEdges} names the two that stay, where the text starts. For an end attached
+     * to another connection Archi's box is that connection's figure, which is not modelled; pass null and the
+     * end-segment rule applies.</p>
      *
      * @param drawnPoints at least two points, as {@link #drawnPoints} builds them
      * @param targetEnd   true for a Target label, false for a Source label
@@ -153,7 +154,7 @@ public final class LabelAnchor {
         int n = drawnPoints.size();
         double[] start = drawnPoints.get(targetEnd ? n - 1 : 0);
         double[] ref = drawnPoints.get(targetEnd ? n - 2 : 1);
-        int face = ownerRect != null ? faceOfBox(start, ownerRect) : faceOfSegment(start, ref);
+        int face = endpointFace(drawnPoints, targetEnd, ownerRect);
         boolean swap = face == SOUTH || face == NORTH;
         int sign = (face == NORTH || face == WEST) ? -1 : 1;
         double sx = swap ? start[1] : start[0];
@@ -165,6 +166,33 @@ public final class LabelAnchor {
         double x = sx + U_DISTANCE * sign + (sign < 0 ? -along : 0);
         double y = (long) (sy + sign * U_DISTANCE * tan + V_DISTANCE);
         return swap ? new double[]{y, x, width, height} : new double[]{x, y, width, height};
+    }
+
+    /**
+     * The edges of the {@link #endpointLabelBox} box that do not depend on the label's size, as a
+     * {@link LabelInset} mask: the edge the text starts at along the line and the edge nearest the line across
+     * it. EAST: left and top. WEST: right and top. NORTH: left and bottom. SOUTH: left and top. Each other edge
+     * is placed by the estimated width or height.
+     *
+     * @param drawnPoints at least two points, as {@link #drawnPoints} builds them
+     * @param targetEnd   true for a Target label, false for a Source label
+     * @param ownerRect   {@code [x, y, width, height]} of that end's element, or null
+     */
+    public static int endpointAnchoredEdges(List<double[]> drawnPoints, boolean targetEnd, double[] ownerRect) {
+        return switch (endpointFace(drawnPoints, targetEnd, ownerRect)) {
+            case EAST -> LabelInset.LEFT | LabelInset.TOP;
+            case WEST -> LabelInset.RIGHT | LabelInset.TOP;
+            case NORTH -> LabelInset.LEFT | LabelInset.BOTTOM;
+            default -> LabelInset.LEFT | LabelInset.TOP;
+        };
+    }
+
+    /** The face {@link #endpointLabelBox} puts the label out from. */
+    private static int endpointFace(List<double[]> drawnPoints, boolean targetEnd, double[] ownerRect) {
+        int n = drawnPoints.size();
+        double[] start = drawnPoints.get(targetEnd ? n - 1 : 0);
+        double[] ref = drawnPoints.get(targetEnd ? n - 2 : 1);
+        return ownerRect != null ? faceOfBox(start, ownerRect) : faceOfSegment(start, ref);
     }
 
     /** draw2d's three-point {@code calculateConnectionLocation}: the face of the box the point is on. */

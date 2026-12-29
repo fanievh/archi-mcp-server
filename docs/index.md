@@ -48,7 +48,7 @@ The placement rule for ordering hazards — a caveat whose remedy is a change in
 
 ### [Extension Guide](extension-guide.md)
 
-Step-by-step instructions for adding new tools, creating handler classes, adding layout algorithms, and registering MCP resources. Includes code examples and an extension checklist.
+Step-by-step instructions for adding new tools, creating handler classes, and registering MCP resources. Includes code examples and an extension checklist.
 
 ### [Bibliography](bibliography.md)
 

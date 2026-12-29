@@ -1,6 +1,10 @@
 package net.vheerden.archi.mcp.model.routing;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+
+import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 
 /**
  * What the terminal-egress clearance pass did about off-face hugs, as the caller needs to hear it.
@@ -43,6 +47,25 @@ public record EgressOutcome(int rolledBack, Double preGateGapP10, List<String> h
         if (preGateGapP10 == null && !huggingConnectionIds.isEmpty()) {
             throw new IllegalArgumentException("hugging connections are reported only for a pre-gate skip");
         }
+    }
+
+    /**
+     * This outcome with a pre-gate skip's hugging connections judged on {@code written}, the routes
+     * the caller writes, keyed by connection id; a connection with no route there is passed over.
+     * The routing pipeline judges its clear routes; a caller that forces violated routes in too
+     * judges those as well, since they reach the view. An outcome where the pass ran is returned
+     * as it is.
+     */
+    public EgressOutcome judgedOn(List<RoutingPipeline.ConnectionEndpoints> connections,
+            Map<String, List<AbsoluteBendpointDto>> written) {
+        if (!preGated()) {
+            return this;
+        }
+        List<List<AbsoluteBendpointDto>> paths = new ArrayList<>();
+        for (RoutingPipeline.ConnectionEndpoints conn : connections) {
+            paths.add(written.get(conn.connectionId()));
+        }
+        return new EgressOutcome(0, preGateGapP10, TerminalEgressClearancePass.huggingConnectionIds(connections, paths));
     }
 
     /** True when the view-level pre-gate skipped the whole pass. */

@@ -62,19 +62,17 @@ public class RoutingCandidateLabelStateTest {
      * Geometry shared by every case. The route is the vertical line x=360 from y=27.5 to y=627.5, so
      * the Middle label is centred at (360, 327.5). Archi draws the Source and Target labels to the right
      * of the line just past each end (draw2d ConnectionEndpointLocator: 14 px along it from the drawn
-     * end, 4 px across), starting at x 364. "reads the shared ledger" is 23 characters: the optimizer sizes it 23*8+10 = 194 px
-     * wide (half 97, so an East or West offset draws it 102 px across), the assessor measures it
-     * 258 px wide with SWT (half 129, so 134 px across). Both sizes are 20 px tall. A box counts as hit
-     * only through a 10 px inset (6.7 px vertically), so every box below clears or hits both
-     * estimates by at least 20 px.
+     * end, 4 px across), starting at x 364. "reads the shared ledger" is sized 141 x 15 px by the
+     * optimizer and the assessor alike (LabelBoxEstimate), so the Middle label is x 289.5..430.5, and an
+     * East or West offset draws it 75 px across. A box counts as hit only 1 px inside the label, so every
+     * box below clears or hits it by at least 20 px.
      */
 
     @Test
     public void staleOffset_isResetToCentre_andScoredAtCentreBeforeApply() {
-        // Box on the right, x 500..620. Un-offset label: optimizer x 263..457, assessor 231..489 (both
-        // clear by more than 10). Held East: optimizer 365..559, assessor 365..623 (both on the box).
+        // Box on the right, x 480..600. Un-offset label: x 289.5..430.5, clear. Held East: 364.5..505.5, on the box.
         Ctx c = vertical();
-        addHost(c, "c", 500, 290, 120, 80);
+        addHost(c, "c", 480, 290, 120, 80);
         connect(c, EAST);
 
         Measured m = routeAndMeasure(c);
@@ -89,7 +87,7 @@ public class RoutingCandidateLabelStateTest {
         // Boxes on the Source, Middle and Target labels (see blocked), so every along-path position
         // scores one hit and the label stays at Middle. Un-offset Middle label: on box c.
         // The first clearing direction on a vertical host is East; the held South-East also clears
-        // (optimizer 365..559 x 332.5..352.5; assessor 365..623). A re-run must leave it alone.
+        // (x 364.5..505.5). A re-run must leave it alone.
         Ctx c = blocked();
         connect(c, SOUTH | EAST);
 
@@ -116,11 +114,10 @@ public class RoutingCandidateLabelStateTest {
 
     @Test
     public void movedTextPosition_isScoredBeforeApply() {
-        // Box on the right, x 440..560: the un-offset Middle label is on it under both estimates
-        // (optimizer inset right 447, assessor 479), the Source label (drawn just below a, to the right of the line) is clear, so the
-        // optimizer moves the label to Source.
+        // Box on the right, x 400..520: the un-offset Middle label (to x 430.5) is on it, the Source label (drawn just
+        // below a, to the right of the line) is clear, so the optimizer moves the label to Source.
         Ctx c = vertical();
-        addHost(c, "c", 440, 290, 120, 80);
+        addHost(c, "c", 400, 290, 120, 80);
         connect(c, CENTER);
 
         Measured m = routeAndMeasure(c);
@@ -131,7 +128,7 @@ public class RoutingCandidateLabelStateTest {
     }
 
     /**
-     * Two parallel vertical connections, x 360 and x 500, whose Middle labels overlap. Boxes sit on the second
+     * Two parallel vertical connections, x 360 and x 481, whose Middle labels overlap. Boxes sit on the second
      * one's Source and Target labels, so its best placement is an anchor. The pick places the labels longest
      * first (equal here, so the first connection first): the first stays at Centre and the second goes East,
      * clear of it. Recomputing the anchors afterwards at the chosen positions would instead offset the first
@@ -141,10 +138,10 @@ public class RoutingCandidateLabelStateTest {
     @Test
     public void theAnchorsWritten_areTheAnchorsThePickScored() throws Exception {
         Ctx c = vertical();
-        addHost(c, "a2", 440, 0, 120, 55);
-        addHost(c, "b2", 440, 600, 120, 55);
-        addHost(c, "d2", 580, 60, 120, 40);
-        addHost(c, "e2", 580, 560, 120, 40);
+        addHost(c, "a2", 421, 0, 120, 55);
+        addHost(c, "b2", 421, 600, 120, 55);
+        addHost(c, "d2", 561, 60, 120, 40);
+        addHost(c, "e2", 561, 560, 120, 40);
         connect(c, CONN, "obj-a", "obj-b", CENTER);
         connect(c, "conn-b", "obj-a2", "obj-b2", CENTER);
         assumeTrue("Label-offset feature is only present on newer platforms",
@@ -286,15 +283,15 @@ public class RoutingCandidateLabelStateTest {
     }
 
     /**
-     * {@link #vertical} plus three boxes: c on the left, x 150..300 y 290..365, on the Middle label
-     * (optimizer inset left 273, assessor 241); d and e on the right, x 430..580, across each end
+     * {@link #vertical} plus three boxes: c on the left, x 150..320 y 290..365, on the Middle label
+     * (from x 289.5); d and e on the right, x 430..580, across each end
      * (y 30..100 and 555..625), on the Source and Target labels. Each along-path position is hit once,
      * so the label stays at Middle. A West offset stays on c; East and every East diagonal clear it.
      */
     private Ctx blocked() {
         Ctx c = vertical();
         addHost(c, "d", 430, 30, 150, 70);
-        addHost(c, "c", 150, 290, 150, 75);
+        addHost(c, "c", 150, 290, 170, 75);
         addHost(c, "e", 430, 555, 150, 70);
         return c;
     }

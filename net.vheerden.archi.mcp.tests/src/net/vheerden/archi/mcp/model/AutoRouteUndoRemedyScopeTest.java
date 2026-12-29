@@ -2,16 +2,13 @@ package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.fail;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Build-fired guard on every published surface that names {@code undo} as the recovery for
@@ -161,14 +158,6 @@ public class AutoRouteUndoRemedyScopeTest {
     }
 
     private static String read(String locator) {
-        Path path = Path.of(locator);
-        if (!Files.exists(path)) {
-            path = Path.of("..", locator);
-        }
-        try {
-            return Files.readString(path, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException("cannot read published surface " + locator, e);
-        }
+        return RepoFiles.read(locator);
     }
 }

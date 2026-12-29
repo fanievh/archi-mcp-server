@@ -8,7 +8,8 @@ import org.eclipse.gef.commands.Command;
 import com.archimatetool.model.IArchimateConcept;
 import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IProfile;
-import com.archimatetool.model.util.ArchimateModelUtils;
+
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
 
 /**
  * GEF Command that removes a specialization (profile) definition from the
@@ -47,7 +48,7 @@ import com.archimatetool.model.util.ArchimateModelUtils;
  * multi-profile guard).</p>
  */
 public class DeleteProfileCommand extends Command
-        implements CommitSkippableCommand, NameCapturingCommand {
+        implements CommitSkippableCommand, NameCapturingCommand, RecordsWhatItTook {
 
     private final IProfile profile;
     private final IArchimateModel model;
@@ -58,6 +59,9 @@ public class DeleteProfileCommand extends Command
     private String skipReason;
 
     private String nameAtExecute;
+
+    /** Whether {@link #execute()} has run, declined or not. */
+    private boolean ran;
 
     /** Whether the profile was actually removed, so {@link #undo()} reverses only what happened. */
     private boolean removed;
@@ -98,6 +102,7 @@ public class DeleteProfileCommand extends Command
 
     @Override
     public void execute() {
+        ran = true;
         removed = false;
         changedNothing = false;
         skipReason = null;
@@ -139,20 +144,26 @@ public class DeleteProfileCommand extends Command
         removed = model.getProfiles().remove(profile);
         if (removed) {
             nameAtExecute = subjectName;
+        } else if (clearedConcepts.isEmpty()) {
+            // Nothing was deleted and nothing was cleared, so this run must not be reported as a
+            // deletion. One whose force path stripped the profile from concepts did change the model,
+            // and stands as that change.
+            skipReason = "Specialization '" + subjectName + "' was already gone from the model when the "
+                    + "changes were applied, so nothing was deleted.";
+            changedNothing = true;
         }
     }
 
     @Override
     public void undo() {
-        if (!removed) {
-            return;
+        if (removed) {
+            // Clamp to current size in case other profiles were removed since construction.
+            int insertAt = Math.min(originalIndex, model.getProfiles().size());
+            if (insertAt < 0) {
+                insertAt = 0;
+            }
+            model.getProfiles().add(insertAt, profile);
         }
-        // Clamp to current size in case other profiles were removed since construction.
-        int insertAt = Math.min(originalIndex, model.getProfiles().size());
-        if (insertAt < 0) {
-            insertAt = 0;
-        }
-        model.getProfiles().add(insertAt, profile);
         // Re-attach the profile to each concept the force path stripped it from.
         for (IArchimateConcept concept : clearedConcepts) {
             concept.getProfiles().add(profile);
@@ -169,17 +180,25 @@ public class DeleteProfileCommand extends Command
         return skipReason;
     }
 
-    /** True when the last run declined: both declines come before the profile is stripped or removed. */
+    /**
+     * True when the last run declined with nothing written: the two usage declines come before the
+     * profile is stripped or removed, and a run that found the profile already gone wrote nothing
+     * unless the force path stripped it from a concept first.
+     */
     @Override
     public boolean changedNothing() {
         return changedNothing;
     }
 
-    /** Concepts currently carrying this profile. */
+    /**
+     * Concepts currently carrying this profile. Searched in {@link #model}, not through the profile:
+     * Archi finds a profile's usage through the model that holds it, which finds none once an earlier
+     * operation has taken the profile out of the catalogue while a concept still carries it.
+     */
     private List<IArchimateConcept> currentUsages() {
         List<IArchimateConcept> usages = new ArrayList<>();
-        for (Object u : ArchimateModelUtils.findProfileUsage(profile)) {
-            if (u instanceof IArchimateConcept concept) {
+        for (java.util.Iterator<org.eclipse.emf.ecore.EObject> it = model.eAllContents(); it.hasNext();) {
+            if (it.next() instanceof IArchimateConcept concept && concept.getProfiles().contains(profile)) {
                 usages.add(concept);
             }
         }
@@ -246,5 +265,11 @@ public class DeleteProfileCommand extends Command
      */
     int getOriginalIndex() {
         return originalIndex;
+    }
+
+    /** The concepts this command itself stripped; the ones a forced delete knew of have their own commands. */
+    @Override
+    public OperationFactsDto taken() {
+        return ran ? OperationFactsDto.clearedFrom(clearedConcepts.size()) : null;
     }
 }

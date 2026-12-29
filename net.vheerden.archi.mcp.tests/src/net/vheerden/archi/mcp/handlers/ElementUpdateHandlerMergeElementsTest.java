@@ -54,19 +54,19 @@ public class ElementUpdateHandlerMergeElementsTest {
         assertEquals(List.of("merges", "propertyPolicy", "selfRelationships", "recordMergedIds",
                 "collapseParallel"), new ArrayList<>(tool.inputSchema().properties().keySet()));
         assertEquals("boolean", property(tool, "collapseParallel").get("type"));
-        assertTrue(tool.description().contains("collapseParallel"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("collapseParallel"));
         assertEquals(List.of("union", "keep-target", "append"), property(tool, "propertyPolicy").get("enum"));
         assertEquals(List.of("drop", "keep"), property(tool, "selfRelationships").get("enum"));
-        assertTrue(tool.description().startsWith("[Mutation] "));
-        assertTrue(tool.description().contains("Inside a batch the call is queued as one operation and decided "
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).startsWith("[Mutation] "));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("Inside a batch the call is queued as one operation and decided "
                 + "at commit"));
-        assertTrue(tool.description().contains("Queue merges last: once a merge is queued, every later operation "
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("Queue merges last: once a merge is queued, every later operation "
                 + "but another merge is refused until end-batch"));
-        assertTrue(tool.description().contains("it may name an earlier merge's target as a duplicate, which "
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("it may name an earlier merge's target as a duplicate, which "
                 + "merges that target too"));
-        assertTrue(!tool.description().contains("Refused inside a batch"));
-        assertTrue(tool.description().contains("one undo step"));
-        assertTrue(tool.description().contains("Related: search-elements"));
+        assertTrue(!net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("Refused inside a batch"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("one undo step"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("Related: search-elements"));
     }
 
     @Test
@@ -133,6 +133,35 @@ public class ElementUpdateHandlerMergeElementsTest {
                 List.of(Map.of("targetId", "t", "sourceIds", List.of("s"))), "collapseParallel", true))
                 .get("nextSteps"));
         assertTrue(steps, !steps.contains("parallelsNotCollapsed") && !steps.contains("relationshipIdMap"));
+    }
+
+    /**
+     * In a compact reply the two review steps that report something not folded or not copied are warnings;
+     * the other steps stay in nextSteps, and no step is in both.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void compactReply_shouldCarryTheKeptParallelsAndThePropertyConflicts_asWarnings() throws Exception {
+        accessor.notCollapsed = 1;
+        accessor.conflicts = 2;
+        registry.setFullReplies(false);
+        McpSchema.CallToolResult answer = registry.getToolSpecifications().stream()
+                .filter(s -> "merge-elements".equals(s.tool().name())).findFirst().orElseThrow()
+                .callHandler().apply(null, McpSchema.CallToolRequest.builder().name("merge-elements")
+                        .arguments(Map.of("merges", List.of(Map.of("targetId", "t", "sourceIds", List.of("s"))),
+                                "collapseParallel", true)).build());
+        Map<String, Object> reply = json.readValue(((McpSchema.TextContent) answer.content().get(0)).text(),
+                new TypeReference<>() {});
+
+        List<Object> warnings = (List<Object>) reply.get("warnings");
+        assertNotNull("a compact reply carries the review steps as warnings: " + reply, warnings);
+        assertTrue(String.valueOf(warnings), warnings.contains("Review parallelsNotCollapsed: each was kept for the "
+                + "reasons listed, and no later merge folds it; delete-relationship removes one you do not want"));
+        assertTrue(String.valueOf(warnings),
+                warnings.contains("Review propertyConflicts: the target kept its own value for each key"));
+        List<Object> steps = (List<Object>) reply.get("nextSteps");
+        assertTrue("the other steps stay in the compact reply: " + reply, steps != null && !steps.isEmpty());
+        assertTrue("no step is repeated: " + reply, steps.stream().noneMatch(warnings::contains));
     }
 
     /** Queued, the steps say the preview is not merged yet and that only merges may follow. */
@@ -256,6 +285,7 @@ public class ElementUpdateHandlerMergeElementsTest {
         ModelAccessException refusal;
         ProposalContext proposal;
         int parallels;
+        int conflicts;
         Integer batchSeq;
 
         StubMergeAccessor() {
@@ -289,7 +319,7 @@ public class ElementUpdateHandlerMergeElementsTest {
                     collapseParallel ? folds : null, collapseParallel ? kept : null, List.of(), 0, null, 0,
                     List.of(), List.of(), List.of());
             MergeElementsResultDto dto = new MergeElementsResultDto(List.of(cluster), Map.of("s", "t"),
-                    new MergeElementsResultDto.Totals(1, 1, 0, 0, 0, 0, 0, 0, parallels, 0, 0, 0,
+                    new MergeElementsResultDto.Totals(1, 1, 0, 0, 0, 0, 0, 0, parallels, conflicts, 0, 0,
                             collapseParallel ? collapsed : null),
                     "union", "drop", false, collapseParallel, collapseParallel ? Map.of() : null);
             return batchSeq != null ? new MutationResult<>(dto, batchSeq) : new MutationResult<>(dto, null, proposal);

@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit;
  *       tests ({@code org.junit.Assume}), {@code @Ignore}d tests, and the synthetic
  *       {@code initializationError} pseudo-test JUnit emits when a class fails to load/initialise.
  *       If a non-excluded class contributes an effective run count of 0, the harness
- *       <b>fails loudly</b> (non-zero exit) — the silent-stale guard {@code AllPluginTestsRunner}
- *       never had.</li>
+ *       <b>fails loudly</b> (non-zero exit) — {@code AllPluginTestsRunner} applies the same
+ *       rule under Eclipse ({@code notRunReason}).</li>
  *   <li><b>Surefire-style JUnit XML.</b> One {@code TEST-<fqcn>.xml} per class to
  *       {@code -Dharness.xmlDir}, so GitHub Actions CI can publish it.</li>
  * </ol>
@@ -310,7 +310,7 @@ public final class HeadlessTestRunner {
         // A process a test started and left running would hold the runner's output open after exit.
         reapDescendants();
 
-        // Aggregate summary (mirrors AllPluginTestsRunner's ergonomic, plus the run-count guard it lacked).
+        // Aggregate summary (mirrors AllPluginTestsRunner's ergonomic, which guards the run count too).
         long junitBucket = results.stream().filter(r -> "JUNIT".equals(r.bucket())).count();
         long excludedBucket = results.size() - junitBucket;
         System.out.println();

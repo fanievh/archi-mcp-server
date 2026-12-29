@@ -29,6 +29,9 @@ import net.vheerden.archi.mcp.model.ProposalContext;
  * @param nothingApplied       true when the changes were applied and every operation declined with
  *                             nothing written, so the call left no undo step; null (and omitted)
  *                             otherwise
+ * @param declinedIndexes      the {@link BulkOperationResult#index()} of each operation behind
+ *                             {@code skippedOperations}, whose entries give a reason but not which
+ *                             operation it is; empty (and omitted) when none declined
  */
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 public record BulkMutationResult(
@@ -39,8 +42,20 @@ public record BulkMutationResult(
     Integer batchSequenceNumber,
     ProposalContext proposalContext,
     List<String> skippedOperations,
-    Boolean nothingApplied
+    Boolean nothingApplied,
+    List<Integer> declinedIndexes
 ) {
+
+    /**
+     * Back-compat constructor at the prior canonical arity: no declined operation is identified.
+     */
+    public BulkMutationResult(List<BulkOperationResult> operations,
+            List<BulkOperationFailure> failedOperations, int totalOperations, boolean allSucceeded,
+            Integer batchSequenceNumber, ProposalContext proposalContext, List<String> skippedOperations,
+            Boolean nothingApplied) {
+        this(operations, failedOperations, totalOperations, allSucceeded, batchSequenceNumber,
+                proposalContext, skippedOperations, nothingApplied, List.of());
+    }
 
     /**
      * Back-compat constructor at the prior canonical arity: something was applied, or nothing ran yet.
@@ -106,7 +121,15 @@ public record BulkMutationResult(
      */
     public BulkMutationResult withNothingApplied() {
         return new BulkMutationResult(operations, failedOperations, totalOperations, allSucceeded,
-                batchSequenceNumber, proposalContext, skippedOperations, Boolean.TRUE);
+                batchSequenceNumber, proposalContext, skippedOperations, Boolean.TRUE, declinedIndexes);
+    }
+
+    /**
+     * This result, identifying the operations that declined.
+     */
+    public BulkMutationResult withDeclinedIndexes(List<Integer> declined) {
+        return new BulkMutationResult(operations, failedOperations, totalOperations, allSucceeded,
+                batchSequenceNumber, proposalContext, skippedOperations, nothingApplied, declined);
     }
 
     /**

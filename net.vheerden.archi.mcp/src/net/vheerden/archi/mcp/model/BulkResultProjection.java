@@ -15,6 +15,7 @@ import com.archimatetool.model.IBounds;
 import com.archimatetool.model.IConnectable;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
+import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.INameable;
 import com.archimatetool.model.util.ArchimateModelUtils;
@@ -33,6 +34,7 @@ import net.vheerden.archi.mcp.response.dto.MoveResultDto;
 import net.vheerden.archi.mcp.response.dto.MovedViewObjectDto;
 import net.vheerden.archi.mcp.response.dto.RelationshipDto;
 import net.vheerden.archi.mcp.response.dto.RemoveFromViewResultDto;
+import net.vheerden.archi.mcp.response.dto.RefittedNoteDto;
 import net.vheerden.archi.mcp.response.dto.SetViewLabelExpressionResultDto;
 import net.vheerden.archi.mcp.response.dto.ViewConnectionDto;
 import net.vheerden.archi.mcp.response.dto.ViewDto;
@@ -42,6 +44,7 @@ import net.vheerden.archi.mcp.response.dto.DiagramImageDto;
 import net.vheerden.archi.mcp.response.dto.StructuredWarningDto;
 import net.vheerden.archi.mcp.response.dto.ViewNoteDto;
 import net.vheerden.archi.mcp.response.dto.ViewObjectDto;
+import net.vheerden.archi.mcp.response.dto.OperationFactsDto;
 
 /**
  * Re-reads what a bulk call actually landed, so its per-operation results describe the model rather
@@ -171,9 +174,21 @@ final class BulkResultProjection {
                     && !CommitSkippableCommand.collectSkipReasons(child).isEmpty();
             retracted.add(declined
                     ? result.withResizedAncestors(List.of()).withMovedObjects(List.of()).withRecededParent(null)
-                    : withNameAtDestruction(result, child));
+                            .withFacts(null)
+                    : withWhatItTook(withNameAtDestruction(result, child), child));
         }
         return List.copyOf(retracted);
+    }
+
+    /**
+     * Replaces what a removal was prepared to take with what its command took when it ran. Only a row
+     * that already reports such facts is corrected: clearing a concept's specialization, say, runs a
+     * recording command too, and its row says so through the concept itself. A queued compound has not
+     * run, so it recorded nothing and the projection stands.
+     */
+    private static BulkOperationResult withWhatItTook(BulkOperationResult result, Command child) {
+        OperationFactsDto taken = result.facts() == null || child == null ? null : RecordsWhatItTook.of(child);
+        return taken == null ? result : result.withFacts(taken);
     }
 
     /**
@@ -185,9 +200,28 @@ final class BulkResultProjection {
     static BulkMutationResult result(List<BulkOperationResult> operations, List<BulkOperationFailure> failures,
             int totalOperations, Integer batchSequenceNumber, Command compound) {
         BulkMutationResult result = BulkMutationResult.of(operations, failures, totalOperations,
-                batchSequenceNumber, CommitSkippableCommand.collectSkipReasonsByOperation(compound));
+                batchSequenceNumber, CommitSkippableCommand.collectSkipReasonsByOperation(compound))
+                .withDeclinedIndexes(declinedIndexes(operations, compound));
         return batchSequenceNumber == null && CommitSkippableCommand.vouchesNothingChanged(compound)
                 ? result.withNothingApplied() : result;
+    }
+
+    /**
+     * The index of each operation that declined, read positionally as {@link #withoutRetractedCollateral}
+     * reads it: the compound holds one child per prepared operation, in the order of {@code operations}.
+     */
+    private static List<Integer> declinedIndexes(List<BulkOperationResult> operations, Command compound) {
+        if (!(compound instanceof CompoundCommand dispatched)) {
+            return List.of();
+        }
+        List<?> children = dispatched.getCommands();
+        List<Integer> declined = new ArrayList<>();
+        for (int i = 0; i < Math.min(operations.size(), children.size()); i++) {
+            if (!CommitSkippableCommand.collectSkipReasons((Command) children.get(i)).isEmpty()) {
+                declined.add(operations.get(i).index());
+            }
+        }
+        return List.copyOf(declined);
     }
 
     /**
@@ -282,9 +316,11 @@ final class BulkResultProjection {
         Integer appliedCount = null, skippedCount = null;
         DeleteResultDto deletion = null;
         List<MovedViewObjectDto> resizedAncestors = List.of();
+        List<RefittedNoteDto> refittedNotes = List.of();
         List<MovedViewObjectDto> movedObjects = List.of();
         RecededParentDto recededParent = null;
         List<ViewConnectionDto> autoConnections = null;
+        OperationFactsDto facts = null;
         List<AddToViewResultDto.SkippedConnection> skippedDueToNesting = List.of(), skippedByCap = List.of();
 
         if (entity instanceof ElementDto dto) {
@@ -340,13 +376,17 @@ final class BulkResultProjection {
                 case null, default -> dto.removedObjectType();
             };
             entityName = null;
+            facts = OperationFactsDto.cascaded(dto.cascadeRemovedViewObjectIds(), dto.cascadeRemovedConnectionIds());
         } else if (entity instanceof ClearViewResultDto dto) {
             entityType = "ArchimateDiagramModel";
             entityName = dto.viewName();
+            facts = OperationFactsDto.cleared(dto.elementsRemoved(), dto.connectionsRemoved(),
+                    dto.nonArchimateObjectsRemoved());
         } else if (entity instanceof ViewGroupDto dto) {
             entityType = "DiagramModelGroup";
             entityName = dto.label();
             recededParent = dto.recededParent();
+            facts = OperationFactsDto.holding(dto.childViewObjectIds());
         } else if (entity instanceof ViewNoteDto dto) {
             entityType = "DiagramModelNote";
             entityName = null;
@@ -356,6 +396,7 @@ final class BulkResultProjection {
             Object nm = map.get("name");
             entityType = ct instanceof String s ? "Specialization:" + s : "Specialization";
             entityName = nm instanceof String s ? s : null;
+            facts = map.get("clearedFromConcepts") instanceof Integer n ? OperationFactsDto.clearedFrom(n) : null;
         } else if (entity instanceof FolderDto dto) {
             entityType = "Folder";
             entityName = dto.name();
@@ -373,6 +414,7 @@ final class BulkResultProjection {
         } else if (entity instanceof SetViewLabelExpressionResultDto dto) {
             entityType = "ArchimateDiagramModel"; entityName = dto.viewName();
             appliedCount = dto.appliedCount(); skippedCount = dto.skippedCount();
+            resizedAncestors = dto.resizedAncestors(); refittedNotes = dto.refittedNotes();
         } else if (entity instanceof DeleteResultDto dto) {
             entityType = dto.type(); entityName = dto.name(); deletion = dto;
         }
@@ -383,7 +425,7 @@ final class BulkResultProjection {
         return new BulkOperationResult(index, tool, action,
                 prepared.entityId(), entityType, entityName, appliedCount, skippedCount,
                 null, deletion, resizedAncestors, movedObjects, null, null, null, null,
-                placementWarningsOf(entity), null, recededParent, autoConnections, skippedDueToNesting, skippedByCap);
+                placementWarningsOf(entity), null, recededParent, autoConnections, skippedDueToNesting, skippedByCap, refittedNotes, facts);
     }
 
     /**
@@ -424,6 +466,10 @@ final class BulkResultProjection {
             case ViewObjectDto dto -> dto.structuredWarnings();
             case AddToViewResultDto dto -> dto.structuredWarnings();
             case SetViewLabelExpressionResultDto dto -> dto.structuredWarnings();
+            // A specialization's reply is a map; its icon-size warning rides under this key.
+            case Map<?, ?> map when map.get("structuredWarnings") instanceof List<?> list ->
+                    list.stream().filter(StructuredWarningDto.class::isInstance)
+                            .map(StructuredWarningDto.class::cast).toList();
             case null, default -> null;
         };
         return warnings == null ? List.of() : warnings;
@@ -466,6 +512,10 @@ final class BulkResultProjection {
         }
         EObject entity = ArchimateModelUtils.getObjectByID(model, withAncestors.entityId());
         withAncestors = withRefreshedName(withAncestors, entity);
+        if (entity == null && withAncestors.facts() != null && withAncestors.facts().childViewObjectIds() != null) {
+            // A later operation took the new group off again, so there is nothing left to hold anything.
+            withAncestors = withAncestors.withFacts(null);
+        }
         if (entity instanceof IArchimateRelationship relationship) {
             return describesItsEntity(withAncestors)
                     ? withAncestors.withEffectiveRelationship(
@@ -496,6 +546,11 @@ final class BulkResultProjection {
         // styling value on this entry the server chose rather than echoed. Null at CENTRE, which
         // keeps the key absent rather than reporting the default back.
         located = located.withTextAlignment(StylingHelper.readTextAlignment(viewObject));
+        if (located.facts() != null && located.facts().childViewObjectIds() != null
+                && viewObject instanceof IDiagramModelContainer group) {
+            located = located.withFacts(OperationFactsDto.holding(
+                    group.getChildren().stream().map(IDiagramModelObject::getId).toList()));
+        }
         IBounds bounds = viewObject.getBounds();
         if (bounds == null) {
             return located;
@@ -572,7 +627,7 @@ final class BulkResultProjection {
      *
      * @return the report, or null when the connection has no relationship to describe it by
      */
-    private static ViewConnectionDto readConnection(IDiagramModelArchimateConnection connection) {
+    static ViewConnectionDto readConnection(IDiagramModelArchimateConnection connection) {
         IArchimateRelationship relationship = connection.getArchimateRelationship();
         if (relationship == null) {
             return null;

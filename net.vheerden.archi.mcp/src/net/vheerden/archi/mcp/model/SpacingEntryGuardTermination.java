@@ -27,7 +27,7 @@ final class SpacingEntryGuardTermination {
      * a word of the sentence was edited.</p>
      *
      * <p>This is a new reason INSIDE the published {@code structural_no_change_<reason>} branch,
-     * not an eleventh branch of the taxonomy — which is why it is named here and not as a
+     * not a branch of its own — which is why it is named here and not as a
      * {@code REASON_*} constant on {@link SpacingControlLoop} or on
      * {@link SpacingPreconditionInfeasibilityCertificate}, where the reflective doc-sync guard
      * enumerates the canonical branch names.</p>
@@ -208,5 +208,19 @@ final class SpacingEntryGuardTermination {
                         .replaceAll("[^A-Za-z0-9]+", "_")
                         .toLowerCase(Locale.ROOT)
                         .replaceAll("^_+|_+$", "");
+    }
+
+    /**
+     * The element arm's and the group arm's termination reason when the call declines before its loops.
+     * Each arm that was judged is mapped from its own reason, so the group arm is not told the element
+     * arm's "already met" for a view it declined for a structural reason; an arm out of scope keeps the
+     * call's reason.
+     */
+    static String[] perArmReasons(boolean dryRun, ApplySpacingDecision decision) {
+        String joined = mapEntryGuardToTerminationReason(dryRun, decision.noChangeReason());
+        boolean both = decision.elementNoChangeReason() != null && decision.groupNoChangeReason() != null;
+        return both ? new String[] {mapEntryGuardToTerminationReason(dryRun, decision.elementNoChangeReason()),
+                mapEntryGuardToTerminationReason(dryRun, decision.groupNoChangeReason())}
+                : new String[] {joined, joined};
     }
 }

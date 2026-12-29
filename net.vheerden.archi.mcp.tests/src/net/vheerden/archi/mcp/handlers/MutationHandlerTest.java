@@ -69,11 +69,11 @@ public class MutationHandlerTest {
     // ---- Response-envelope documentation pins ----
 
     private String descriptionOf(String toolName) {
-        return registry.getToolSpecifications().stream()
+        return net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(spec -> toolName.equals(spec.tool().name()))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("Tool not found: " + toolName))
-                .tool().description();
+                .tool());
     }
 
     @Test
@@ -158,6 +158,26 @@ public class MutationHandlerTest {
         assertEquals(true, res.get("allSucceeded"));
         assertNull("The field must stay absent in the normal case",
                 res.get("skippedOperations"));
+    }
+
+    /** The notes a label stamp fitted again reach the agent only if the row copies them across. */
+    @Test
+    public void bulkMutate_shouldPutTheRefittedNotesOnTheWire() throws Exception {
+        BulkOperationResult row = new BulkOperationResult(0, "set-view-label-expression", "updated", "v-1",
+                "ArchimateDiagramModel", "View", 1, 0, null, null, List.of(), List.of(), null, null, null, null,
+                List.of(), null, null, null, List.of(), List.of(),
+                List.of(new net.vheerden.archi.mcp.response.dto.RefittedNoteDto("n-1", 140)));
+        accessor.setBulkBehavior(ops -> BulkMutationResult.of(List.of(row), List.of(), 1, null, List.of()));
+
+        Map<String, Object> parsed = callAndParse("bulk-mutate", Map.of("operations", List.of(
+                Map.of("tool", "set-view-label-expression",
+                        "params", Map.of("viewId", "v-1", "labelExpression", "${name}")))));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> res = (Map<String, Object>) parsed.get("result");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) res.get("operations");
+
+        assertEquals(List.of(Map.of("viewObjectId", "n-1", "height", 140)), rows.get(0).get("refittedNotes"));
     }
 
     /**
@@ -1789,6 +1809,36 @@ public class MutationHandlerTest {
         assertEquals("el-1", element.get("id"));
     }
 
+    /** Only a copy is left out: a report that names something else than its row must still say what. */
+    @Test
+    public void shouldKeepAReportsId_whenACompactRowNamesAnotherEntity() throws Exception {
+        registry.setFullReplies(false);
+        accessor.setBulkBehavior(ops -> new BulkMutationResult(List.of(
+                new BulkOperationResult(0, "create-element", "created", "el-1", "BusinessActor", "Alpha")
+                        .withEffectiveElement(ElementDto.standard("el-2", "Alpha", "BusinessActor", null,
+                                "Business", null, null)),
+                new BulkOperationResult(1, "create-element", "created", "el-1", "BusinessActor", "Alpha")
+                        .withEffectiveElement(ElementDto.standard("el-1", "Alpha", "BusinessActor", null,
+                                "Business", null, null))), 2, true, null));
+        Map<String, Object> create = Map.of("tool", "create-element",
+                "params", Map.of("type", "BusinessActor", "name", "Alpha"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> operations = (List<Map<String, Object>>) getResult(
+                callAndParse("bulk-mutate", Map.of("operations", List.of(create, create)))).get("operations");
+
+        assertEquals("el-2", ((Map<?, ?>) operations.get(0).get("effectiveElement")).get("id"));
+        assertEquals(Map.of("name", "Alpha", "type", "BusinessActor", "layer", "Business"),
+                operations.get(1).get("effectiveElement"));
+    }
+
+    @Test
+    public void bulkMutate_descriptionShouldSayWhereACompactRowsIdIs() {
+        assertTrue(descriptionOf("bulk-mutate").contains("In a compact reply, the default, effectiveElement, "
+                + "effectiveRelationship and effectiveConnection leave out the id of the row's own entity: read it "
+                + "from entityId."));
+    }
+
     /** A non-concept operation's wire bytes must be exactly what they were before. */
     @Test
     public void shouldOmitTheConceptReports_whenTheOperationTouchedNoConcept() throws Exception {
@@ -1833,6 +1883,130 @@ public class MutationHandlerTest {
                 getResult(callAndParse("bulk-mutate", args)).get("operations");
         assertFalse("a non-connection operation must stay byte-identical to before",
                 operations.get(0).containsKey("effectiveConnection"));
+    }
+
+    // ---- bulk-mutate: notices of a reply too large for the client ----
+
+    /** A placement that moved {@code moved} objects, grew one container and drew fewer lines than asked. */
+    private static BulkOperationResult noisyPlacement(int index, int moved) {
+        List<net.vheerden.archi.mcp.response.dto.MovedViewObjectDto> displaced = new ArrayList<>();
+        for (int i = 0; i < moved; i++) {
+            displaced.add(new net.vheerden.archi.mcp.response.dto.MovedViewObjectDto(
+                    "moved-" + index + "-" + i, "A displaced object with a name", 1, 2, 3, 4));
+        }
+        net.vheerden.archi.mcp.response.dto.AddToViewResultDto.SkippedConnection declined =
+                new net.vheerden.archi.mcp.response.dto.AddToViewResultDto.SkippedConnection(
+                        "source", "target", "AssignmentRelationship", "rel", "ancestor_descendant_on_view");
+        return new BulkOperationResult(index, "add-to-view", "placed", "placed-" + index, "BusinessActor", "Test",
+                null, null, null, null,
+                List.of(new net.vheerden.archi.mcp.response.dto.MovedViewObjectDto("grown", "Group", 1, 2, 3, 4)),
+                displaced, null, null, null, null,
+                List.of(new net.vheerden.archi.mcp.response.dto.StructuredWarningDto(
+                        "CASCADE_GROWN_INTO_SIBLING", "a long message ".repeat(20), "", List.of("sibling"))),
+                null, null, null, List.of(declined, declined), List.of(declined));
+    }
+
+    private Map<String, Object> largeBulk(int operations, int movedEach, List<Integer> declined) throws Exception {
+        accessor.setBulkBehavior(ops -> {
+            List<BulkOperationResult> results = new ArrayList<>();
+            for (int i = 0; i < operations; i++) {
+                results.add(noisyPlacement(i, movedEach));
+            }
+            return new BulkMutationResult(results, operations, true, null).withDeclinedIndexes(declined);
+        });
+        List<Map<String, Object>> ops = new ArrayList<>();
+        for (int i = 0; i < operations; i++) {
+            ops.add(Map.of("tool", "add-to-view", "params", Map.of("viewId", "v", "elementId", "e")));
+        }
+        return callAndParse("bulk-mutate", Map.of("operations", ops));
+    }
+
+    @Test
+    public void shouldCutEachRowsNoticesToCodesIdsAndCounts_whenTheCompactReplyIsTooLarge() throws Exception {
+        Map<String, Object> reply = largeBulk(60, 2, List.of(7));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) getResult(reply).get("operations");
+        Map<String, Object> row = rows.get(3);
+        assertEquals(List.of("index", "tool", "action", "entityId", "structuredWarnings",
+                "skippedDueToNestingCount", "skippedByCapCount", "resizedAncestorIds", "movedObjectIds"),
+                List.copyOf(row.keySet()));
+        assertEquals(List.of(Map.of("code", "CASCADE_GROWN_INTO_SIBLING", "count", 1,
+                "remediationViolatorIds", List.of("sibling"))), row.get("structuredWarnings"));
+        assertEquals(2, row.get("skippedDueToNestingCount"));
+        assertEquals(1, row.get("skippedByCapCount"));
+        assertEquals(List.of("grown"), row.get("resizedAncestorIds"));
+        assertEquals(List.of("moved-3-0", "moved-3-1"), row.get("movedObjectIds"));
+        assertTrue("a declined operation keeps its whole row: " + rows.get(7),
+                rows.get(7).containsKey("entityType") && rows.get(7).containsKey("movedObjects"));
+        assertFalse(getResult(reply).containsKey("noticeTotals"));
+        assertTrue(String.valueOf(reply.get("nextSteps")).contains("codes, object ids and counts"));
+    }
+
+    /** Object ids have no bound of their own, so they too must give way: only what cannot be left out may. */
+    @Test
+    public void shouldCountNoticesForTheWholeCall_whenTheirIdsAloneWouldPassTheLimit() throws Exception {
+        Map<String, Object> reply = largeBulk(150, 40, List.of());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) getResult(reply).get("operations");
+        assertEquals(150, rows.size());
+        rows.forEach(row -> assertEquals(List.of("index", "tool", "action", "entityId"),
+                List.copyOf(row.keySet())));
+        assertEquals(Map.of("structuredWarnings", Map.of("CASCADE_GROWN_INTO_SIBLING", 150),
+                "resizedAncestors", 150, "movedObjects", 6000,
+                "skippedDueToNesting", 300, "skippedByCap", 150), getResult(reply).get("noticeTotals"));
+        assertTrue(String.valueOf(reply.get("nextSteps")).contains("noticeTotals"));
+    }
+
+    /** The totals are for the whole call, so they count a declined operation's notices though its row has them. */
+    @Test
+    public void shouldCountADeclinedRowsNoticesInTheTotals_whileKeepingThatRowWhole() throws Exception {
+        Map<String, Object> reply = largeBulk(150, 40, List.of(7));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) getResult(reply).get("operations");
+        assertEquals("Test", rows.get(7).get("entityName"));
+        assertEquals(40, ((List<?>) rows.get(7).get("movedObjects")).size());
+        assertEquals(List.of("index", "tool", "action", "entityId"), List.copyOf(rows.get(8).keySet()));
+        assertEquals(Map.of("structuredWarnings", Map.of("CASCADE_GROWN_INTO_SIBLING", 150),
+                "resizedAncestors", 150, "movedObjects", 6000,
+                "skippedDueToNesting", 300, "skippedByCap", 150), getResult(reply).get("noticeTotals"));
+    }
+
+    /** Stubbed, because really creating a relationship needs Archi's rules, which load only inside OSGi. */
+    @Test
+    public void shouldAnswerInCompactForm_when150RelationshipsAreCreated() throws Exception {
+        accessor.setBulkBehavior(ops -> {
+            List<BulkOperationResult> results = new ArrayList<>();
+            for (int i = 0; i < 150; i++) {
+                results.add(new BulkOperationResult(i, "create-relationship", "created", "rel-" + i,
+                        "AssociationRelationship", "flow " + i)
+                        .withEffectiveRelationship(new RelationshipDto("rel-" + i, "flow " + i,
+                                "AssociationRelationship", null, "source-" + i, "target-" + i, false,
+                                "documentation ".repeat(10), null, "Source " + i, "Target " + i,
+                                null, false, null)));
+            }
+            return new BulkMutationResult(results, 150, true, null);
+        });
+        List<Map<String, Object>> ops = new ArrayList<>();
+        for (int i = 0; i < 150; i++) {
+            ops.add(Map.of("tool", "create-relationship", "params", Map.of("type", "AssociationRelationship",
+                    "sourceId", "source-" + i, "targetId", "target-" + i)));
+        }
+
+        Map<String, Object> reply = callAndParse("bulk-mutate", Map.of("operations", ops));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) getResult(reply).get("operations");
+        assertEquals(150, rows.size());
+        for (int i = 0; i < 150; i++) {
+            assertEquals(Map.of("index", i, "tool", "create-relationship", "action", "created",
+                    "entityId", "rel-" + i), rows.get(i));
+        }
+        Map<?, ?> meta = (Map<?, ?>) reply.get("_meta");
+        assertEquals(true, meta.get("isTruncated"));
+        assertEquals(150, meta.get("totalCount"));
     }
 
     @Test
@@ -1922,11 +2096,11 @@ public class MutationHandlerTest {
         // The bulk-mutate tool description is built from BulkOperation.SUPPORTED_TOOLS_ORDERED.
         // Adding "update-model" to the list automatically extends the description.
         // This is the regression pin for the one-liner registry insert in BulkOperation.
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "bulk-mutate".equals(s.tool().name()))
                 .findFirst()
                 .orElseThrow()
-                .tool().description();
+                .tool());
         assertNotNull(description);
         assertTrue("bulk-mutate description must advertise update-model",
                 description.contains("update-model"));
@@ -1935,11 +2109,11 @@ public class MutationHandlerTest {
     @Test
     public void shouldAdvertiseAddViewReferenceToView_inBulkMutateDescription() {
         // Regression pin for the one-liner registry insert.
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "bulk-mutate".equals(s.tool().name()))
                 .findFirst()
                 .orElseThrow()
-                .tool().description();
+                .tool());
         assertNotNull(description);
         assertTrue("bulk-mutate description must advertise add-view-reference-to-view",
                 description.contains("add-view-reference-to-view"));
@@ -1955,11 +2129,11 @@ public class MutationHandlerTest {
         //
         // Assert SHORT, STABLE substrings, not whole sentences: a full-string match would
         // fail on the next innocuous rewording of the description.
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "bulk-mutate".equals(s.tool().name()))
                 .findFirst()
                 .orElseThrow()
-                .tool().description();
+                .tool());
         assertNotNull(description);
         assertTrue("bulk-mutate description must point at the standalone tool of the same name",
                 description.contains("standalone tool of the same name"));
@@ -1978,11 +2152,11 @@ public class MutationHandlerTest {
         // (verified against the registered tool names), so bulk-mutate is its only
         // LLM-facing surface. The pointer above would send an agent looking for a tool that
         // does not exist unless this exception is named and documented here.
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "bulk-mutate".equals(s.tool().name()))
                 .findFirst()
                 .orElseThrow()
-                .tool().description();
+                .tool());
         assertNotNull(description);
         assertTrue("bulk-mutate description must name the bulk-only operation as an exception",
                 description.contains("set-view-label-expression is bulk-only"));
@@ -2010,11 +2184,11 @@ public class MutationHandlerTest {
      */
     @Test
     public void shouldNotDuplicatePerOperationDetail_inBulkMutateDescription() {
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "bulk-mutate".equals(s.tool().name()))
                 .findFirst()
                 .orElseThrow()
-                .tool().description();
+                .tool());
         assertNotNull(description);
         // Parameters that belong exclusively to standalone-documented operations. If one of
         // these appears here, per-op detail has started leaking into the batching surface.
@@ -2036,11 +2210,11 @@ public class MutationHandlerTest {
      */
     @Test
     public void shouldExplainWhyImageImportIsNotBulkable_inBulkMutateDescription() {
-        String description = registry.getToolSpecifications().stream()
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(registry.getToolSpecifications().stream()
                 .filter(s -> "bulk-mutate".equals(s.tool().name()))
                 .findFirst()
                 .orElseThrow()
-                .tool().description();
+                .tool());
         assertNotNull(description);
         assertTrue("bulk-mutate must name the import tool it cannot carry",
                 description.contains("add-image-to-model"));

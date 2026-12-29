@@ -2,13 +2,7 @@ package net.vheerden.archi.mcp.model;
 
 import static org.junit.Assert.assertTrue;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.reflect.RecordComponent;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -19,6 +13,7 @@ import java.util.regex.Pattern;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.LayoutQualityAssessor.CoverageDimension;
 import net.vheerden.archi.mcp.model.LayoutQualityAssessor.MetricFindings;
 
@@ -293,19 +288,6 @@ public class MetricFindingRegistryParityTest {
     }
 
     private static String readSource(String relative) {
-        Path dir = Paths.get("").toAbsolutePath();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            Path candidate = dir.resolve(relative);
-            if (Files.exists(candidate)) {
-                try {
-                    return Files.readString(candidate, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("Failed to read " + candidate, e);
-                }
-            }
-            dir = dir.getParent();
-        }
-        throw new AssertionError("Could not locate " + relative + " by walking up from "
-                + Paths.get("").toAbsolutePath());
+        return RepoFiles.read(relative);
     }
 }

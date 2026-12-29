@@ -7,7 +7,6 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -16,6 +15,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * Holds the layer boundary the architecture document states: only the {@code model} package
@@ -35,11 +36,6 @@ import org.junit.Test;
  */
 public class ModelLayerBoundaryContractTest {
 
-    private static final String[] SOURCE_ROOTS = {
-            "net.vheerden.archi.mcp/src",
-            "../net.vheerden.archi.mcp/src",
-    };
-
     /** The package below the source root that is allowed to touch the model framework. */
     private static final String MODEL_PACKAGE = "net/vheerden/archi/mcp/model/";
 
@@ -56,7 +52,7 @@ public class ModelLayerBoundaryContractTest {
 
     @Test
     public void shouldKeepEmfAndArchimateToolTypesInsideTheModelPackage_soHandlersReachThemOnlyThroughTheAccessor() {
-        Path root = firstResolvable();
+        Path root = RepoFiles.path("net.vheerden.archi.mcp/src");
         List<Path> outside = javaFiles(root).stream()
                 .filter(p -> !isModel(root, p))
                 .collect(Collectors.toList());
@@ -78,7 +74,7 @@ public class ModelLayerBoundaryContractTest {
 
     @Test
     public void shouldFindModelFrameworkReferencesInsideTheModelPackage_soTheBoundaryScanCannotPassByMatchingNothing() {
-        Path root = firstResolvable();
+        Path root = RepoFiles.path("net.vheerden.archi.mcp/src");
         long withReferences = javaFiles(root).stream()
                 .filter(p -> isModel(root, p))
                 .filter(p -> MODEL_FRAMEWORK_REFERENCE.matcher(codeOnly(read(p))).find())
@@ -156,17 +152,6 @@ public class ModelLayerBoundaryContractTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    private static Path firstResolvable() {
-        for (String candidate : SOURCE_ROOTS) {
-            Path path = Paths.get(candidate);
-            if (Files.isDirectory(path)) {
-                return path;
-            }
-        }
-        throw new AssertionError("None of " + String.join(", ", SOURCE_ROOTS) + " resolved from "
-                + Paths.get("").toAbsolutePath() + "; the scan cannot silently cover nothing");
     }
 
     private static String read(Path file) {

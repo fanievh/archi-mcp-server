@@ -497,8 +497,10 @@ public class ChannelNudgingPass {
                         List<RoutingRect> allObstacles) {
         // Build connection-id → endpoint record map for fast lookup during rollback.
         Map<String, RoutingPipeline.ConnectionEndpoints> connById = new LinkedHashMap<>();
+        Map<String, Integer> connectionOrder = new LinkedHashMap<>();
         for (RoutingPipeline.ConnectionEndpoints c : connections) {
             connById.put(c.connectionId(), c);
+            connectionOrder.putIfAbsent(c.connectionId(), connectionOrder.size());
         }
 
         // Deterministic channel iteration: sort by (axis, gapLow, gapHigh).
@@ -547,9 +549,10 @@ public class ChannelNudgingPass {
             int dynamicCap = Math.max(MAX_TRACK_SPACING_PX, corridorWidth / 7);
             spacing = Math.min(spacing, dynamicCap);
 
-            // Deterministic tie-break: sort occupants by connection ID lexicographic.
+            // Tracks go by where each run turns, then by connection order, never by ID: Archi's are random.
             List<RouteSegmentRun> sortedOccupants = new ArrayList<>(channel.occupants);
-            sortedOccupants.sort(Comparator.comparing(r -> r.connectionId));
+            sortedOccupants.sort(TrackOrder.byTurns(connById)
+                    .thenComparingInt(r -> connectionOrder.get(r.connectionId)));
 
             for (int i = 0; i < sortedOccupants.size(); i++) {
                 RouteSegmentRun run = sortedOccupants.get(i);

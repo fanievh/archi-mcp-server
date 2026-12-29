@@ -339,9 +339,12 @@ public final class QualityTargetTermination {
      */
     public static String getRemediation(String limitingFactor) {
         return switch (limitingFactor) {
-            case "labelOverlaps" -> "Re-run auto-route-connections with labelPolicy=auto-hide-on-collision "
-                    + "to hide only labels with no collision-free position (each listed by ID in hiddenLabels, "
-                    + "reversible via update-view-connection showLabel=true), or set labelPosition by hand";
+            case "labelOverlaps" -> "Run auto-route-connections with mode: \"labels-only\" to place the "
+                    + "labels again without touching a route. For a label that still collides, set labelPosition "
+                    + "by hand or hide it with showLabel=false, both through update-view-connection. As a last "
+                    + "resort, auto-route-connections with mode: \"full\" and "
+                    + "labelPolicy: \"auto-hide-on-collision\" hides every label that has no free position"
+                    + FULL_RE_ROUTE_RISK;
             case "overlaps" -> "Increase spacing parameter or use layout-within-group "
                     + "to reposition overlapping elements";
             case "edgeCrossings" -> "Run optimize-group-order to reduce inter-group crossings, "
@@ -357,29 +360,44 @@ public final class QualityTargetTermination {
             case "parentLabelObscured" -> "Move overlapping children away from the parent group's "
                     + "name area, or grow the parent group via auto-size";
             case "offCanvas" -> "Reposition off-canvas elements onto the visible canvas via "
-                    + "update-element-position, or run clean-canvas to recompute view bounds";
-            case "labelTruncations" -> "Use update-view-connection to set labelPosition "
-                    + "(source/middle/target) on truncated labels, or shorten the label text";
-            case "interiorTerminations" -> "Re-run auto-route-connections after element repositioning — "
-                    + "interior terminations indicate stored bendpoints inside element bounds, "
-                    + "requiring face-aware re-routing";
-            case "zigzags" -> "Re-run auto-route-connections with a higher iteration target — "
-                    + "zigzag patterns indicate PathStraightener.eliminateReversals did not converge "
-                    + "for this connection";
+                    + "update-view-object";
+            case "labelTruncations" -> "Run resize-elements-to-fit, or give the elements whose names are "
+                    + "cut off or broken more width or height with update-view-object";
+            case "connectionThroughTitle" -> "Move the container's title with update-view-object "
+                    + "(textAlignment or verticalTextAlignment), or move the elements the connection "
+                    + "joins; the router does not avoid titles";
+            case "interiorTerminations" -> "Stored bendpoints lie inside an element. Reposition elements "
+                    + "that crowd the route's end if there are any, then run auto-route-connections with "
+                    + "mode: \"full\" and connectionIds naming those connections"
+                    + FULL_RE_ROUTE_RISK;
+            case "zigzags" -> "Run auto-route-connections with mode: \"full\" and connectionIds naming the "
+                    + "connections that double back"
+                    + FULL_RE_ROUTE_RISK;
             case "connectionEdgeCoincidence" -> "Reposition the coincident-aligned element via "
-                    + "update-element-position to break the parallel alignment, or re-run "
-                    + "auto-route-connections to choose a different corridor";
-            case "hubPortQuality" -> "Run auto-route-connections with port-distribution enabled — "
-                    + "multiple connections share a single port slot on a hub face";
-            case "coincidentSegments" -> "Re-route the affected connections via auto-route-connections "
-                    + "to choose distinct corridors, or reposition source/target elements to break "
-                    + "the parallel alignment";
-            case "nonOrthogonalTerminals" -> "Re-run auto-route-connections after element repositioning, "
-                    + "or use update-element-position to adjust source/target positions so terminal "
-                    + "segments approach element edges orthogonally";
+                    + "update-view-object to break the parallel alignment, or run "
+                    + "auto-route-connections with mode: \"full\" to choose a different corridor"
+                    + FULL_RE_ROUTE_RISK;
+            case "hubPortQuality" -> "Several connections share one port on a hub's face. Enlarge the hub "
+                    + "(detect-hub-elements suggests a size, update-view-object sets it), then run "
+                    + "auto-route-connections with mode: \"full\" to spread them"
+                    + FULL_RE_ROUTE_RISK;
+            case "coincidentSegments" -> "Reposition source/target elements to break the parallel "
+                    + "alignment, or run auto-route-connections with mode: \"full\" and connectionIds naming "
+                    + "the affected connections to choose distinct corridors"
+                    + FULL_RE_ROUTE_RISK;
+            case "nonOrthogonalTerminals" -> "Run auto-route-connections with mode: \"terminals-only\", "
+                    + "which straightens only the ends of each connection, or use update-view-object to "
+                    + "adjust source/target positions";
             default -> "Review the assess-layout ratingBreakdown for details";
         };
     }
+
+    /**
+     * Said wherever a full re-route is suggested: it plans every route afresh, and after an ELK
+     * layout, which placed elements and routes together, the new routes may cross more often.
+     */
+    private static final String FULL_RE_ROUTE_RISK =
+            " — after an ELK layout a full re-route can raise crossings, so compare with assess-layout";
 
     // ------------------------------------------------------------------
     // Did this call leave the view worse than it found it?
@@ -469,18 +487,6 @@ public final class QualityTargetTermination {
      * rather than filled with one that does not help.
      */
     private static final String NO_REMEDIATION_TOOL = "";
-
-    /**
-     * Writes the rating disclosure onto an approval card's {@code proposedChanges} map.
-     *
-     * @see RatingRegressionDisclosure#putDisclosure
-     */
-    public static void putRatingDisclosure(Map<String, Object> proposedChanges,
-            String ratingBefore, List<StructuredWarningDto> structuredWarnings) {
-        RatingRegressionDisclosure.putDisclosure(proposedChanges,
-                StructuredWarningCodes.AUTO_LAYOUT_RATING_REGRESSED,
-                ratingBefore, structuredWarnings);
-    }
 
     /**
      * Writes the rating disclosure onto an approval card, with the remedy the card's reader has.

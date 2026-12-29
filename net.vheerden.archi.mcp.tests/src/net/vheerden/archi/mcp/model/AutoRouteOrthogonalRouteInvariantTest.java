@@ -12,6 +12,7 @@ import java.util.stream.Stream;
 
 import org.junit.Test;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.model.routing.ViewFixture;
 import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
 import net.vheerden.archi.mcp.response.dto.AutoRouteResultDto;
@@ -129,14 +130,9 @@ public class AutoRouteOrthogonalRouteInvariantTest {
                 && outer.y() + outer.h() >= inner.y() + inner.h();
     }
 
-    /** Every captured view fixture, from the test project root or the repository root. */
+    /** Every captured view fixture. */
     private static List<Path> capturedViews() throws IOException {
-        Path dir = Path.of("testdata");
-        if (!Files.isDirectory(dir)) {
-            dir = Path.of("net.vheerden.archi.mcp.tests", "testdata");
-        }
-        assertTrue("testdata directory found from " + Path.of("").toAbsolutePath(), Files.isDirectory(dir));
-        try (Stream<Path> files = Files.list(dir)) {
+        try (Stream<Path> files = Files.list(RepoFiles.path("net.vheerden.archi.mcp.tests/testdata"))) {
             return files.filter(p -> p.getFileName().toString().endsWith("-fixture.json")).sorted().toList();
         }
     }

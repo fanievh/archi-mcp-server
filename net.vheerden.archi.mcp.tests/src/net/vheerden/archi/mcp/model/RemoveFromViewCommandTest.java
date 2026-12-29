@@ -20,6 +20,7 @@ import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IArchimateRelationship;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
+import com.archimatetool.model.IDiagramModelConnection;
 import com.archimatetool.model.IDiagramModelGroup;
 
 /**
@@ -477,5 +478,31 @@ public class RemoveFromViewCommandTest {
             assertTrue("Refuse-to-mutate: connection must remain attached to target after cert failure",
                     targetViewObj.getTargetConnections().contains(connection));
         }
+    }
+
+    /**
+     * Undo puts each connection back where it sat in its ends' lists. Removing the target of the
+     * source's first connection, then undoing, must leave the source's outgoing list in its first
+     * order; reconnecting appends, which would move the restored connection after its siblings.
+     */
+    @Test
+    public void shouldRestoreTheConnectionListsInTheirOrder_whenUndone() {
+        IDiagramModelArchimateObject third = factory.createDiagramModelArchimateObject();
+        third.setArchimateElement(factory.createApplicationComponent());
+        third.setBounds(450, 50, 120, 55);
+        view.getChildren().add(third);
+        IDiagramModelConnection second = factory.createDiagramModelConnection();
+        second.connect(sourceViewObj, third);
+        IDiagramModelConnection last = factory.createDiagramModelConnection();
+        last.connect(sourceViewObj, third);
+        List<IDiagramModelConnection> before = List.copyOf(sourceViewObj.getSourceConnections());
+        assertEquals("the removed box's connection is the first of three", connection, before.get(0));
+
+        RemoveFromViewCommand cmd = new RemoveFromViewCommand(targetViewObj, view, List.of(connection));
+        cmd.execute();
+        cmd.undo();
+
+        assertEquals("the source's outgoing connections must be back in their first order",
+                before, List.copyOf(sourceViewObj.getSourceConnections()));
     }
 }

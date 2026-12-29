@@ -13,7 +13,6 @@ import org.eclipse.gef.commands.Command;
 import com.archimatetool.editor.model.commands.NonNotifyingCompoundCommand;
 
 import com.archimatetool.model.IArchimateDiagramModel;
-import com.archimatetool.model.IArchimateRelationship;
 import com.archimatetool.model.IConnectable;
 import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelConnection;
@@ -37,7 +36,7 @@ import net.vheerden.archi.mcp.response.dto.AbsoluteBendpointDto;
  *       {@code auto-layout-and-route}, judges the result by re-assessing the layout.</li>
  *   <li>{@link #computeLabelsOnly} runs when a caller asks for it ({@code auto-route-connections}
  *       {@code mode: "labels-only"}) and has no assessment behind it, so it keeps the labels' current
- *       positions unless the best trial scores strictly lower by the optimizer's own measure.</li>
+ *       positions unless the best trial is strictly better by the optimizer's own measure.</li>
  * </ul>
  *
  * <p>Lives outside the accessor facade because it is a self-contained pass over the diagram: it
@@ -111,12 +110,12 @@ final class LabelOptimizationPass {
      * stay out: a connection with a connection at an end (it has no endpoint box to draw from), and a plain
      * diagram connection, such as one to a Note.</p>
      *
-     * @param queuedVisibility connection id → visibility a queued command will set, or null outside
+     * @param queued the visibility and names a queued command will set, or null outside
      *                         batch mode; see {@link LabelVisibilityReadback#isShown}
      * @return the commands that apply the result, or null when nothing changes
      */
-    static Result compute(IArchimateDiagramModel diagramModel, int trials, Map<String, Boolean> queuedVisibility) {
-        Input input = buildInput(diagramModel, queuedVisibility);
+    static Result compute(IArchimateDiagramModel diagramModel, int trials, QueuedLabels queued) {
+        Input input = buildInput(diagramModel, queued);
         if (input == null) {
             return null;
         }
@@ -146,7 +145,7 @@ final class LabelOptimizationPass {
         }
 
         // Perpendicular "Label Offset" commands (Archi 5.10+); feature-guarded → emits nothing before 5.10.
-        commands.addAll(LabelOffsetSupport.buildOffsetCommands(result.offsets(), connLookup, queuedVisibility));
+        commands.addAll(LabelOffsetSupport.buildOffsetCommands(result.offsets(), connLookup, QueuedLabels.visibilityOf(queued)));
 
         if (commands.isEmpty()) {
             return null;
@@ -164,8 +163,8 @@ final class LabelOptimizationPass {
      *
      * @param compound      the label commands, possibly empty; never null
      * @param labels        the shown labels the pass placed, 0 when the view has none
-     * @param unchanged     true when the view has labels and no placement scored strictly lower than the labels as
-     *                      they stand, so nothing changes: every label keeps its position and its anchor
+     * @param unchanged     true when the view has labels and no placement was better than the labels as they stand (a
+     *                      lower score, or the same with fewer labels cramped by another line), so nothing changes: every label keeps its position and its anchor
      */
     record LabelsOnlyResult(NonNotifyingCompoundCommand compound, int labels, boolean unchanged) {}
 
@@ -179,8 +178,9 @@ final class LabelOptimizationPass {
      * never tries the current assignment itself, so its best can score higher than what a hand-tuned view already
      * holds, or the same with labels moved:</p>
      * <ul>
-     *   <li>the lower of the two new assignments is applied when it scores strictly lower than the labels as they
-     *       stand; on a tie between them the best trial wins, as the search itself prefers a text position to a new
+     *   <li>the better of the two new assignments is applied when it is strictly better than the labels as they
+     *       stand: a lower score, or the same score with fewer labels short of room to another line
+     *       ({@link LabelPositionOptimizer#countCramped}); on a tie between them the best trial wins, as the search itself prefers a text position to a new
      *       anchor;</li>
      *   <li>otherwise nothing changes, so a second run over the result is a no-op.</li>
      * </ul>
@@ -188,12 +188,12 @@ final class LabelOptimizationPass {
      * <p>Only {@link SetTextPositionCommand} and {@link SetTextRelativePositionCommand} are built: no bendpoint, loop,
      * router type, bounds or label visibility changes.</p>
      *
-     * @param queuedVisibility connection id → visibility a queued command will set, or null outside batch mode; see
+     * @param queued the visibility and names a queued command will set, or null outside batch mode; see
      *                         {@link LabelVisibilityReadback#isShown}
      */
     static LabelsOnlyResult computeLabelsOnly(IArchimateDiagramModel diagramModel, int trials,
-            Map<String, Boolean> queuedVisibility) {
-        Input input = buildInput(diagramModel, queuedVisibility);
+            QueuedLabels queued) {
+        Input input = buildInput(diagramModel, queued);
         if (input == null) {
             return new LabelsOnlyResult(new NonNotifyingCompoundCommand("Labels-only pass (0 labels)"), 0, false);
         }
@@ -217,17 +217,28 @@ final class LabelOptimizationPass {
         double inPlace = optimizer.scoreAssignment(input.batchInput(), input.batchPaths(), input.allObstacles(),
                 input.labelExcludeSets(), current, anchorsInPlace);
 
-        boolean moved = best.totalScore() <= inPlace && best.totalScore() < asTheyStand;
-        boolean anchored = !moved && inPlace < asTheyStand;
+        // Fewer collisions first, then fewer labels without enough room to another line.
+        int crampedBest = optimizer.countCramped(input.batchInput(), input.batchPaths(), best.allPositions(),
+                best.offsets());
+        int crampedInPlace = optimizer.countCramped(input.batchInput(), input.batchPaths(), current, anchorsInPlace);
+        int crampedNow = optimizer.countCramped(input.batchInput(), input.batchPaths(), current, Map.of());
+        boolean moved = !better(inPlace, crampedInPlace, best.totalScore(), crampedBest)
+                && better(best.totalScore(), crampedBest, asTheyStand, crampedNow);
+        boolean anchored = !moved && better(inPlace, crampedInPlace, asTheyStand, crampedNow);
         Map<String, Integer> positions = moved ? best.changedPositions() : Map.of();
         Map<String, Integer> offsets = moved ? best.offsets() : anchored ? anchorsInPlace : Map.of();
         List<Command> commands = LabelOffsetSupport.buildLabelCommands(
-                positions, offsets, input.batchConnections(), queuedVisibility);
+                positions, offsets, input.batchConnections(), QueuedLabels.visibilityOf(queued));
 
         NonNotifyingCompoundCommand compound = new NonNotifyingCompoundCommand("Labels-only pass ("
                 + input.batchConnections().size() + " labels, " + trials + " trials)");
         commands.forEach(compound::add);
         return new LabelsOnlyResult(compound, input.batchConnections().size(), !moved && !anchored);
+    }
+
+    /** Whether the first assignment is better: a lower score, or the same score and fewer cramped labels. */
+    private static boolean better(double score, int cramped, double otherScore, int otherCramped) {
+        return score < otherScore || (score == otherScore && cramped < otherCramped);
     }
 
     /**
@@ -237,8 +248,8 @@ final class LabelOptimizationPass {
      *
      * @return the score, or null when the view has no shown label to place
      */
-    static Double labelsAsTheyStandScore(IArchimateDiagramModel diagramModel, Map<String, Boolean> queuedVisibility) {
-        Input input = buildInput(diagramModel, queuedVisibility);
+    static Double labelsAsTheyStandScore(IArchimateDiagramModel diagramModel, QueuedLabels queued) {
+        Input input = buildInput(diagramModel, queued);
         if (input == null) {
             return null;
         }
@@ -253,7 +264,7 @@ final class LabelOptimizationPass {
      * The optimizer's inputs over the diagram as it stands, built one way for every entry so that each scores the
      * same view.
      */
-    private record Input(List<RoutingPipeline.ConnectionEndpoints> batchInput,
+    record Input(List<RoutingPipeline.ConnectionEndpoints> batchInput,
             List<List<AbsoluteBendpointDto>> batchPaths, List<IDiagramModelArchimateConnection> batchConnections,
             List<RoutingRect> allObstacles, Map<String, Set<String>> labelExcludeSets,
             Set<String> offsetWritableIds) {
@@ -274,7 +285,7 @@ final class LabelOptimizationPass {
      * and one whose label is hidden as a line only. A connection with a connection at an end and a plain diagram
      * connection stay out.</p>
      */
-    private static Input buildInput(IArchimateDiagramModel diagramModel, Map<String, Boolean> queuedVisibility) {
+    static Input buildInput(IArchimateDiagramModel diagramModel, QueuedLabels queued) {
         List<AssessmentNode> nodes = AssessmentCollector.collectAssessmentNodes(diagramModel);
         List<IDiagramModelConnection> allConnections =
                 AssessmentCollector.collectAllConnections(diagramModel);
@@ -312,17 +323,13 @@ final class LabelOptimizationPass {
             }
 
             // Extract label text
-            String labelText = "";
-            IArchimateRelationship connRel = archConn.getArchimateRelationship();
-            if (connRel != null && connRel.getName() != null) {
-                labelText = connRel.getName();
-            }
+            String labelText = LabelVisibilityReadback.drawnLabelText(archConn, queued);
             // An unlabelled connection, or one whose label is hidden (in the model, or by the batch), still
             // draws its line, and a label lying on that line reads as its label. So it goes in as a line
             // only: empty text, which the optimizer never places. It stays out of batchConnections, so no
             // command is ever built for it and it is never counted in labelsOptimized: a hidden label has
             // no position to optimise and no offset to apply.
-            boolean lineOnly = labelText.isEmpty() || !LabelVisibilityReadback.isShown(archConn, queuedVisibility);
+            boolean lineOnly = labelText.isEmpty() || !LabelVisibilityReadback.isShown(archConn, QueuedLabels.visibilityOf(queued));
 
             RoutingRect srcRect = new RoutingRect(
                     (int) srcNode.x(), (int) srcNode.y(),
@@ -364,23 +371,24 @@ final class LabelOptimizationPass {
         }
 
         // Build per-connection label exclusion sets
+        RoutingExcludeSets.SubtreeIndex subtrees = RoutingExcludeSets.subtreeIndex(nodes);
         Map<String, Set<String>> labelExcludeSets = new LinkedHashMap<>();
         for (RoutingPipeline.ConnectionEndpoints conn : batchInput) {
             Set<String> excludeIds = new HashSet<>();
             if (conn.source().id() != null) {
                 excludeIds.add(conn.source().id());
                 excludeIds.addAll(RoutingExcludeSets.ancestorIds(conn.source().id(), nodeMap));
-                excludeIds.addAll(RoutingExcludeSets.descendantIds(conn.source().id(), nodes));
+                excludeIds.addAll(subtrees.descendantIds(conn.source().id()));
             }
             if (conn.target().id() != null) {
                 excludeIds.add(conn.target().id());
                 excludeIds.addAll(RoutingExcludeSets.ancestorIds(conn.target().id(), nodeMap));
-                excludeIds.addAll(RoutingExcludeSets.descendantIds(conn.target().id(), nodes));
+                excludeIds.addAll(subtrees.descendantIds(conn.target().id()));
             }
             labelExcludeSets.put(conn.connectionId(), excludeIds);
         }
 
         return new Input(batchInput, batchPaths, batchConnections, allObstacles, labelExcludeSets,
-                LabelOffsetSupport.offsetWritableIds(true, batchConnections, queuedVisibility));
+                LabelOffsetSupport.offsetWritableIds(true, batchConnections, QueuedLabels.visibilityOf(queued)));
     }
 }

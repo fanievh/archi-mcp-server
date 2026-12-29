@@ -204,7 +204,7 @@ public class KeywordCaseFoldLocaleTest {
     public void shouldNameAnIntegerModelId_asOnEnglish() {
         String message = harness().message("get-views", "modelId", 7);
 
-        assertEquals("modelId must be the id of an open model, as a non-empty string; got a integer", message);
+        assertEquals("modelId must be the id of an open model, as a non-empty string; got a number", message);
     }
 
     // ---- the spacing tools' reason code ----------------------------------------------------

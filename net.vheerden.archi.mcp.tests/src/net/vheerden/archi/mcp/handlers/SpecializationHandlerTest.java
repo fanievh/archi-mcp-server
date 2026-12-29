@@ -64,7 +64,7 @@ public class SpecializationHandlerTest {
     @Test
     public void shouldHaveMutationOrQueryPrefix_inDescriptions() {
         registry.getToolSpecifications().forEach(spec -> {
-            String desc = spec.tool().description();
+            String desc = net.vheerden.archi.mcp.registry.PublishedText.of(spec.tool());
             String name = spec.tool().name();
             if ("get-specialization-usage".equals(name)) {
                 assertTrue(name + " should be [Query]", desc.startsWith("[Query]"));
@@ -76,7 +76,7 @@ public class SpecializationHandlerTest {
 
     @Test
     public void shouldCrossReferenceInlineSpecializationParam() {
-        String createDesc = findTool("create-specialization").description();
+        String createDesc = net.vheerden.archi.mcp.registry.PublishedText.of(findTool("create-specialization"));
         assertTrue("Should mention create-element inline param",
                 createDesc.contains("create-element"));
     }
@@ -187,8 +187,8 @@ public class SpecializationHandlerTest {
 
     @Test
     public void shouldDescribeImagePathClearSemantic_inDescriptions() {
-        String createDesc = findTool("create-specialization").description();
-        String updateDesc = findTool("update-specialization").description();
+        String createDesc = net.vheerden.archi.mcp.registry.PublishedText.of(findTool("create-specialization"));
+        String updateDesc = net.vheerden.archi.mcp.registry.PublishedText.of(findTool("update-specialization"));
         assertTrue("create-spec description should reference imagePath",
                 createDesc.contains("imagePath"));
         assertTrue("update-spec description should reference imagePath",
@@ -249,7 +249,7 @@ public class SpecializationHandlerTest {
 
     @Test
     public void updateSpecialization_descriptionShouldDocumentResponseFields() {
-        String desc = findTool("update-specialization").description();
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(findTool("update-specialization"));
         // NOTE: `conceptType` alone is NOT a valid pin — it is already a required
         // request parameter in this description. Pin the response sentence instead.
         assertTrue("must state the returned name is the post-update one",
@@ -262,7 +262,7 @@ public class SpecializationHandlerTest {
 
     @Test
     public void deleteSpecialization_descriptionShouldLocateUsageCountOnTheErrorPath() {
-        String desc = findTool("delete-specialization").description();
+        String desc = net.vheerden.archi.mcp.registry.PublishedText.of(findTool("delete-specialization"));
         assertTrue("must name clearedFromConcepts", desc.contains("clearedFromConcepts"));
         // The pre-existing description already promised usageCount, but that value is
         // thrown as ModelAccessException details on the refusal path — it is NOT a
@@ -288,7 +288,7 @@ public class SpecializationHandlerTest {
                     findTool(toolName).inputSchema().properties();
             @SuppressWarnings("unchecked")
             Map<String, Object> imagePathProp = (Map<String, Object>) properties.get("imagePath");
-            String desc = (String) imagePathProp.get("description");
+            String desc = net.vheerden.archi.mcp.registry.PublishedText.withTopic(toolName, imagePathProp.get("description"));
             assertFalse(toolName + " must not describe the path as a content hash",
                     desc.contains("sha1"));
             assertFalse(toolName + " must not publish a constructable path format",

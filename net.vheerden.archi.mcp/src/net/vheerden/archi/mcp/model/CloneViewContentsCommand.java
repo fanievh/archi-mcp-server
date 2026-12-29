@@ -84,6 +84,10 @@ import net.vheerden.archi.mcp.response.ErrorCode;
  * <p>Redo replays the objects and connections the first run created, never copies again, so a redo
  * restores exactly the clone that was undone.</p>
  *
+ * <p>A copy that throws part-way takes back what it wrote before the failure reaches the caller: the
+ * connections it wired, one left half-wired, the objects it added and the metadata it set. Its undo and
+ * redo act only on a copy that completed, so nothing else could.</p>
+ *
  * <p><strong>CRITICAL:</strong> cloned view objects and connections reference the SAME model
  * elements and relationships as the source; nothing in the model is copied. {@code EcoreUtil.copy()}
  * is intentionally avoided on the objects and connections themselves, which hold those references,
@@ -151,31 +155,70 @@ class CloneViewContentsCommand extends Command implements CommitSkippableCommand
             return;
         }
         metadataBefore = ViewMetadata.of(clone);
-        copyViewMetadata(source, clone);
-        metadataAfter = ViewMetadata.of(clone);
-
         // Only what this copy adds, so undo leaves anything else in the view where it is.
         int alreadyThere = clone.getChildren().size();
-        Map<String, IConnectable> idMapping = new LinkedHashMap<>();
-        cloneChildren(source, clone, idMapping);
-        anchorToCopies(idMapping);
-        copiedChildren.addAll(clone.getChildren().subList(alreadyThere, clone.getChildren().size()));
+        List<IDiagramModelConnection> copiedConnections = new ArrayList<>();
+        try {
+            copyViewMetadata(source, clone);
+            metadataAfter = ViewMetadata.of(clone);
 
-        // Every connection is mapped before any is wired, so an end that is itself a connection
-        // resolves whichever order the two are found in. A connection is held by its source end, so
-        // wiring them in the order they are found wires that end first.
-        List<IDiagramModelConnection> connections = new ArrayList<>();
-        collectConnections(source, connections);
-        for (IDiagramModelConnection conn : connections) {
-            idMapping.put(conn.getId(), cloneConnection(conn));
-        }
-        for (IDiagramModelConnection conn : connections) {
-            Command connect = connectCommand((IDiagramModelConnection) idMapping.get(conn.getId()),
-                    mapped(idMapping, conn.getSource()), mapped(idMapping, conn.getTarget()));
-            connect.execute();
-            connectionCommands.add(connect);
+            Map<String, IConnectable> idMapping = new LinkedHashMap<>();
+            cloneChildren(source, clone, idMapping);
+            anchorToCopies(idMapping);
+            copiedChildren.addAll(clone.getChildren().subList(alreadyThere, clone.getChildren().size()));
+
+            // Every connection is mapped before any is wired, so an end that is itself a connection
+            // resolves whichever order the two are found in. A connection is held by its source end, so
+            // wiring them in the order they are found wires that end first.
+            List<IDiagramModelConnection> connections = new ArrayList<>();
+            collectConnections(source, connections);
+            for (IDiagramModelConnection conn : connections) {
+                IDiagramModelConnection copy = cloneConnection(conn);
+                idMapping.put(conn.getId(), copy);
+                copiedConnections.add(copy);
+            }
+            for (IDiagramModelConnection conn : connections) {
+                Command connect = connectCommand((IDiagramModelConnection) idMapping.get(conn.getId()),
+                        mapped(idMapping, conn.getSource()), mapped(idMapping, conn.getTarget()));
+                connect.execute();
+                connectionCommands.add(connect);
+            }
+        } catch (RuntimeException | Error failure) {
+            takeBackPartialCopy(alreadyThere, copiedConnections, failure);
+            throw failure;
         }
         copied = true;
+    }
+
+    /**
+     * Takes back what a copy that threw part-way wrote, latest first: the connections it wired, one it
+     * left half-wired, the objects it added and the metadata it set. Undo and redo act only on a copy
+     * that completed, so nothing else could take these out of the clone. A failure here is suppressed on
+     * {@code failure}, which is what reaches the caller.
+     */
+    private void takeBackPartialCopy(int alreadyThere, List<IDiagramModelConnection> copiedConnections,
+            Throwable failure) {
+        try {
+            for (int i = connectionCommands.size() - 1; i >= 0; i--) {
+                connectionCommands.get(i).undo();
+            }
+            for (IDiagramModelConnection copy : copiedConnections) {
+                if (copy.getSource() != null || copy.getTarget() != null) {
+                    copy.disconnect(); // the one whose wiring threw part-way
+                }
+            }
+            if (clone.getChildren().size() > alreadyThere) {
+                clone.getChildren().subList(alreadyThere, clone.getChildren().size()).clear();
+            }
+            metadataBefore.applyTo(clone);
+        } catch (RuntimeException | Error late) {
+            if (late != failure) {
+                failure.addSuppressed(late);
+            }
+        } finally {
+            connectionCommands.clear();
+            copiedChildren.clear();
+        }
     }
 
     @Override

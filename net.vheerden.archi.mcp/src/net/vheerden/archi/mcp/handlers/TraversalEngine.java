@@ -76,6 +76,7 @@ public class TraversalEngine {
         List<Map<String, Object>> hops = new ArrayList<>();
         boolean cyclesDetected = false;
         int totalRelationships = 0;
+        int totalElementsDiscovered = 0;
         boolean truncated = false;
         long startTimeNanos = System.nanoTime();
 
@@ -159,6 +160,8 @@ public class TraversalEngine {
                     if (element != null) {
                         hopRelationships.get(i).put("connectedElement",
                                 buildSummary(element, fieldPreset, excludeFields));
+                        // Not every id reached is an element: a relationship can end on another one.
+                        totalElementsDiscovered++;
                     }
                 }
 
@@ -175,7 +178,7 @@ public class TraversalEngine {
                 progressCallback.onProgress(
                         (double) hopLevel, (double) maxDepth,
                         "Traversing relationships: hop " + hopLevel + "/" + maxDepth
-                                + ", " + (visited.size() - 1) + " elements discovered");
+                                + ", " + totalElementsDiscovered + " elements discovered");
             }
 
             currentFrontier = new ArrayList<>(nextFrontier);
@@ -186,8 +189,6 @@ public class TraversalEngine {
         if (!truncated && !currentFrontier.isEmpty()) {
             truncated = true;
         }
-
-        int totalElementsDiscovered = visited.size() - 1;
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("startElement", buildSummary(startElement, fieldPreset, excludeFields));
@@ -242,10 +243,13 @@ public class TraversalEngine {
                                       FieldSelector.FieldPreset fieldPreset,
                                       Set<String> excludeFields) {
         Map<String, Object> summary = FieldSelector.elementDtoToMap(element);
-        Set<String> summaryFields = (fieldPreset == FieldSelector.FieldPreset.MINIMAL)
-                ? Set.of("id", "name")
-                : Set.of("id", "name", "type");
-        return FieldSelector.filterMap(summary, summaryFields, excludeFields);
+        return FieldSelector.filterMap(summary, summaryFields(fieldPreset), excludeFields);
+    }
+
+    /** The fields an element summary carries at this preset. */
+    static Set<String> summaryFields(FieldSelector.FieldPreset fieldPreset) {
+        return fieldPreset == FieldSelector.FieldPreset.MINIMAL
+                ? Set.of("id", "name") : Set.of("id", "name", "type");
     }
 
     /**

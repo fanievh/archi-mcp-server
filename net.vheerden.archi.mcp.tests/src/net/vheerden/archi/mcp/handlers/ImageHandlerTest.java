@@ -91,9 +91,9 @@ public class ImageHandlerTest {
         handler.registerTools();
 
         McpSchema.Tool tool = findToolSpec("add-image-to-model").tool();
-        assertTrue(tool.description().contains("filePath"));
-        assertTrue(tool.description().contains("url"));
-        assertTrue(tool.description().contains("Preferred"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("filePath"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("url"));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(tool).contains("Preferred"));
     }
 
     // ---- Mutual Exclusivity ----
@@ -348,7 +348,7 @@ public class ImageHandlerTest {
         ImageHandler handler = new ImageHandler(accessor, formatter, registry, sessionManager);
         handler.registerTools();
 
-        String description = findToolSpec("add-image-to-model").tool().description();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(findToolSpec("add-image-to-model").tool());
         assertTrue("description must point at the batch form",
                 description.contains("'images'"));
         assertTrue("description must name the tool that cannot carry this import",
@@ -374,7 +374,7 @@ public class ImageHandlerTest {
         ImageHandler handler = new ImageHandler(accessor, formatter, registry, sessionManager);
         handler.registerTools();
 
-        String description = findToolSpec("add-image-to-model").tool().description();
+        String description = net.vheerden.archi.mcp.registry.PublishedText.of(findToolSpec("add-image-to-model").tool());
         assertTrue("description must name the batching mechanism it sits outside",
                 description.contains("begin-batch"));
         assertTrue("description must say the write happens immediately, not at end-batch",
@@ -803,7 +803,7 @@ public class ImageHandlerTest {
                 findToolSpec("add-image-to-model").tool().inputSchema().properties();
         Map<String, Object> prop = (Map<String, Object>) properties.get(source);
         assertNotNull("add-image-to-model must expose a '" + source + "' source", prop);
-        return (String) prop.get("description");
+        return net.vheerden.archi.mcp.registry.PublishedText.withTopic("add-image-to-model", prop.get("description"));
     }
 
     /** The same source's description as installed into the batch 'images' entry schema. */
@@ -816,13 +816,13 @@ public class ImageHandlerTest {
         Map<String, Object> entryProps = (Map<String, Object>) entrySchema.get("properties");
         Map<String, Object> prop = (Map<String, Object>) entryProps.get(source);
         assertNotNull("the batch entry must expose a '" + source + "' source", prop);
-        return (String) prop.get("description");
+        return net.vheerden.archi.mcp.registry.PublishedText.withTopic("add-image-to-model", prop.get("description"));
     }
 
     /** Tool description plus every property description, for whole-spec absence assertions. */
     private String fullSpecText() {
         McpSchema.Tool tool = findToolSpec("add-image-to-model").tool();
-        return tool.description() + " " + tool.inputSchema().properties().toString();
+        return net.vheerden.archi.mcp.registry.PublishedText.of(tool) + " " + tool.inputSchema().properties().toString();
     }
 
     private McpServerFeatures.SyncToolSpecification findToolSpec(String toolName) {
@@ -980,7 +980,7 @@ public class ImageHandlerTest {
         McpSchema.Tool allowing = other.getToolSpecifications().stream().map(s -> s.tool())
                 .filter(t -> t.name().equals("add-image-to-model")).findFirst().orElseThrow();
 
-        assertTrue(refusing.description().contains(ImageHandler.SERVER_SOURCES_REFUSED));
+        assertTrue(net.vheerden.archi.mcp.registry.PublishedText.of(refusing).contains(ImageHandler.SERVER_SOURCES_REFUSED));
         Map<String, Object> filePath = (Map<String, Object>) refusing.inputSchema().properties().get("filePath");
         Map<String, Object> url = (Map<String, Object>) refusing.inputSchema().properties().get("url");
         assertTrue(String.valueOf(filePath.get("description")).contains(ImageHandler.SERVER_SOURCES_REFUSED));
@@ -1000,9 +1000,9 @@ public class ImageHandlerTest {
 
         CommandRegistry full = new CommandRegistry();
         HandlerRegistrar.registerAll(accessor, formatter, full, sessionManager, false);
-        assertFalse("the five-argument form refuses nothing", full.getToolSpecifications().stream()
+        assertFalse("the five-argument form refuses nothing", net.vheerden.archi.mcp.registry.PublishedText.of(full.getToolSpecifications().stream()
                 .filter(s -> s.tool().name().equals("add-image-to-model")).findFirst().orElseThrow()
-                .tool().description().contains(ImageHandler.SERVER_SOURCES_REFUSED));
+                .tool()).contains(ImageHandler.SERVER_SOURCES_REFUSED));
     }
 
     @Test

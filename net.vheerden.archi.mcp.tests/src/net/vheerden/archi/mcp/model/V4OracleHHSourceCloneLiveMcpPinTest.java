@@ -100,8 +100,11 @@ public class V4OracleHHSourceCloneLiveMcpPinTest {
      * zigzag 0 and all other metrics healthy. The HH and V4 pins are an intentional
      * symmetric pair (HH catches element-ID-coupling V4's stale-ID fixture misses),
      * so both re-anchor together.
+     *
+     * <p><b>Re-anchor 2.0&rarr;5.2 (2026-12-20).</b> Symmetric again: the same routes, measured on the
+     * line as drawn instead of from centre to centre.
      */
-    private static final double HH_VP10_FLOOR = 2.0;
+    private static final double HH_VP10_FLOOR = 5.2;
 
     /**
      * HH source clone pure-JUnit M5 ceiling. Captured 2026-05-14 first-run

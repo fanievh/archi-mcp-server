@@ -85,7 +85,7 @@ public class SessionManager implements ModelChangeListener {
      * null when the call's model cannot be resolved (nothing is cached for it).
      */
     private volatile Supplier<String> modelKey = () -> "";
-    /** Told each session id the idle sweep evicts; null for none. */
+    /** Told each session id the idle sweep evicts or its client ends; null for none. */
     private volatile java.util.function.Consumer<String> evictionListener;
     private final Set<String> validTypes;
     private final Set<String> validLayers;
@@ -355,8 +355,8 @@ public class SessionManager implements ModelChangeListener {
     }
 
     /**
-     * Sets what is told each session id the idle sweep evicts, so state kept for a session elsewhere
-     * can go with it.
+     * Sets what is told each session id the idle sweep evicts or its client ends, so state kept for a
+     * session elsewhere can go with it.
      *
      * @param listener the listener, or null for none
      */
@@ -552,31 +552,57 @@ public class SessionManager implements ModelChangeListener {
             }
             if (isIdle(entry.getValue(), now, SESSION_IDLE_TTL)) {
                 it.remove();
-                sessions.remove(sessionId);
-                SessionCache cache = sessionCaches.remove(sessionId);
-                if (cache != null) {
-                    cache.clear();
-                }
-                String scopedPrefix = sessionId + MODEL_SEPARATOR;
-                versionTracker.clearMatching(key -> key.equals(sessionId) || key.startsWith(scopedPrefix));
+                dropState(sessionId);
                 evicted.add(sessionId);
             }
         }
         if (!evicted.isEmpty()) {
             logger.info("Swept {} idle session(s) past the {}h TTL: {}",
                     evicted.size(), SESSION_IDLE_TTL.toHours(), evicted);
-            java.util.function.Consumer<String> listener = evictionListener;
-            if (listener != null) {
-                for (String sessionId : evicted) {
-                    try {
-                        listener.accept(sessionId);
-                    } catch (RuntimeException e) {
-                        logger.warn("Session eviction listener threw (ignored)", e);
-                    }
-                }
-            }
+            evicted.forEach(this::tellEvicted);
         }
         return evicted;
+    }
+
+    /**
+     * Forgets a session its client has ended (the streamable transport's HTTP {@code DELETE}), as the
+     * idle sweep forgets one that went quiet, and tells the eviction listener, so the session stops
+     * holding the model it last acted on. The default session is never dropped; an unknown id still
+     * reaches the listener, since what it holds may live outside this manager.
+     *
+     * @param sessionId the ended session's id
+     */
+    public void sessionEnded(String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || DEFAULT_SESSION_ID.equals(sessionId)) {
+            return;
+        }
+        lastAccess.remove(sessionId);
+        dropState(sessionId);
+        logger.info("Session ended by its client: {}", sessionId);
+        tellEvicted(sessionId);
+    }
+
+    /** Drops a session's filters, cache and model versions; its last-access entry is the caller's. */
+    private void dropState(String sessionId) {
+        sessions.remove(sessionId);
+        SessionCache cache = sessionCaches.remove(sessionId);
+        if (cache != null) {
+            cache.clear();
+        }
+        String scopedPrefix = sessionId + MODEL_SEPARATOR;
+        versionTracker.clearMatching(key -> key.equals(sessionId) || key.startsWith(scopedPrefix));
+    }
+
+    private void tellEvicted(String sessionId) {
+        java.util.function.Consumer<String> listener = evictionListener;
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.accept(sessionId);
+        } catch (RuntimeException e) {
+            logger.warn("Session eviction listener threw (ignored)", e);
+        }
     }
 
     /**

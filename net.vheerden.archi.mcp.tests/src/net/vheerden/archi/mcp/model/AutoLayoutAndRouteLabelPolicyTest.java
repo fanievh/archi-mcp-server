@@ -124,7 +124,7 @@ public class AutoLayoutAndRouteLabelPolicyTest {
     @Test
     public void shouldRejectAutoHide_whenFlatModeHasNoTargetRatingAndThereforeNoRoutingPass() {
         try {
-            accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, AUTO_HIDE);
+            accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, AUTO_HIDE, null);
             fail("flat mode without targetRating runs no label optimizer and must not accept the policy");
         } catch (ModelAccessException e) {
             assertEquals(ErrorCode.INVALID_PARAMETER, e.getErrorCode());
@@ -141,18 +141,18 @@ public class AutoLayoutAndRouteLabelPolicyTest {
     public void shouldNotReject_whenLabelPolicyIsOmittedOnTheSamePath() {
         // Default-off: the identical call without the parameter must be unaffected. This is what
         // proves the refusal is scoped to the opt-in and is not a new restriction on existing callers.
-        assertNotNull(accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, null));
+        assertNotNull(accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, null, null));
     }
 
     @Test
     public void shouldNotReject_whenPolicyIsExplicitlyKeepOnTheSamePath() {
-        assertNotNull(accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, "keep"));
+        assertNotNull(accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, "keep", null));
     }
 
     @Test
     public void shouldRejectAnUnrecognisedLabelPolicy_ratherThanSilentlyDefaulting() {
         try {
-            accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, "auto-hide");
+            accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, "auto-hide", null);
             fail("an unrecognised labelPolicy must be rejected, not treated as the default");
         } catch (ModelAccessException e) {
             assertEquals(ErrorCode.INVALID_PARAMETER, e.getErrorCode());
@@ -165,7 +165,7 @@ public class AutoLayoutAndRouteLabelPolicyTest {
         // Ordering matters: a bad value is a bad value regardless of mode, and the caller should be
         // told which of the two problems they actually have.
         try {
-            accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, "nonsense");
+            accessor.autoLayoutAndRoute(SESSION, view.getId(), "flat", "DOWN", 50, null, "nonsense", null);
             fail("expected rejection");
         } catch (ModelAccessException e) {
             assertTrue("the unrecognised-value error must not be masked by the routing-pass guard",

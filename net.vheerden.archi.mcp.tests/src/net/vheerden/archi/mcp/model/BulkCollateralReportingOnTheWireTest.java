@@ -28,6 +28,7 @@ import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IDiagramModelObject;
 import com.archimatetool.model.IFolder;
 
+import net.vheerden.archi.mcp.RepoFiles;
 import net.vheerden.archi.mcp.response.dto.BatchSummaryDto;
 import net.vheerden.archi.mcp.handlers.HandlerRegistrar;
 import net.vheerden.archi.mcp.handlers.SearchHandler;
@@ -424,23 +425,31 @@ public class BulkCollateralReportingOnTheWireTest {
      */
     @Test
     public void everyResultComponent_isPutOnTheWire() throws Exception {
-        String handler = null;
-        for (String root : new String[] {"..", "."}) {
-            java.nio.file.Path path = java.nio.file.Paths.get(root,
-                    "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/handlers/MutationHandler.java");
-            if (java.nio.file.Files.isRegularFile(path)) {
-                handler = java.nio.file.Files.readString(path);
-            }
-        }
-        assertTrue("the bulk-mutate handler source was not found", handler != null);
+        String handler = RepoFiles.read(
+                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/handlers/MutationHandler.java");
         List<String> missing = new ArrayList<>();
         for (java.lang.reflect.RecordComponent component
                 : net.vheerden.archi.mcp.response.dto.BulkOperationResult.class.getRecordComponents()) {
-            if (!handler.contains("opMap.put(\"" + component.getName() + "\"")) {
+            // The facts are spread over the row under their own names, not put under the component's.
+            String put = component.getName().equals("facts") ? "opMap.putAll(opResult.facts().fields())"
+                    : "opMap.put(\"" + component.getName() + "\"";
+            if (!handler.contains(put)) {
                 missing.add(component.getName());
             }
         }
         assertEquals("components the handler never puts on the wire", List.of(), missing);
+    }
+
+    /** The same one level down: every fact a row can carry is among the fields it is spread into. */
+    @Test
+    public void everyOperationFact_isAmongTheFieldsOfTheRow() {
+        List<String> components = new ArrayList<>();
+        for (java.lang.reflect.RecordComponent component
+                : net.vheerden.archi.mcp.response.dto.OperationFactsDto.class.getRecordComponents()) {
+            components.add(component.getName());
+        }
+        assertEquals(components, List.copyOf(new net.vheerden.archi.mcp.response.dto.OperationFactsDto(
+                1, 2, 3, List.of("a"), List.of("b"), 4, List.of("c")).fields().keySet()));
     }
 
     private void relate(String sourceId, String targetId) {

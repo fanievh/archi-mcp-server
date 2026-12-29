@@ -767,6 +767,7 @@ public class ApprovalCardModelTest {
         probes.put("add-connection-to-view", "Visual connection (a drawn line)"); // ⇿
         probes.put("update-element", "Update");                 // ✎
         probes.put("delete-element", "Deletion / removal");     // 🗑
+        probes.put("save-model", "Save to disk");               // 💾
         probes.put("create-view", "Change");                    // + (catch-all: view/folder/other additive)
         for (Map.Entry<String, String> e : probes.entrySet()) {
             String icon = card("p-1", e.getKey(), null, Map.of(), "2026-01-01T00:00:00Z")
@@ -930,18 +931,139 @@ public class ApprovalCardModelTest {
     /**
      * The access table's destructive flag and the approval card's destructive warning describe the same
      * tools, so a client told by the tool hints that a tool is destructive sees the same warning in
-     * Archi's approval card.
+     * Archi's approval card. {@code save-model} is the one exception: to a client it is destructive, since it
+     * replaces a file for good, while on the card the amber warning means that something in the model is
+     * deleted. Its card is kept out of "Approve all safe" by being a save instead.
      */
     @Test
     public void shouldAgreeWithTheAccessTableOnWhichToolsAreDestructive() {
         StringBuilder disagreements = new StringBuilder();
         ToolAccess.table().forEach((tool, entry) -> {
             boolean hinted = entry.access() == ToolAccess.WRITE && entry.destructive();
-            if (hinted != ApprovalCardModel.isDestructiveTool(tool)) {
+            if (!"save-model".equals(tool) && hinted != ApprovalCardModel.isDestructiveTool(tool)) {
                 disagreements.append(tool).append(' ');
             }
         });
         assertEquals("tools on which the access table and the approval card disagree", "",
                 disagreements.toString().trim());
+    }
+
+    // ---- saving and creating a model ----
+
+    private static ApprovalCardModel saveCard(String proposalId, String createdAt) {
+        ProposalDto dto = new ProposalDto(proposalId, "save-model", "pending", "Save model 'Bank' to /m/bank.archimate",
+                null, Map.of("file", "/m/bank.archimate", "fileExists", true), "Valid", createdAt,
+                "Saves the model 'Bank' to /m/bank.archimate.\nThe save includes every unsaved change in the "
+                        + "model, yours too.", null, "model-a", "Bank");
+        return ApprovalCardModel.fromProposal(new PendingProposalView("default", dto));
+    }
+
+    @Test
+    public void shouldShowASaveAsASave_withItsWholeText() {
+        ApprovalCardModel c = saveCard("p-1", "2026-01-01T00:00:00Z");
+
+        assertEquals("1 save", rollupText(c));
+        assertFalse("nothing in the model is deleted", c.hasDestructive());
+        assertTrue(c.rows().get(0).text(), c.rows().get(0).text().contains("yours too"));
+        assertEquals("Approving saves model \u201CBank\u201D to disk.", c.targetModelText());
+    }
+
+    @Test
+    public void shouldShowANewModelAsOne() {
+        ApprovalCardModel c = card("p-1", "create-model", "Create model: Bank", Map.of("name", "Bank"),
+                "2026-01-01T00:00:00Z");
+
+        assertEquals("1 new model", rollupText(c));
+        assertEquals("Create \"Bank\"", c.rows().get(0).text());
+        assertEquals("Change", ApprovalCardModel.kindLabelForIcon(c.rows().get(0).icon()));
+        assertEquals("an empty new model is safe", 1, ApprovalCardModel.safeApproveOrder(List.of(c)).size());
+    }
+
+    @Test
+    public void shouldLeaveASaveOutOfTheSafeSet_andRunItLastInApproveAll() {
+        ApprovalCardModel save = saveCard("p-1", "2026-01-01T00:00:00Z");
+        ApprovalCardModel create = card("p-2", "create-element", "A", Map.of("name", "A"), "2026-01-02T00:00:00Z");
+        ApprovalCardModel delete = card("p-3", "delete-element", "Delete X: foo", Map.of("elementId", "x"),
+                "2026-01-03T00:00:00Z");
+        List<ApprovalCardModel> cards = List.of(save, create, delete);
+
+        assertEquals(List.of("p-2"),
+                ApprovalCardModel.safeApproveOrder(cards).stream().map(ApprovalCardModel::proposalId).toList());
+        assertEquals("the save includes what is approved with it", List.of("p-2", "p-3", "p-1"),
+                ApprovalCardModel.allApproveOrder(cards).stream().map(ApprovalCardModel::proposalId).toList());
+    }
+
+    @Test
+    public void shouldCountSavesAndDeletionsApart_inTheApproveAllQuestion() {
+        ApprovalCardModel save = saveCard("p-1", "2026-01-01T00:00:00Z");
+        ApprovalCardModel create = card("p-2", "create-element", "A", Map.of("name", "A"), "2026-01-02T00:00:00Z");
+        ApprovalCardModel delete = card("p-3", "delete-element", "Delete X: foo", Map.of("elementId", "x"),
+                "2026-01-03T00:00:00Z");
+
+        assertEquals("Approve all 2 pending changes? Includes 1 save to disk, which cannot be undone, and 1 deletion.",
+                ApprovalCardModel.approveAllQuestion(List.of(save, delete)));
+        assertEquals("Approve all 3 pending changes? Includes 2 deletions.",
+                ApprovalCardModel.approveAllQuestion(List.of(create, delete, delete)));
+        assertEquals("Approve all 1 pending changes?", ApprovalCardModel.approveAllQuestion(List.of(create)));
+    }
+
+    @Test
+    public void shouldNameTheFileAndTheCopies_onceASaveIsApproved() {
+        assertEquals("Approved p-1. Saved to /m/bank.archimate. The version it replaced is kept at /copies/1. "
+                + "The images it deleted are kept in /copies/images.",
+                ApprovalCardModel.approvedStatus("p-1", new net.vheerden.archi.mcp.response.dto.SavedModelDto(
+                        "id", "Bank", "/m/bank.archimate", 12L, false, "/copies/1", "/copies/images")));
+        assertEquals("Approved p-2.", ApprovalCardModel.approvedStatus("p-2", null));
+    }
+
+    @Test
+    public void shouldNotSayThatEverythingAppliesDirectly_whileSavesCanStillAsk() throws java.io.IOException {
+        assertTrue(ApprovalCardModel.GATE_OFF_TEXT.contains("Saving a model to disk still waits for you"));
+        String source = java.nio.file.Files.readString(net.vheerden.archi.mcp.RepoFiles.path(
+                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/ui/ToggleApprovalModeHandler.java"));
+        assertEquals("the confirmation and the menu's tooltip both say so", 3,
+                source.split("Saving a model to disk still asks you", -1).length);
+    }
+
+    @Test
+    public void shouldEscapeAndCutTheModelsName_onEveryCard() {
+        String name = "R&D\u201D to disk.\nSaves to /safe/x.archimate." + " ".repeat(400) + "tail";
+        String writes = ApprovalCardModel.targetModelText(name, "model-a");
+        ProposalDto dto = new ProposalDto("p-1", "save-model", "pending", "Save", null, Map.of(), "Valid",
+                "2026-01-01T00:00:00Z", "Saves to /m/a.archimate.", null, "model-a", name);
+        String saves = ApprovalCardModel.fromProposal(new PendingProposalView("default", dto)).targetModelText();
+
+        for (String text : List.of(writes, saves)) {
+            assertFalse(text, text.contains("\n"));
+            assertTrue(text, text.contains("\u201CR&D\\\u201D to disk.\\nSaves"));
+            assertTrue(text, text.contains("(the start of " + name.length() + " characters)"));
+            assertTrue(text, text.length() < 140);
+        }
+        assertTrue(writes, writes.startsWith("Approving writes to model "));
+        assertTrue(saves, saves.startsWith("Approving saves model ") && saves.endsWith(" to disk."));
+    }
+
+    @Test
+    public void shouldDoubleTheAmpersand_inLabelsAndNotInTooltips() throws java.io.IOException {
+        assertEquals("R&&D && more", ApprovalCardModel.labelText("R&D & more"));
+        String view = java.nio.file.Files.readString(net.vheerden.archi.mcp.RepoFiles.path(
+                "net.vheerden.archi.mcp/src/net/vheerden/archi/mcp/ui/PendingApprovalsView.java"));
+        assertTrue(view.contains("modelLabel.setText(ApprovalCardModel.labelText(card.targetModelText()));"));
+        assertTrue(view.contains("textLabel.setText(ApprovalCardModel.labelText(row.text()));"));
+        assertTrue(view.contains("textLabel.setToolTipText(row.text());"));
+    }
+
+    @Test
+    public void shouldNameTheSavedFileAndCopies_afterApproveAll_finishedOrStopped() {
+        String saved = ApprovalCardModel.savedText(new net.vheerden.archi.mcp.response.dto.SavedModelDto(
+                "id", "Bank", "/m/bank.archimate", 12L, false, "/copies/1", null));
+
+        assertEquals("Approved 2 changes, deletions included. Saved to /m/bank.archimate. "
+                + "The version it replaced is kept at /copies/1.",
+                ApprovalCardModel.bulkStatus(2, 0, true, saved, null, null));
+        assertEquals("Approved 1 change.", ApprovalCardModel.bulkStatus(1, 0, false, "", null, null));
+        assertEquals("Approved 1 — 2 remain. Saved to /m/bank.archimate. "
+                + "The version it replaced is kept at /copies/1. Stopped at p-3: The model was closed.",
+                ApprovalCardModel.bulkStatus(1, 2, false, saved, "p-3", "The model was closed."));
     }
 }

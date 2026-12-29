@@ -1,0 +1,43 @@
+assess-layout	anchorDriftCount	redirect	Re-route the named connections (auto-route-connections) so they are recomputed against the current geometry — straightening cannot repair a route whose shape was never the problem.
+assess-layout	hubPortQualityScore	redirect	When this score is below 0.5, run detect-hub-elements and resize the violating hubs via update-view-object.
+assess-layout	noteClipCount	side-effect	Re-send the note's `text` (or its `width`) through update-view-object with `height` omitted and the server re-fits the height to the wrapped content; or raise the height / reduce the font size.
+assess-layout	noteClipCount	limit	The needed height is the one Archi draws the text in, not capped: a note the fit stopped at 600 is counted, and needs more width.
+assess-layout	noteClipCount	limit	Notes fitted by server 1.10 or earlier can be a few pixels short and are counted.
+assess-layout	parentLabelObscuredCount	precondition	Since M6 a nonzero count drops layoutTier to 'poor' and vetoes the overall rating (Tier-1L), so fix it before a view can rate 'good'.
+assess-layout	vAxisParallelGapNarrow25Count	limit	Currently INFORMATIONAL (no rating impact) — narrow-corridor regressions show up as `vAxisParallelGapP10` drops vs the baseline.
+assess-layout	vAxisParallelGapNarrow25Count	redirect	Convenience spacing tools cannot mitigate a narrow-corridor floor; if `vAxisParallelGapP10` is persistently low, redesign topology (reduce hub fan-out / split the view) or apply manual bendpoint surgery via update-view-connection.
+assess-layout	coincidentFacePortCount	limit	Counted per face (the `coincidentFacePorts` violator key carries the colliding connection IDs), informational (no rating impact — M5 is untouched).
+assess-layout	connectionRedundantBendpointCount	redirect	The reported points are genuinely removable: remove each with update-view-connection by writing the connection's bendpoints without it (the drawn route does not change); that works for every reported point.
+assess-layout	connectionRedundantBendpointCount	limit	Near-collinear DIAGONAL micro-jogs and sub-pixel artifacts are NOT reported — removing them would diagonalise an orthogonal segment, so they are not redundant.
+assess-layout	connectionRedundantBendpointCount	limit	Terminal egress-stub bendpoints (a first/last bendpoint sitting on its element's perimeter face) are also NOT reported: the router pins them for terminal anchoring / port distribution, so they are intentional and re-running auto-route will not remove them.
+assess-layout	offFaceParallelTerminalCount	limit	It is deliberately NOT part of the accepted-cosmetics carve-out, so it caps `overallExcludingAcceptedCosmetics` too — a layout-bound hug is real and actionable, not an ELK cosmetic.
+assess-layout	offFaceParallelTerminalCount	imperative	Push the first segment perpendicular off the face before turning; if auto-route-connections reports EGRESS_LIFT_LAYOUT_BOUND or EGRESS_LIFT_PRE_GATED the hug cannot be routed away and the remedy is to spread the elements.
+assess-layout	offFaceParallelTerminalCount	side-effect	A re-route can itself crowd the parallel runs below the router's 8px lift floor (EGRESS_LIFT_PRE_GATED), even where the routes as currently drawn clear it.
+assess-layout	cousinOverlapCount	imperative	Read it as a list of pairs to inspect, not as a count of distinct visible collisions: one collision between two nested objects usually yields several pairs, because each object also overlaps the other's container.
+assess-layout	cousinOverlapCount	limit	It is informational and never affects the rating.
+assess-layout	coincidentSegmentCount	imperative	Increase element spacing or re-run auto-route-connections to fix.
+assess-layout	edgeCoincidenceGrazedElementCount	imperative	Note the count sums distinct grazed elements PER CONNECTION (one element grazed by two different connections counts twice), whereas the `edgeCoincidenceGrazedElements` ID set is deduplicated view-wide — so the set can be smaller than the count; do not use the set size as the count.
+assess-layout	connectionThroughNoteCount	imperative	Reroute the connection or move the note/image clear.
+assess-layout	overlayIconCollisionCount	limit	Ordinary nesting is not flagged — only icon-on-icon.
+assess-layout	ownIconOverLabelCount	imperative	The remedy depends on the alignment and each description names the one it found: widen the element, move the icon to a corner that title does not reach, or change the object's `textAlignment` or `verticalTextAlignment`.
+assess-layout	ownIconOverLabelCount	imperative	Both alignments are properties of the VIEW OBJECT, not of the model element, so the fix must be repeated on every view that shows the element — correcting one view leaves the others colliding.
+assess-layout	noteOverlapCount	limit	A note NESTED inside a container is not flagged: a note whose parent is the container it sits in is deliberate placement, not a collision.
+assess-layout	noteOnNoteOverlapCount	limit	Informational: no rating reads it.
+assess-layout	noteOnNoteOverlapCount	imperative	Move one note clear with update-view-object, or re-add it with position below-content.
+assess-layout	nonOrthogonalInteriorSegmentCount	imperative	Re-run auto-route-connections for clean orthogonal paths.
+assess-layout	lateralJogReversalCount	limit	Counted per connection, and never double-counted: a connection already reported as a pass-through or a zigzag is skipped.
+assess-layout	lateralJogReversalCount	imperative	Re-run auto-route-connections.
+assess-layout	containerFillEqualsChildCount	limit	Counted per container, informational (no rating impact).
+assess-layout	containerFillEqualsChildCount	imperative	Note: when you place a child inside a container whose fill is unauthored, add-to-view / add-group-to-view already auto-recede the parent to a backdrop (opt out with recede:false), so this only flags blobs from an explicit same-colour fill — give the container a distinct (lighter) fill.
+assess-layout	connectionGrazesVisualCount	limit	Informational (no rating impact).
+assess-layout	labelOnNoteCount	limit	Informational (no rating impact) and independent of `connectionThroughNoteCount` / `connectionGrazesVisualCount`.
+assess-layout	labelOnGroupCount	limit	Only the strip the container's title is drawn in is tested, so a label sitting inside the body is normal and NOT flagged.
+assess-layout	labelOnGroupCount	limit	Informational (no rating impact).
+assess-layout	labelOnForeignLineCount	limit	Informational (no rating impact).
+assess-layout	labelOnForeignLineCount	imperative	Reposition the label (set its text position, or run a full auto-route-connections, without connectionIds, whose label placement weighs other connections' lines) or reroute the other connection clear of it.
+assess-layout	crampedLabelCount	limit	Informational (no rating impact).
+assess-layout	crampedLabelCount	imperative	Run auto-route-connections with mode='labels-only'; a label still listed after it is at the least-bad placement tried, and the lines are routed too close together: widen the element spacing and re-route, or accept it.
+assess-layout	labelOverlapCount	imperative	On Archi 5.10, clear an own-endpoint bleed with auto-route-connections, which applies a Label Offset where the drawn lift clears the box.
+assess-layout	labelOverlapCount	limit	Labels suppressed with `showLabel: false` reserve and flag nothing.
+assess-layout	viewpointNonConformingCount	limit	Detection only, no rating impact.
+assess-layout	viewpointNonConformingCount	imperative	Remedy: remove the object, or change the viewpoint with update-view.

@@ -50,6 +50,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * holding — because the compound's last command for an object is the one the dispatch leaves in
  * place. Reporting an earlier pass's own numbers would put a rectangle the model never holds into a
  * structured geometry field.</p>
+ *
+ * <p>{@code movedObjects} names each object ANCHORED to something this call moved or re-sized, at the
+ * rectangle it ended at. The spacing did not arrange it: it kept its offset from what it is anchored to.</p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AdjustViewSpacingResultDto(
@@ -72,7 +75,26 @@ public record AdjustViewSpacingResultDto(
         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> resizedElements,
         // A container this call grew now overlaps a sibling it did not overlap before (appended);
         // see StructuredWarningCodes.CASCADE_GROWN_INTO_SIBLING. Omitted when empty.
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StructuredWarningDto> structuredWarnings) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StructuredWarningDto> structuredWarnings,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<MovedViewObjectDto> movedObjects) {
+
+    /** Constructor matching the prior 18-field shape, before anchored objects were reported. */
+    public AdjustViewSpacingResultDto(
+            String viewId, int groupsAdjusted, int elementsRepositioned,
+            int connectionsRouted, int connectionsFailed,
+            int crossingsBefore, int crossingsAfter,
+            String overallRating, Map<String, String> ratingBreakdown,
+            int coincidentSegmentCount, int nonOrthogonalTerminalCount,
+            double averageSpacing, List<String> suggestions,
+            Integer resolvedInterElementDelta, String defaultResolutionReason,
+            List<MovedViewObjectDto> resizedAncestors, List<MovedViewObjectDto> resizedElements,
+            List<StructuredWarningDto> structuredWarnings) {
+        this(viewId, groupsAdjusted, elementsRepositioned, connectionsRouted, connectionsFailed,
+                crossingsBefore, crossingsAfter, overallRating, ratingBreakdown,
+                coincidentSegmentCount, nonOrthogonalTerminalCount, averageSpacing, suggestions,
+                resolvedInterElementDelta, defaultResolutionReason, resizedAncestors,
+                resizedElements, structuredWarnings, List.of());
+    }
 
     /** Constructor matching the prior 17-field shape, before the cascade overlap warning. */
     public AdjustViewSpacingResultDto(
@@ -126,10 +148,21 @@ public record AdjustViewSpacingResultDto(
                 resolvedInterElementDelta, defaultResolutionReason, resizedAncestors, List.of());
     }
 
+    /** This result with its view figures from {@code view}, its size changes, warnings and moves replaced. */
+    public AdjustViewSpacingResultDto asRead(AssessLayoutResultDto view, List<MovedViewObjectDto> ancestors,
+            List<MovedViewObjectDto> elements, List<StructuredWarningDto> warnings, List<MovedViewObjectDto> moved) {
+        return new AdjustViewSpacingResultDto(viewId, groupsAdjusted, elementsRepositioned, connectionsRouted,
+                connectionsFailed, crossingsBefore, view.edgeCrossingCount(), view.overallRating(),
+                view.ratingBreakdown(), view.coincidentSegmentCount(), view.nonOrthogonalTerminalCount(),
+                view.averageSpacing(), view.suggestions(), resolvedInterElementDelta, defaultResolutionReason,
+                ancestors, elements, warnings, moved);
+    }
+
     /** Never null: the canonical constructor normalizes a null list to empty. */
     public AdjustViewSpacingResultDto {
         resizedAncestors = resizedAncestors != null ? resizedAncestors : List.of();
         resizedElements = resizedElements != null ? resizedElements : List.of();
         structuredWarnings = structuredWarnings != null ? structuredWarnings : List.of();
+        movedObjects = movedObjects != null ? movedObjects : List.of();
     }
 }

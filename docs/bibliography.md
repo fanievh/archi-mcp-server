@@ -167,6 +167,38 @@ Wierda, G. *Mastering ArchiMate, Edition 3.x.* R&A. ISBN-13 978-9081984096 (Edit
 
 Paid book (paraphrased only — no extended quotation). Source of the explicit minimize-line-crossings heuristic, grid-and-mutual alignment discipline, whitespace-to-imply-grouping guidance, and the nesting-vs-explicit-connector trade-off (nesting compresses detail but is ambiguous about the implied structural relationship).
 
+## Connection-label references
+
+<a id="ref-16"></a>
+
+### [16] Kakoulis, Tollis (1997) — On the Edge Label Placement Problem
+
+Kakoulis, K. G.; Tollis, I. G. (1997). *On the Edge Label Placement Problem.* In *Graph Drawing (GD 1996-97 proceedings; exact volume unverified)*, Springer.
+
+[Paper PDF](https://rd.springer.com/content/pdf/10.1007/3-540-62495-3_52.pdf)
+
+States the three basic labeling rules (no overlap; each label identifiable with exactly one feature; ranking of positions) and a linear cost of rank, clarity and overlap penalties. Gives no numeric clearance and no weight values.
+
+<a id="ref-17"></a>
+
+### [17] Schulze, Wechselberg, von Hanxleden (2018) — Edge Label Placement in Layered Graph Drawing
+
+Schulze, C. D.; Wechselberg, N.; von Hanxleden, R. (2018). *Edge Label Placement in Layered Graph Drawing.* In *Diagrams 2018*; extended version Kiel University Technical Report 1802.
+
+[Paper PDF](https://rtsys.informatik.uni-kiel.de/~biblio/downloads/papers/diagrams18cds.pdf)
+
+Defines clear graphic association by Gestalt proximity: the gap to the label's own edge must be noticeably smaller than the gap to other edges. Compares same-side, directional and on-edge placement in a 48-participant study. Gives no numeric threshold.
+
+<a id="ref-18"></a>
+
+### [18] Christensen, Marks, Shieber (1995) — Point-Feature Label Placement
+
+Christensen, J.; Marks, J.; Shieber, S. (1995). *An Empirical Study of Algorithms for Point-Feature Label Placement.* ACM Transactions on Graphics 14(3).
+
+[Paper PDF](https://dash.harvard.edu/bitstream/1/2032678/2/AnEmpiricalStudy.pdf)
+
+Objective function of overlap, position preference and unlabeled count (after Yoeli). Point features only; it models neither ambiguity nor clearance.
+
 ## Per-stage citation map
 
 Each entry below names the source class plus the references that ground it. **Empirical** marks stages where the design is a project contribution or a vendor-compatibility adaptation with no published academic source.
@@ -227,6 +259,7 @@ Each entry below names the source class plus the references that ground it. **Em
 | M1–M5 perception-aligned metrics + R8 corridor utilisation (assessor redesign, v1.4) | `LayoutQualityAssessor` | empirical (project contribution) |
 | Label truncation / parent-label-obscured / image-sibling-overlap detections | `LayoutQualityAssessor` | empirical |
 | Label position optimisation (greedy assignment over candidate placements, longest-path-first: Source, Middle and Target, plus the eight Label Offset anchors scored where Archi draws them on Archi 5.10; the label passes add seeded shuffled-order trials and keep the lowest total) | `LabelPositionOptimizer` | empirical |
+| Room beside a connection label (a label should be clearly nearer its own line than any other; used only after collisions) | `LabelLineClearance`, `LabelPositionOptimizer`, `LayoutQualityAssessor` | [16], [17] for the rule, [18] for scoring placements; the 6 px and the strict order are empirical |
 | Spacing convenience-tool control loop (observe → decide → density-aware-terminate) + sound pre-routing infeasibility certificate | `SpacingControlLoop`, `SpacingPreconditionInfeasibilityCertificate`, `ComposerSpeculativeReplay` | empirical (project contribution) |
 
 ## Provenance summary
@@ -234,6 +267,8 @@ Each entry below names the source class plus the references that ground it. **Em
 **Found in repository (planning artifacts, source comments):** [1], [2], [3], [4], [5], [7], [8], [9], [10], [12], [13].
 
 **Standard reference works (canonical for the algorithm named in repository sources, not directly cited there):** [6], [11].
+
+**Connection-label sources (ground the ownership rule, not its number):** [16], [17], [18].
 
 **Practitioner modelling/visual-design sources (ground the LLM-facing view-setup guidance, not the algorithm):** [14], [15].
 

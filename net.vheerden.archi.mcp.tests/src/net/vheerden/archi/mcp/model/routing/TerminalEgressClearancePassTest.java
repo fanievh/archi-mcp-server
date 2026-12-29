@@ -335,6 +335,28 @@ public class TerminalEgressClearancePassTest {
         assertEquals(List.of("c1"), result.outcome().huggingConnectionIds());
     }
 
+    /**
+     * A caller that forces violated routes onto the view judges them too: the pipeline names hugs
+     * only among its clear routes, and {@code force} writes the violated ones as well.
+     */
+    @Test
+    public void judgedOn_namesAHuggingRouteTheCallerWrites_thatThePipelineDidNotJudge() {
+        int bottom = faceLine(S, EdgeAttachmentCalculator.Face.BOTTOM);
+        List<AbsoluteBendpointDto> forcedHug = path(bp(140, bottom), bp(360, bottom), bp(360, 300));
+        List<AbsoluteBendpointDto> clear = path(bp(500, 100), bp(500, 400));
+        RoutingRect far = new RoutingRect(480, 40, 40, 40, "F");
+        EgressOutcome clearOnly = new EgressOutcome(0, 7.0, List.of());
+
+        EgressOutcome judged = clearOnly.judgedOn(conns(conn("c0", far, far), conn("c1", S, T)),
+                java.util.Map.of("c0", clear, "c1", forcedHug));
+
+        assertEquals(List.of("c1"), judged.huggingConnectionIds());
+        assertEquals("the gap is the one the gate compared", 7.0, judged.preGateGapP10(), 1e-9);
+        EgressOutcome ran = new EgressOutcome(3, null, List.of());
+        assertTrue("an outcome where the pass ran is kept as it is",
+                ran == ran.judgedOn(conns(conn("c1", S, T)), java.util.Map.of("c1", forcedHug)));
+    }
+
     /** A skip on a view with no hug reports the gap and NO connection (so nothing is emitted). */
     @Test
     public void preGateSkip_withNoHug_reportsNoConnection() {

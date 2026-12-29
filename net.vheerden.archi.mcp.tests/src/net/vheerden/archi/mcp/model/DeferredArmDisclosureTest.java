@@ -3,7 +3,6 @@ package net.vheerden.archi.mcp.model;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -11,14 +10,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.junit.Test;
+
+import net.vheerden.archi.mcp.RepoFiles;
 
 /**
  * The rule a deferred response follows, and the one family it cannot reach.
@@ -36,17 +34,14 @@ import org.junit.Test;
  * owed. The exception is a claim about <em>coverage</em> rather than about state — where the
  * comparison never ran, the honest disclosure is an abstention.</p>
  *
- * <h2>The family that has no such arm</h2>
+ * <h2>The spacing family</h2>
  *
- * <p>The four spacing tools never store a proposal. Measured on the shipped source: none of their
- * control loops consults the approval gate, so a response from them can never be a proposal and an
- * approval-tense sentence written for them would be unreachable code — worse, a sentence claiming
- * to describe a state the tool cannot produce. This is pinned rather than assumed, and pinned with
- * a positive control: a probe that finds no gate anywhere reads exactly like a probe that finds no
- * gate here.</p>
- *
- * <p>If a spacing tool ever gains an approval gate, this test fails and says what the author owes:
- * the abstention that family carries on its queued arm, reworded for who unblocks it.</p>
+ * <p>The four spacing tools try their steps on the view, measure them and take them back before they
+ * decide anything. They used to apply what they kept even in approval mode; now each stores a
+ * proposal instead. Its card compares a real pair of measurements: the kept steps are run once more
+ * together, assessed and undone. So on this arm the family reports the comparison, where on its
+ * queued arm it abstains. That the model is untouched and the card is right is pinned in
+ * {@code SpacingToolsApprovalTest}; here, that no spacing tool can land a write any other way.</p>
  */
 public class DeferredArmDisclosureTest {
 
@@ -56,14 +51,8 @@ public class DeferredArmDisclosureTest {
 	private static final String MUTATION_MODEL_DOC = "docs/mutation-model.md";
 
 	/**
-	 * The tools whose control loops the census below claims have no approval arm, and how many
-	 * declarations each has.
-	 *
-	 * <p>{@code adjustViewSpacing} is the fourth member and the one that never had a gate to lose,
-	 * rather than one that shed it: a tool that never acquired an approval arm belongs in the same
-	 * census as three that were checked for one, or the census is not a census. It has a single
-	 * declaration where the other three are delegating pairs — counted, not guessed, because the
-	 * exactness is what stops a parse reading one half of a pair and answering for both.</p>
+	 * The spacing tools, and how many declarations each has: the three that iterate are delegating
+	 * pairs. Counted, so a parse cannot read one half of a pair and answer for both.
 	 */
 	private static final Map<String, Integer> SPACING_METHODS = Map.of(
 			"applyElementSpacingRecommendations", 2,
@@ -75,7 +64,7 @@ public class DeferredArmDisclosureTest {
 	 * A method known to gate on approval, so the probe proves it can see one.
 	 *
 	 * <p>Without this, a parse that silently matched nothing — a renamed method, a changed
-	 * signature shape — would report the spacing family as ungated and be believed.</p>
+	 * signature shape — would read as a finding about the spacing family and be believed.</p>
 	 */
 	private static final String GATED_METHOD = "layoutWithinGroup";
 
@@ -96,92 +85,31 @@ public class DeferredArmDisclosureTest {
 				body.contains(GATE) && body.contains(STORE));
 	}
 
+	/**
+	 * Every write a spacing tool makes goes through the one helper that asks the approval gate, and
+	 * every tool that uses it stores a proposal. A tool that dispatched for itself would apply its
+	 * change while the human is still deciding.
+	 */
 	@Test
-	public void theSpacingFamilyHasNoApprovalArmToDiscloseOn() {
-		List<String> gated = new ArrayList<>();
+	public void everySpacingToolLandsItsWriteThroughTheApprovalGate() {
+		String gate = stripComments(String.join("\n", bodiesOf("landSpacing")));
+		assertTrue("landSpacing must ask the approval gate before it dispatches: " + gate,
+				gate.contains(GATE) && gate.indexOf(GATE) < gate.indexOf("dispatchOrQueue"));
+		assertTrue("proposeSpacing must store the proposal",
+				String.join("\n", bodiesOf("proposeSpacing")).contains(STORE));
+
 		for (Map.Entry<String, Integer> entry : SPACING_METHODS.entrySet()) {
 			String method = entry.getKey();
 			List<String> bodies = bodiesOf(method);
-			assertEquals("the parse must find every overload of " + method + " — reading one of a "
-					+ "delegating pair answers the question about half the code", 
+			assertEquals("the parse must find every overload of " + method,
 					(int) entry.getValue(), bodies.size());
-			String body = String.join("\n", bodies);
-			assertTrue("the parse found no real body for " + method + " — a census that matches "
-					+ "nothing reads exactly like a clean one", body.length() > 500);
-			if (body.contains(GATE) || body.contains(STORE)) {
-				gated.add(method);
-			}
-		}
-
-		if (!gated.isEmpty()) {
-			fail("A spacing tool now consults the approval gate: " + gated + ". Its response can "
-					+ "therefore be a proposal, and on that arm the before/after snapshots describe "
-					+ "the same unmutated view — the comparison is structurally unavailable, "
-					+ "exactly as it is on the queued arm. Give it the abstention its queued arm "
-					+ "carries, reworded for what unblocks a real measurement there: the human's "
-					+ "approval, not end-batch. Do not emit a rating-regression step on that arm; "
-					+ "nothing was measured to regress.");
-		}
-	}
-
-	/**
-	 * The same conclusion, pinned on the mechanism rather than on two identifiers.
-	 *
-	 * <p>The test above greps each spacing body for {@code isApprovalRequired} and
-	 * {@code storeAsProposal}. That is a check on how the gate is spelled <em>inside these
-	 * methods</em>, and it would stay green if the gate arrived indirectly — through a shared
-	 * private helper the spacing methods call, which is exactly the refactor this codebase has
-	 * already performed on other guard families. A probe that can be satisfied by moving code one
-	 * frame away is not a probe.</p>
-	 *
-	 * <p>So this pins what actually decides the question. {@code MutationResult.isProposal()} is
-	 * true if and only if {@code proposalContext} is non-null, and only the three-argument
-	 * constructor can set it. A spacing tool can therefore reach the approval arm in exactly two
-	 * ways: construct a three-argument {@code MutationResult} itself, or return one it obtained
-	 * from somewhere else. Both are refused here — every {@code return} of a result in these
-	 * bodies must be a two-argument construction or a delegation to another overload in the same
-	 * checked set — so the conclusion survives the gate being moved, renamed, or wrapped.</p>
-	 */
-	@Test
-	public void noSpacingToolCanReturnAResultThatCarriesAProposal() {
-		Pattern returnsResult = Pattern.compile(
-				"return\\s+(new\\s+MutationResult<>\\s*\\(|[A-Za-z_][A-Za-z0-9_]*\\s*\\()");
-		Pattern threeArgCtor = Pattern.compile(
-				"new\\s+MutationResult<>\\s*\\([^;]*,[^;]*,[^;]*\\)", Pattern.DOTALL);
-
-		List<String> offenders = new ArrayList<>();
-		for (String method : SPACING_METHODS.keySet()) {
-			for (String body : bodiesOf(method)) {
-				String code = stripComments(body);
-
-				if (threeArgCtor.matcher(code).find()) {
-					offenders.add(method + " constructs a three-argument MutationResult, which is "
-							+ "the only thing that can set a ProposalContext");
-				}
-				Matcher m = returnsResult.matcher(code);
-				while (m.find()) {
-					String returned = m.group(1).trim();
-					if (returned.startsWith("new")) {
-						continue;                          // two-argument construction, checked above
-					}
-					String callee = returned.substring(0, returned.length() - 1).trim();
-					if (!SPACING_METHODS.containsKey(callee)) {
-						offenders.add(method + " returns a MutationResult from " + callee
-								+ "(), which this census does not check");
-					}
-				}
-			}
-		}
-
-		if (!offenders.isEmpty()) {
-			fail("A spacing tool can now return a result carrying a ProposalContext, so it HAS an "
-					+ "awaiting-approval arm and owes that arm a disclosure. On it, the before and "
-					+ "after snapshots describe the same unmutated view — the comparison is "
-					+ "structurally unavailable, exactly as on the queued arm — so it owes the "
-					+ "abstention its queued arm carries, reworded for what unblocks a real "
-					+ "measurement there: the human's approval, not end-batch. It must NOT emit a "
-					+ "rating-regression step on that arm; nothing was measured to regress.\n  "
-					+ String.join("\n  ", offenders));
+			String code = stripComments(String.join("\n", bodies));
+			assertTrue("the parse found no real body for " + method, code.length() > 500);
+			assertTrue(method + " must land its write through landSpacing", code.contains("landSpacing("));
+			assertTrue(method + " must store a proposal when the write waits for approval",
+					code.contains("proposeSpacing("));
+			assertFalse(method + " must not dispatch around the gate",
+					code.contains("dispatchOrQueue(") || code.contains("dispatchImmediate("));
 		}
 	}
 
@@ -339,16 +267,6 @@ public class DeferredArmDisclosureTest {
 
 	/** Walks up from the working directory until the repo-relative path resolves. */
 	private static Path locate(String relativePath) {
-		Path here = Path.of("").toAbsolutePath();
-		Map<String, Path> tried = new LinkedHashMap<>();
-		for (Path dir = here; dir != null; dir = dir.getParent()) {
-			Path candidate = dir.resolve(relativePath);
-			tried.put(candidate.toString(), candidate);
-			if (Files.exists(candidate)) {
-				return candidate;
-			}
-		}
-		throw new IllegalStateException("Could not locate " + relativePath
-				+ " from " + here + "; tried " + tried.keySet());
+		return RepoFiles.path(relativePath);
 	}
 }

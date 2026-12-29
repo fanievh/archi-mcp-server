@@ -70,7 +70,7 @@ public class AutoLayoutSummaryCrossingRatioTest {
     public void shouldCarryAssessLayoutsCrossingRatio_flatAndGrouped() {
         for (String mode : new String[] {"auto", "grouped"}) {
             AutoLayoutAndRouteResultDto dto = f.accessor.autoLayoutAndRoute(SESSION, f.view.getId(), mode, "DOWN",
-                    50, "excellent", null).entity();
+                    50, "excellent", null, null).entity();
             assertNotNull(mode, dto.assessmentSummary());
             assertEquals(mode, Double.valueOf(f.accessor.assessLayout(f.view.getId()).crossingsPerConnection()),
                     dto.assessmentSummary().crossingsPerConnection());
